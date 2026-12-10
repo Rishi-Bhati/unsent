@@ -591,3 +591,27 @@ def test_streams_and_files_are_not_retained(tmp_path):
     m = MockTransport(lambda r, n: accepted())
     Unsent(base_url=BASE, api_key="k", transport=m).send(**MSG, attachments=[{"filename": "a", "content": f}])
     assert not f.closed  # the SDK reads but never closes caller-owned files
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        'a"b.pdf',
+        "a\\b.pdf",
+        "a/b.txt",
+        "../etc/passwd",
+        "a;b.txt",
+        "report.pdf; name=evil",
+        "a\r\nContent-Type: text/html.pdf",
+        "a\x00.pdf",
+        "tab\t.pdf",
+        "a\u2028b.pdf",
+        'x.pdf"; filename*=UTF-8\'\'evil.exe; x="',
+    ],
+)
+def test_attachment_filenames_with_unsafe_characters_are_rejected(flv, filename):
+    m, c = flv.make(lambda r, n: accepted())
+    err = flv.raises(lambda: c.send(**MSG, attachments=[{"filename": filename, "content": b"hi"}]))
+    assert isinstance(err, UnsentValidationError)
+    assert "must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters" in str(err)
+    assert m.calls == []

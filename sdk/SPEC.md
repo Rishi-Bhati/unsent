@@ -84,7 +84,8 @@ attachment metadata `{filename, mimeType, size}`, detail responses also give `co
    - `subject` required non-blank, ≤ 1000 chars, string.
    - at least one of `html`/`text` non-blank; both must be strings if given. **If only `text` is given, derive
      `html = <div style="white-space:pre-wrap">` + HTML-escaped text (& < > " ') + `</div>`** (the API requires html).
-   - attachments: list, ≤ 20; each needs a non-blank filename (≤ 255, no CR/LF/NUL) and non-empty content. Content may be
+   - attachments: list, ≤ 20; each needs a non-blank filename (≤ 255, no quotes, backslashes, `/`, `;`, or control characters
+     including CR/LF/NUL/U+0085/U+2028/U+2029) and non-empty content. Content may be
      raw bytes (SDK base64-encodes) or a base64 string (whitespace stripped, must be valid padded base64, else a validation
      error that tells the user to pass bytes for non-base64 data). `content_type`/`mime_type` optional string.
    - `from`: string (`"Name <a@b.co>"` parsed to `{email, name}`, quotes around name stripped) or `{email, name?}`; no CR/LF/NUL.

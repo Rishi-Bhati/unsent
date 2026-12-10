@@ -12,4 +12,5 @@ Initial release.
 - Typed errors (`*APIError`, `*ValidationError`, `*ConnectionError`, `*ConfigError`, `*BaseError`) with stable codes and fix hints, usable with `errors.As` / `errors.Is`, plus `IsConflict`, `IsNotFound`, ... helpers.
 - Redirects are never followed; credentials never appear in errors, `fmt` output or JSON.
 - Standard library only. Go 1.21+. Safe for concurrent use.
+- Reject quotes, backslashes, `/`, `;` and control characters in attachment filenames client-side to match the server's MIME parameter and path-separator rules.
 - The learned clock offset ignores server times outside 2000-01-01..2200-01-01, for both the `Date` header and the `/api/health` timestamp (previously only `|ms| <= 1e15` was checked); a hostile server can no longer poison request timestamps.

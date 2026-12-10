@@ -13,4 +13,5 @@ Initial release.
 - Typed error hierarchy under `Unsent::Error` with stable codes and fix hints; credentials never appear in `inspect`, `pp`, JSON or error messages.
 - ActionMailer delivery method for Rails (`config.action_mailer.delivery_method = :unsent`), registered automatically when ActionMailer is present.
 - RBS signatures in `sig/`. No runtime dependencies; Ruby 3.1+.
+- Reject quotes, backslashes, `/`, `;` and control characters in attachment filenames client-side to match the server's MIME parameter and path-separator rules.
 - Security hardening: redact credentials in redirect error locations and ignore implausible server clocks outside 2000–2200 UTC.

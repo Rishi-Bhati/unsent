@@ -346,7 +346,19 @@ describe('header and email-header injection (rejected before any network I/O)', 
     ]);
   });
 
-  it.each(['a"b.pdf', 'a\\b.pdf', 'a\r\nContent-Type: text/html.pdf', 'a\0.pdf', 'tab\t.pdf', 'a\u2028b.pdf', 'x.pdf"; filename*=UTF-8\'\'evil.exe; x="'])(
+  it.each([
+    'a"b.pdf',
+    'a\\b.pdf',
+    'a/b.txt',
+    '../etc/passwd',
+    'a;b.txt',
+    'report.pdf; name=evil',
+    'a\r\nContent-Type: text/html.pdf',
+    'a\0.pdf',
+    'tab\t.pdf',
+    'a\u2028b.pdf',
+    'x.pdf"; filename*=UTF-8\'\'evil.exe; x="',
+  ])(
     'rejects attachment filename %j',
     async (filename) => {
       await rejects({ attachments: [{ filename, content: 'aGk=' }] });

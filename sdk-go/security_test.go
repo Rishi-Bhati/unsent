@@ -332,3 +332,32 @@ func TestHostileDateHeaderFallsBackToTheHealthProbe(t *testing.T) {
 		t.Fatalf("offset %v", off)
 	}
 }
+
+func TestAttachmentFilenameRejectsUnsafeChars(t *testing.T) {
+	bad := []string{
+		`a"b.pdf`,
+		`a\b.pdf`,
+		`a/b.txt`,
+		`../etc/passwd`,
+		`a;b.txt`,
+		`report.pdf; name=evil`,
+		"a\r\nContent-Type: text/html.pdf",
+		"a\x00.pdf",
+		"tab\t.pdf",
+		"a\u2028b.pdf",
+		`x.pdf"; filename*=UTF-8''evil.exe; x="`,
+	}
+	for _, fn := range bad {
+		e := setup(t, okHandler(1))
+		p := msg
+		p.Attachments = []unsent.Attachment{{Filename: fn, Base64: "aGk="}}
+		_, err := e.C.Send(bg, p)
+		if err == nil || !unsent.IsValidation(err) {
+			t.Fatalf("%q: expected validation error, got %v", fn, err)
+		}
+		matches(t, err.Error(), `must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters`)
+		if e.M.N() != 0 {
+			t.Fatalf("%q: request sent", fn)
+		}
+	}
+}

@@ -196,11 +196,26 @@ class HeaderInjectionTest < UnsentTestCase
 
   def test_attachment_filename_cannot_inject_a_header
     c, t = setup_client { accepted }
-    c.send_email(**MSG, attachments: [{ filename: "invoice\r\nX-Injected: 1.pdf", content: 'hi'.b }])
-    req = t.calls[0]
-    assert_no_injection(req)
-    assert_equal 'invoiceX-Injected: 1.pdf', req.json['attachments'][0]['filename'],
-                 'CR/LF are stripped from filenames rather than allowed through'
+    [
+      'a"b.pdf',
+      'a\\b.pdf',
+      'a/b.txt',
+      '../etc/passwd',
+      'a;b.txt',
+      'report.pdf; name=evil',
+      "invoice\r\nX-Injected: 1.pdf",
+      "a\0.pdf",
+      "tab\t.pdf",
+      "a\u2028b.pdf",
+      'x.pdf"; filename*=UTF-8\'\'evil.exe; x="'
+    ].each do |bad|
+      err = assert_raises(Unsent::ValidationError, bad.inspect) do
+        c.send_email(**MSG, attachments: [{ filename: bad, content: 'hi'.b }])
+      end
+      assert_match(/must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters/,
+                   err.message)
+    end
+    assert_no_requests t
   end
 
   def test_attachment_content_type_cannot_inject_a_header

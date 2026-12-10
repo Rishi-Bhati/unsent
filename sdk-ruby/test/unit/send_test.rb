@@ -188,6 +188,19 @@ class SendMessageTest < UnsentTestCase
       c, t = setup_client { accepted }
       c.send_email(**MSG, attachments: [Unsent::Attachment.from_file(path)])
       assert_equal 'application/pdf', t.calls[0].json['attachments'][0]['mimeType']
+
+      # Nested directory paths derive the basename without triggering the slash rejection.
+      Dir.mkdir(File.join(dir, 'nested'))
+      nested = File.join(dir, 'nested', 'invoice.pdf')
+      File.binwrite(nested, '%PDF-1.4')
+      c.send_email(**MSG, attachments: [Unsent::Attachment.from_file(nested)])
+      assert_equal 'invoice.pdf', t.calls[1].json['attachments'][0]['filename']
+
+      File.open(nested, 'rb') do |io|
+        c.send_email(**MSG, attachments: [{ content: io }])
+      end
+      assert_equal 'invoice.pdf', t.calls[2].json['attachments'][0]['filename']
+
       assert_raises(Unsent::ValidationError) { Unsent::Attachment.from_file(File.join(dir, 'missing')) }
       assert_raises(Unsent::ValidationError) { Unsent::Attachment.from_file(42) }
     end
@@ -195,7 +208,7 @@ class SendMessageTest < UnsentTestCase
 
   def test_attachment_filenames_are_cleaned
     c, t = setup_client { accepted }
-    c.send_email(**MSG, attachments: [{ filename: " a\r\nb.txt \0", content: 'x'.b }])
+    c.send_email(**MSG, attachments: [{ filename: " ab.txt \r\n", content: 'x'.b }])
     assert_equal 'ab.txt', t.calls[0].json['attachments'][0]['filename']
   end
 

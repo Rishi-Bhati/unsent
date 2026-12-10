@@ -13,5 +13,6 @@ Initial release.
 - Typed error hierarchy with stable codes and fix hints, never leaking credentials.
 - Credentials echoed by a hostile server or proxy are replaced with `[REDACTED]` (raw, JSON-escaped and URL-encoded forms; only for credentials of 8+ characters) in redirect `Location` text, `err.body`, every error message/`code`/`reason` field, the HTTP status text and transport error details.
 - Server clock readings are only trusted between 2000-01-01 and 2200-01-01 (`Date` header and `/api/health` timestamp); out-of-range values never change the signing clock offset.
+- Reject quotes, backslashes, `/`, `;` and control characters in attachment filenames client-side to match the server's MIME parameter and path-separator rules.
 - Django `EMAIL_BACKEND` (`unsent.django.UnsentEmailBackend`) and FastAPI helpers (`unsent.fastapi`).
 - Zero runtime dependencies; Python 3.9+; fully type-annotated (`py.typed`).

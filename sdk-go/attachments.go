@@ -139,6 +139,15 @@ func base64Size(content string) int64 {
 
 type nameable interface{ Name() string }
 
+func hasBadFilenameChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' || r == '/' || r == ';' || r == 0x0085 || r == 0x2028 || r == 0x2029 {
+			return true
+		}
+	}
+	return false
+}
+
 func buildAttachment(a Attachment, i int) (wireAttachment, error) {
 	at := fmt.Sprintf("attachments[%d]", i)
 
@@ -148,7 +157,7 @@ func buildAttachment(a Attachment, i int) (wireAttachment, error) {
 			filename = filepath.Base(n.Name())
 		}
 	}
-	filename = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(filename))
+	filename = strings.TrimSpace(filename)
 	if filename == "" {
 		return wireAttachment{}, newValidationErr(at + ".filename is required")
 	}
@@ -157,6 +166,9 @@ func buildAttachment(a Attachment, i int) (wireAttachment, error) {
 	}
 	if utf16Len(filename) > 255 {
 		return wireAttachment{}, newValidationErr(at + ".filename exceeds 255 characters")
+	}
+	if hasBadFilenameChar(filename) {
+		return wireAttachment{}, newValidationErr(at + ".filename must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters")
 	}
 
 	sources := 0

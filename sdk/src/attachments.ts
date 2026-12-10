@@ -9,10 +9,11 @@ export const MAX_FILENAME_LENGTH = 255;
 export const MAX_MIME_TYPE_LENGTH = 127;
 /**
  * The server writes filenames into `Content-Type: ...; name="<filename>"` and `Content-Disposition` without
- * escaping, so quotes/backslashes would let a filename inject MIME parameters. Control characters (and the
- * Unicode line separators) never belong in a header.
+ * escaping, so quotes/backslashes would inject MIME parameters, `;` starts a new MIME parameter, and `/` is
+ * a path separator some mail clients honour. Control characters (and the Unicode line separators) never belong
+ * in a header.
  */
-const BAD_FILENAME_RE = /["\\\x00-\x1f\x7f\u0085\u2028\u2029]/;
+const BAD_FILENAME_RE = /["\\/;\x00-\x1f\x7f\u0085\u2028\u2029]/;
 /** `type/subtype` (RFC 6838 restricted names) with optional `; token=token` parameters. Linear: delimiters are disjoint. */
 const MIME_RE =
   /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=[A-Za-z0-9!#$&^_.+-]+)*$/;
@@ -65,7 +66,9 @@ export async function toWireAttachment(att: Attachment, index: number): Promise<
   if (!filename) throw new UnsentValidationError(`${at}.filename is required`);
   if (filename.length > MAX_FILENAME_LENGTH) throw new UnsentValidationError(`${at}.filename exceeds ${MAX_FILENAME_LENGTH} characters`);
   if (BAD_FILENAME_RE.test(filename)) {
-    throw new UnsentValidationError(`${at}.filename must not contain quotes, backslashes, line breaks or other control characters`);
+    throw new UnsentValidationError(
+      `${at}.filename must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters`,
+    );
   }
 
   let mimeType: string | undefined;
