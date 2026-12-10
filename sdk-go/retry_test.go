@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"
+	unsent "github.com/Rishi-Bhati/unsent/sdk-go"
 )
 
 func TestRetries5xxSameKeyFreshNonce(t *testing.T) {

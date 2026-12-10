@@ -14,7 +14,7 @@ import (
 	"context"
 	"log"
 
-	unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"
+	unsent "github.com/Rishi-Bhati/unsent/sdk-go"
 )
 
 func main() {
@@ -37,10 +37,10 @@ func main() {
 ## Install
 
 ```bash
-go get github.com/Rishi-Bhati/Serverless-email-service/sdk-go@latest
+go get github.com/Rishi-Bhati/unsent/sdk-go@latest
 ```
 
-The package name is `unsent`; the examples import it as `unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"`.
+The package name is `unsent`; the examples import it as `unsent "github.com/Rishi-Bhati/unsent/sdk-go"`.
 
 ## Set up credentials
 

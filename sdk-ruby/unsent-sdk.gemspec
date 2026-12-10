@@ -11,14 +11,14 @@ Gem::Specification.new do |spec|
   spec.description = 'Zero-dependency Ruby client for your self-hosted Unsent deployment: HMAC-signed requests, ' \
                      'idempotent sends with safe automatic retries, attachments, typed errors, and an ActionMailer ' \
                      'delivery method for Rails.'
-  spec.homepage = 'https://github.com/Rishi-Bhati/Serverless-email-service/tree/main/sdk-ruby'
+  spec.homepage = 'https://github.com/Rishi-Bhati/unsent/tree/main/sdk-ruby'
   spec.required_ruby_version = '>= 3.1'
 
   spec.metadata = {
     'homepage_uri' => spec.homepage,
-    'source_code_uri' => 'https://github.com/Rishi-Bhati/Serverless-email-service',
+    'source_code_uri' => 'https://github.com/Rishi-Bhati/unsent',
     'changelog_uri' => "#{spec.homepage}/CHANGELOG.md",
-    'bug_tracker_uri' => 'https://github.com/Rishi-Bhati/Serverless-email-service/issues',
+    'bug_tracker_uri' => 'https://github.com/Rishi-Bhati/unsent/issues',
     'rubygems_mfa_required' => 'true'
   }
 

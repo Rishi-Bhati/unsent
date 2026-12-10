@@ -24,7 +24,7 @@ It includes an embedded, authenticated single-page administration dashboard for 
 The installer checks your Node.js version, installs dependencies, creates the D1 database, applies migrations, generates your secrets, uploads them to Cloudflare and deploys the Worker.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/Serverless-email-service/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash
 ```
 
 Or from a checkout you already have:
@@ -36,7 +36,7 @@ Or from a checkout you already have:
 For production, pin a release tag instead of piping `main`. The `--ref` flag clones that tag:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/Serverless-email-service/main/install.sh | bash -s -- --ref <tag>
+curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash -s -- --ref <tag>
 ```
 
 Replace `<tag>` with a release tag from the repository's Releases or tags list. `main` may contain unreleased changes.
@@ -72,8 +72,8 @@ Use these steps if you would rather do each part yourself, or if the script does
 #### Step 1: Clone and Install Dependencies
 
 ```bash
-git clone https://github.com/Rishi-Bhati/Serverless-email-service.git
-cd Serverless-email-service
+git clone https://github.com/Rishi-Bhati/unsent.git
+cd unsent
 npm install
 ```
 
@@ -240,7 +240,7 @@ Official clients handle request signing, nonces, idempotency keys, retries and a
 | Python | `pip install unsent-sdk` | [![PyPI](https://img.shields.io/pypi/v/unsent-sdk)](https://pypi.org/project/unsent-sdk/) |
 | Ruby | `gem install unsent-sdk` | [![Gem](https://img.shields.io/gem/v/unsent-sdk)](https://rubygems.org/gems/unsent-sdk) |
 | Rust | `cargo add unsent-sdk` | [![crates.io](https://img.shields.io/crates/v/unsent-sdk)](https://crates.io/crates/unsent-sdk) |
-| Go | `go get github.com/Rishi-Bhati/Serverless-email-service/sdk-go@latest` | [![Go Reference](https://pkg.go.dev/badge/github.com/Rishi-Bhati/Serverless-email-service/sdk-go.svg)](https://pkg.go.dev/github.com/Rishi-Bhati/Serverless-email-service/sdk-go) |
+| Go | `go get github.com/Rishi-Bhati/unsent/sdk-go@latest` | [![Go Reference](https://pkg.go.dev/badge/github.com/Rishi-Bhati/unsent/sdk-go.svg)](https://pkg.go.dev/github.com/Rishi-Bhati/unsent/sdk-go) |
 
 Maintainers: see [RELEASING.md](RELEASING.md) for how each SDK is released.
 

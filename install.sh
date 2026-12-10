@@ -17,13 +17,13 @@
 #   --show-secrets       print credentials at the end (only when stdout is a TTY)
 #
 # Run it from a checkout, or let it clone the repository for you:
-#   curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/Serverless-email-service/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash
 #
 # The script is idempotent: an existing .env is never touched, and an existing D1 database is reused
 # instead of created again.
 set -euo pipefail
 
-REPO_URL="https://github.com/Rishi-Bhati/Serverless-email-service.git"
+REPO_URL="https://github.com/Rishi-Bhati/unsent.git"
 REPO_REF="${REPO_REF:-main}"
 DB_NAME="reportary-email-db"
 LOCAL_ONLY=0
@@ -172,7 +172,7 @@ find_project_root() {
 bootstrap() {
   step "Fetching the Unsent source"
   command -v git >/dev/null 2>&1 || die "git is required to download the project. Install git and try again."
-  WORKDIR="$(pwd)/Serverless-email-service"
+  WORKDIR="$(pwd)/unsent"
   if [ -d "$WORKDIR/.git" ]; then
     info "Using the existing checkout at $WORKDIR"
     git -C "$WORKDIR" pull --ff-only || warn "Could not update the existing checkout; continuing with it as is."

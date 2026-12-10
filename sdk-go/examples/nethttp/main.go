@@ -7,7 +7,7 @@ import (
 	"log"
 	"net/http"
 
-	unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"
+	unsent "github.com/Rishi-Bhati/unsent/sdk-go"
 )
 
 func main() {

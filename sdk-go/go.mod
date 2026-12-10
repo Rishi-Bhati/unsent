@@ -1,3 +1,3 @@
-module github.com/Rishi-Bhati/Serverless-email-service/sdk-go
+module github.com/Rishi-Bhati/unsent/sdk-go
 
 go 1.21

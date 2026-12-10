@@ -36,9 +36,9 @@ fastapi = ["fastapi>=0.100"]
 dev = ["pytest>=7", "django>=3.2", "fastapi>=0.100", "httpx>=0.24", "flask>=2.3", "mypy>=1.8", "build"]
 
 [project.urls]
-Homepage = "https://github.com/Rishi-Bhati/Serverless-email-service/tree/main/sdk-python#readme"
-Issues = "https://github.com/Rishi-Bhati/Serverless-email-service/issues"
-Repository = "https://github.com/Rishi-Bhati/Serverless-email-service"
+Homepage = "https://github.com/Rishi-Bhati/unsent/tree/main/sdk-python#readme"
+Issues = "https://github.com/Rishi-Bhati/unsent/issues"
+Repository = "https://github.com/Rishi-Bhati/unsent"
 
 [tool.hatch.version]
 path = "src/unsent/_version.py"

@@ -5,7 +5,7 @@ package unsent_test
 import (
 	"testing"
 
-	unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"
+	unsent "github.com/Rishi-Bhati/unsent/sdk-go"
 )
 
 func TestAllRangeOverFunc(t *testing.T) {

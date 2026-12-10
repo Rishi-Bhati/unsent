@@ -74,7 +74,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          module="github.com/Rishi-Bhati/Serverless-email-service/sdk-go"
+          module="github.com/Rishi-Bhati/unsent/sdk-go"
           for attempt in 1 2 3 4 5; do
             if GOPROXY=https://proxy.golang.org go list -m "${module}@v${VERSION}"; then
               exit 0

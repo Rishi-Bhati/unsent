@@ -6,7 +6,7 @@ Do not report security problems in a public issue, the general issue tracker, or
 
 Report them privately with GitHub's **Report a vulnerability** feature (private security advisories):
 
-<https://github.com/Rishi-Bhati/Serverless-email-service/security/advisories/new>
+<https://github.com/Rishi-Bhati/unsent/security/advisories/new>
 
 Include the affected version or commit, the steps to reproduce, and the impact as you understand it. The maintainer will reply in the advisory thread.
 

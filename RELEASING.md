@@ -25,7 +25,7 @@ Server releases use plain tags such as `vX.Y.Z`. No workflow runs for them. See 
 
 ## One-time setup
 
-Repository: owner `Rishi-Bhati`, repo `Serverless-email-service`.
+Repository: owner `Rishi-Bhati`, repo `unsent`.
 
 ### 1. GitHub environments
 
@@ -87,7 +87,7 @@ The pushed tag starts the release workflow. Its publish job will fail with "vers
 
 ```bash
 gh release create sdk-js/v1.0.0 --title "unsent-sdk 1.0.0 (npm)" \
-  --notes "See [sdk/CHANGELOG.md](https://github.com/Rishi-Bhati/Serverless-email-service/blob/sdk-js/v1.0.0/sdk/CHANGELOG.md) for the full changelog."
+  --notes "See [sdk/CHANGELOG.md](https://github.com/Rishi-Bhati/unsent/blob/sdk-js/v1.0.0/sdk/CHANGELOG.md) for the full changelog."
 ```
 
 From the next release on, CI publishes every version.
@@ -136,7 +136,7 @@ Find where the run stopped, then pick the matching action:
 - **Failed in `test`**. Nothing was published. Fix the problem on `main`. If the fix changes code, bump the patch version and use a new tag. If the failure was external (a runner outage, an expired approval), re-run the failed jobs.
 - **Failed in `publish`, before the registry accepted the version**. Nothing was published. Fix the cause (for example a missing trusted publisher or a missing MFA setting). If the tag's commit does not need to change, re-run the failed jobs. Otherwise bump the patch version.
 - **Published, but the GitHub release step failed.** Do not release again. Create the release by hand with `gh release create`, as in the first-release example above.
-- **Go: the proxy step failed after 5 attempts.** The proxy can take longer to index a new tag. Wait a few minutes, then run `GOPROXY=https://proxy.golang.org go list -m github.com/Rishi-Bhati/Serverless-email-service/sdk-go@vX.Y.Z` yourself. If it still fails, check that the tag points at the commit with the right `sdk-go/version.go` and `sdk-go/go.mod`. If the proxy has cached a bad version, it cannot be replaced, so bump the patch version.
+- **Go: the proxy step failed after 5 attempts.** The proxy can take longer to index a new tag. Wait a few minutes, then run `GOPROXY=https://proxy.golang.org go list -m github.com/Rishi-Bhati/unsent/sdk-go@vX.Y.Z` yourself. If it still fails, check that the tag points at the commit with the right `sdk-go/version.go` and `sdk-go/go.mod`. If the proxy has cached a bad version, it cannot be replaced, so bump the patch version.
 
 Never delete and re-push a tag for a version that was published. The registry will reject the version anyway, and for Go the proxy keeps the original.
 
@@ -145,7 +145,7 @@ Never delete and re-push a tag for a version that was published. The registry wi
 The installer (`install.sh`) clones the repository at `main` unless told otherwise. Pin it to a release tag for production installs:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/Serverless-email-service/vX.Y.Z/install.sh | bash -s -- --ref vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/vX.Y.Z/install.sh | bash -s -- --ref vX.Y.Z
 ```
 
 The `--ref` flag was added in the unreleased version. Before the first release that includes it, use `main` for the script and pass `--ref vX.Y.Z` to clone the tag.

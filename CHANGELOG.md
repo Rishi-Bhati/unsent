@@ -177,7 +177,7 @@ Initial release.
 - Dashboard output escaping fixes, and unified session-token authentication for the dashboard.
 - Hardening pass across the queue and API that resolved concurrency and logic bugs.
 
-[1.2.1]: https://github.com/Rishi-Bhati/Serverless-email-service/compare/v1.2.0...v1.2.1
-[1.2.0]: https://github.com/Rishi-Bhati/Serverless-email-service/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/Rishi-Bhati/Serverless-email-service/compare/e53e5ba...v1.1.0
-[1.0.0]: https://github.com/Rishi-Bhati/Serverless-email-service/tree/e53e5ba
+[1.2.1]: https://github.com/Rishi-Bhati/unsent/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/Rishi-Bhati/unsent/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Rishi-Bhati/unsent/compare/e53e5ba...v1.1.0
+[1.0.0]: https://github.com/Rishi-Bhati/unsent/tree/e53e5ba
