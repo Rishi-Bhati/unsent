@@ -704,6 +704,13 @@ const handlers = {
     // Accepts either:
     // - Dashboard session: Authorization: Bearer <sessionToken> or X-Session-Token
     // - Programmatic API Client: X-API-Key
+    //
+    // Read endpoints (GET /api/emails*, /api/status) deliberately accept the API key
+    // alone, even in SECURITY_MODE=full: every SDK (sdk/SPEC.md, "Other calls") sends
+    // GETs unsigned. Requiring HMAC on reads (a REQUIRE_SIGNED_READS option) needs SDK
+    // changes first, and a new canonical string that binds the method and path:
+    // today's `timestamp\nnonce\nsha256(body)` would let a signature captured from an
+    // empty-body request verify on any other path.
     if (url.pathname.startsWith('/api/')) {
       let authorized = false;
 
