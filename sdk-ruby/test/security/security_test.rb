@@ -98,6 +98,19 @@ class SecretDisclosureTest < UnsentTestCase
     assert_clean('connection error to_h', JSON.generate(err.to_h))
   end
 
+  def test_redirect_location_redacts_credentials
+    [KEY, SECRET].each do |credential|
+      c = Unsent::Client.new(base_url: BASE, api_key: KEY, api_secret: SECRET, env: {}, max_retries: 0,
+                             transport: MockTransport.new { raw(302, '', 'Location' => "https://evil.example/?k=#{credential}") })
+      err = assert_raises(Unsent::Error) { c.send_email(**MSG) }
+      assert_equal 'unexpected_redirect', err.code
+      assert_clean('redirect error message', err.message)
+      assert_clean('redirect error to_s', err.to_s)
+      assert_clean('redirect error inspect', err.inspect)
+      assert_includes err.message, Unsent::Secret::REDACTED
+    end
+  end
+
   def test_api_key_is_never_part_of_a_successful_result
     c = Unsent::Client.new(base_url: BASE, api_key: KEY, api_secret: SECRET, env: {},
                            transport: MockTransport.new { accepted(1) })
