@@ -27,8 +27,12 @@ const (
 	baseBackoff        = 500 * time.Millisecond
 	maxRetryAfter      = 60 * time.Second
 	minClockCorrection = 30 * time.Second
-	maxResponseBytes   = 32 << 20
-	minScrubLen        = 8
+	// Server clocks outside 2000-01-01..2200-01-01 are ignored: a hostile Date header or health timestamp must
+	// not poison request signatures (same window as the TypeScript SDK).
+	minPlausibleServerMs = 946_684_800_000
+	maxPlausibleServerMs = 7_258_118_400_000
+	maxResponseBytes     = 32 << 20
+	minScrubLen          = 8
 )
 
 type httpClient struct {
@@ -250,7 +254,7 @@ func (h *httpClient) call(ctx context.Context, op *callOp) (*callResult, error) 
 // syncClock learns the server clock from the error's Date header or, failing that, GET /api/health.
 func (h *httpClient) syncClock(ctx context.Context, apiErr *APIError) bool {
 	var serverMs, localMs int64
-	if !apiErr.ServerTime.IsZero() {
+	if !apiErr.ServerTime.IsZero() && plausibleServerMs(apiErr.ServerTime.UnixMilli()) {
 		serverMs = apiErr.ServerTime.UnixMilli()
 		localMs = h.nowFn().UnixMilli()
 	} else {
@@ -262,7 +266,7 @@ func (h *httpClient) syncClock(ctx context.Context, apiErr *APIError) bool {
 		}
 		m := asMap(res.data)
 		f, ok := m["timestamp"].(float64)
-		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > 1e15 {
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f < minPlausibleServerMs || f > maxPlausibleServerMs {
 			return false
 		}
 		serverMs = int64(f)
@@ -279,6 +283,10 @@ func (h *httpClient) syncClock(ctx context.Context, apiErr *APIError) bool {
 	}
 	h.clockOffsetMs.Store(offset)
 	return true
+}
+
+func plausibleServerMs(ms int64) bool {
+	return ms >= minPlausibleServerMs && ms <= maxPlausibleServerMs
 }
 
 func absInt64(n int64) int64 {
@@ -406,7 +414,7 @@ func (h *httpClient) attempt(ctx context.Context, op *callOp, timeout time.Durat
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var serverTime time.Time
 		if d := resp.Header.Get("Date"); d != "" {
-			if t, perr := http.ParseTime(d); perr == nil {
+			if t, perr := http.ParseTime(d); perr == nil && plausibleServerMs(t.UnixMilli()) {
 				serverTime = t
 			}
 		}

@@ -22,8 +22,15 @@ const BASE_BACKOFF_MS: u64 = 500;
 const MAX_RETRY_AFTER_MS: f64 = 60_000.0;
 /// Skews smaller than this are not worth correcting (the server tolerates 180 s).
 const MIN_CLOCK_CORRECTION_MS: i64 = 30_000;
+/// Server clocks outside 2000-01-01..2200-01-01 are ignored (a hostile `Date` header must not poison signatures).
+const MIN_PLAUSIBLE_SERVER_TIME_MS: i64 = 946_684_800_000;
+const MAX_PLAUSIBLE_SERVER_TIME_MS: i64 = 7_258_118_400_000;
 /// Credentials shorter than this are not scrubbed from server text (too likely to match ordinary words).
 const MIN_REDACTED_LEN: usize = 8;
+
+fn plausible_server_time(ms: i64) -> bool {
+    (MIN_PLAUSIBLE_SERVER_TIME_MS..=MAX_PLAUSIBLE_SERVER_TIME_MS).contains(&ms)
+}
 
 pub(crate) type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -205,7 +212,11 @@ impl HttpClient {
     /// Learn how far the local clock is from the server's, from the error's `Date` header or, failing that,
     /// the timestamp in the public health probe. Returns true when a retry is worthwhile.
     async fn sync_clock(&self, err: &Error, cancel: Option<&CancellationToken>) -> bool {
-        let (server_time, local_time) = match err.info().server_time_ms {
+        let (server_time, local_time) = match err
+            .info()
+            .server_time_ms
+            .filter(|t| plausible_server_time(*t))
+        {
             Some(t) => (t, self.now()),
             None => {
                 let probe = Call {
@@ -233,7 +244,7 @@ impl HttpClient {
                     .data
                     .get("timestamp")
                     .and_then(Value::as_f64)
-                    .filter(|t| t.is_finite())
+                    .filter(|t| t.is_finite() && plausible_server_time(*t as i64))
                 else {
                     return false;
                 };
@@ -382,7 +393,10 @@ impl HttpClient {
                 Some(v) => v,
                 None => Value::String(String::from_utf8_lossy(&response.body).into_owned()),
             };
-            let server_time_ms = response.header("date").and_then(parse_http_date);
+            let server_time_ms = response
+                .header("date")
+                .and_then(parse_http_date)
+                .filter(|t| plausible_server_time(*t));
             let retry_after = parse_retry_after(response.header("retry-after"), self.now());
             let status_text = reqwest::StatusCode::from_u16(status)
                 .ok()

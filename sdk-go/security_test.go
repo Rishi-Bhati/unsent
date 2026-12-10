@@ -264,3 +264,71 @@ func TestSilentPeerTimesOut(t *testing.T) {
 		t.Fatalf("%v after %v", err, time.Since(start))
 	}
 }
+
+// ---- hostile server clocks ---------------------------------------------------
+
+var hostileServerTimes = map[string]time.Time{
+	"1970":          time.Unix(0, 0).UTC(),
+	"1999-12-31":    time.Date(1999, 12, 31, 23, 59, 59, 0, time.UTC),
+	"2200-01-01+1s": time.Date(2200, 1, 1, 0, 0, 1, 0, time.UTC),
+	"9999-12-31":    time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+}
+
+func TestHostileDateHeadersDoNotMoveTheClockOffset(t *testing.T) {
+	for name, hostile := range hostileServerTimes {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, func(r *rec, n int) (*http.Response, error) {
+				if r.URL.Path == "/api/health" {
+					// the probe is hostile too
+					return jsonResp(200, map[string]any{"status": "ok", "timestamp": hostile.UnixMilli()}), nil
+				}
+				return apiErr(401, "timestamp_skew", "Unauthorized", "Timestamp out of range", "Date", hostile.Format(http.TimeFormat)), nil
+			})
+			_, err := e.C.Send(bg, msg)
+			eq(t, unsent.CodeOf(err), "timestamp_skew", "code")
+			eq(t, e.C.ClockOffset(), time.Duration(0), "offset")
+		})
+	}
+}
+
+func TestHostileHealthTimestampsDoNotMoveTheClockOffset(t *testing.T) {
+	stamps := []any{
+		float64(0), float64(-1), float64(946_684_799_999), float64(7_258_118_400_001),
+		float64(253_402_300_799_000), 1e15, 1e300, -1e300,
+	}
+	for _, ts := range stamps {
+		e := setup(t, func(r *rec, n int) (*http.Response, error) {
+			if r.URL.Path == "/api/health" {
+				return jsonResp(200, map[string]any{"status": "ok", "timestamp": ts}), nil
+			}
+			return apiErr(401, "timestamp_skew", "Unauthorized", "Timestamp out of range"), nil
+		})
+		_, err := e.C.Send(bg, msg)
+		eq(t, unsent.CodeOf(err), "timestamp_skew", fmt.Sprintf("code for %v", ts))
+		eq(t, e.C.ClockOffset(), time.Duration(0), fmt.Sprintf("offset for timestamp %v", ts))
+	}
+}
+
+func TestHostileDateHeaderFallsBackToTheHealthProbe(t *testing.T) {
+	var e *testEnv
+	e = setup(t, func(r *rec, n int) (*http.Response, error) {
+		serverNow := e.Clock.Now().Add(10 * time.Minute)
+		if r.URL.Path == "/api/health" {
+			return jsonResp(200, map[string]any{"status": "ok", "timestamp": serverNow.UnixMilli()}), nil
+		}
+		var tsn int64
+		fmt.Sscan(r.Header.Get("X-Timestamp"), &tsn)
+		if d := serverNow.Unix() - tsn; d > 180 || d < -180 {
+			return apiErr(401, "timestamp_skew", "Unauthorized", "Timestamp out of range", "Date", time.Unix(0, 0).UTC().Format(http.TimeFormat)), nil
+		}
+		return accepted(12), nil
+	})
+	res, err := e.C.Send(bg, msg)
+	if err != nil || res.ID != 12 {
+		t.Fatalf("%v", err)
+	}
+	eq(t, e.M.Paths(), []string{"/api/send", "/api/health", "/api/send"}, "paths")
+	if off := e.C.ClockOffset(); off < 9*time.Minute || off > 11*time.Minute {
+		t.Fatalf("offset %v", off)
+	}
+}

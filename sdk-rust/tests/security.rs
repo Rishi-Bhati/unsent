@@ -632,3 +632,171 @@ async fn pathological_100k_inputs_finish_quickly() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// credentials in Debug output, and hostile server clocks
+// ---------------------------------------------------------------------------------------------------------
+
+#[test]
+fn transport_request_debug_redacts_credential_headers() {
+    use unsent::{Method, TransportRequest};
+    let req = TransportRequest {
+        method: Method::Post,
+        url: "https://unsent.test/api/send".to_owned(),
+        headers: vec![
+            ("Accept".into(), "application/json".into()),
+            ("X-API-Key".into(), KEY.into()),
+            ("x-api-key".into(), KEY.into()),
+            ("X-Signature".into(), format!("sha256={SECRET}")),
+            ("Authorization".into(), format!("Bearer {SECRET}")),
+            ("X-Auth-Token".into(), SECRET.into()),
+            ("X-Nonce".into(), "nonce-value-123".into()),
+            ("Cookie".into(), "session=abc".into()),
+        ],
+        body: Some(format!(r#"{{"note":"{SECRET}"}}"#).into_bytes()),
+    };
+    for text in [format!("{req:?}"), format!("{req:#?}")] {
+        assert_clean("TransportRequest Debug", &text);
+        assert!(!text.contains("nonce-value-123"), "{text}");
+        assert!(!text.contains("session=abc"), "{text}");
+        assert!(!text.contains("note"), "the body is not printed: {text}");
+        assert!(text.contains("application/json"), "{text}");
+        assert!(text.contains("https://unsent.test/api/send"), "{text}");
+        assert!(text.contains("***"), "{text}");
+    }
+}
+
+#[test]
+fn transport_request_built_by_the_client_never_debug_prints_credentials() {
+    use std::sync::{Arc, Mutex};
+    use unsent::{BoxFuture, Transport, TransportError, TransportRequest, TransportResponse};
+
+    struct Spy(Arc<Mutex<Vec<String>>>);
+    impl Transport for Spy {
+        fn send<'a>(
+            &'a self,
+            req: TransportRequest,
+        ) -> BoxFuture<'a, Result<TransportResponse, TransportError>> {
+            self.0.lock().unwrap().push(format!("{req:?}"));
+            Box::pin(async {
+                Ok(TransportResponse::new(
+                    200,
+                    vec![("Content-Type".into(), "application/json".into())],
+                    r#"{"status":"ok"}"#,
+                ))
+            })
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let u = Unsent::builder()
+        .no_env()
+        .base_url(BASE)
+        .api_key(KEY)
+        .api_secret(SECRET)
+        .transport(Spy(seen.clone()))
+        .max_retries(0)
+        .build()
+        .unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let _ = u.status().await;
+        });
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty());
+    for s in seen.iter() {
+        assert_clean("client-built TransportRequest", s);
+    }
+}
+
+fn skew_clock_client(
+    handler: impl Fn(&Recorded, usize) -> Reply + Send + Sync + 'static,
+) -> (Unsent, Calls) {
+    let (t, calls) = mock(handler);
+    let u = Unsent::builder()
+        .no_env()
+        .base_url(BASE)
+        .api_key(KEY)
+        .api_secret(SECRET)
+        .transport(t)
+        .max_retries(1)
+        .clock(|| now_ms() - 600_000)
+        .build()
+        .unwrap();
+    (u, calls)
+}
+
+fn skew_error(date: Option<String>) -> Reply {
+    let headers: Vec<(&str, &str)> = match &date {
+        Some(d) => vec![("Date", d.as_str())],
+        None => vec![],
+    };
+    api_error(
+        401,
+        "timestamp_skew",
+        "Unauthorized",
+        Some("Timestamp out of range"),
+        &headers,
+    )
+}
+
+const MS_1970: i64 = 0;
+const MS_1999: i64 = 946_684_799_000; // 1999-12-31T23:59:59Z, just before the lower bound
+const MS_9999: i64 = 253_402_300_799_000; // 9999-12-31T23:59:59Z
+
+#[tokio::test(start_paused = true)]
+async fn hostile_date_headers_do_not_move_the_clock_offset() {
+    for hostile in [MS_1970, MS_1999, MS_9999] {
+        let (u, _calls) = skew_clock_client(move |req, _| {
+            if req.path() == "/api/health" {
+                // the probe is hostile too
+                return json_resp(json!({"status": "ok", "timestamp": hostile}), 200);
+            }
+            skew_error(Some(http_date(hostile)))
+        });
+        let _ = u.send(msg()).await;
+        assert_eq!(u.clock_offset_ms(), 0, "Date {hostile} moved the offset");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn hostile_health_timestamps_do_not_move_the_clock_offset() {
+    for ts in [
+        json!(0),
+        json!(MS_1970),
+        json!(MS_9999),
+        json!(-1),
+        json!(1e300),
+        json!(f64::MAX),
+    ] {
+        let ts2 = ts.clone();
+        let (u, _calls) = skew_clock_client(move |req, _| {
+            if req.path() == "/api/health" {
+                return json_resp(json!({"status": "ok", "timestamp": ts2}), 200);
+            }
+            skew_error(None)
+        });
+        let _ = u.send(msg()).await;
+        assert_eq!(u.clock_offset_ms(), 0, "timestamp {ts} moved the offset");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hostile_date_header_falls_back_to_the_health_probe() {
+    // Date is out of range, so it is ignored; the sane health timestamp is what teaches the clock.
+    let (u, calls) = skew_clock_client(|req, _| {
+        if req.path() == "/api/health" {
+            return json_resp(json!({"status": "ok", "timestamp": now_ms()}), 200);
+        }
+        match verify_signed_at(req, SECRET, None, now_ms()) {
+            Verdict::Ok => accepted(1),
+            Verdict::Bad(_) => skew_error(Some(http_date(MS_1970))),
+        }
+    });
+    let _ = u.send(msg()).await;
+    let off = u.clock_offset_ms();
+    assert!((off - 600_000).abs() < 5_000, "{off}");
+    assert!((0..calls.len()).any(|i| calls.get(i).path() == "/api/health"));
+}
