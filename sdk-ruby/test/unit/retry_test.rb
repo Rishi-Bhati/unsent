@@ -257,6 +257,61 @@ class ClockSkewTest < UnsentTestCase
     assert_equal [8] * 8, threads.map(&:value)
     assert_operator t.calls.length, :>=, 9
   end
+
+  def test_ignores_implausible_date_headers_and_leaves_clock_offset_unchanged
+    ['Thu, 01 Jan 1970 00:00:00 GMT', 'Fri, 31 Dec 9999 23:59:59 GMT'].each do |date|
+      clock = FakeClock.new
+      c, t = setup_client(clock: clock) do |r|
+        r.path == '/api/health' ? api_error(404, 'not_found') : api_error(401, 'timestamp_skew', 'Unauthorized', 'bad', 'Date' => date)
+      end
+      err = assert_raises(Unsent::AuthenticationError, date) { c.send_email(**MSG) }
+      assert_equal 'timestamp_skew', err.code
+      assert_nil err.server_time
+      assert_equal 0.0, c.instance_variable_get(:@http).send(:clock_offset), date
+      assert_equal %w[/api/send /api/health], t.paths, date
+    end
+  end
+
+  def test_ignores_implausible_health_timestamps_and_leaves_clock_offset_unchanged
+    [0, Time.utc(1999, 12, 31, 23, 59, 59).to_i * 1000, Time.utc(2200, 1, 1, 0, 0, 1).to_i * 1000,
+     253_402_300_799_000].each do |ts|
+      clock = FakeClock.new
+      c, t = setup_client(clock: clock) do |r|
+        r.path == '/api/health' ? json({ status: 'ok', timestamp: ts }) : api_error(401, 'timestamp_skew', 'Unauthorized')
+      end
+      err = assert_raises(Unsent::AuthenticationError, ts.to_s) { c.send_email(**MSG) }
+      assert_equal 'timestamp_skew', err.code
+      assert_equal 0.0, c.instance_variable_get(:@http).send(:clock_offset), ts.to_s
+      assert_equal %w[/api/send /api/health], t.paths, ts.to_s
+    end
+  end
+
+  def test_implausible_server_clocks_preserve_existing_offset
+    clock = FakeClock.new
+    mode = :learn
+    c, = setup_client(clock: clock) do |r|
+      case mode
+      when :learn
+        mode = :accept
+        api_error(401, 'timestamp_skew', 'Unauthorized', 'bad', 'Date' => Time.at(clock.now + 600).httpdate)
+      when :accept
+        accepted(8)
+      when :bad_date
+        if r.path == '/api/health'
+          json({ status: 'ok', timestamp: 0 })
+        else
+          api_error(401, 'timestamp_skew', 'Unauthorized', 'bad', 'Date' => 'Thu, 01 Jan 1970 00:00:00 GMT')
+        end
+      end
+    end
+    assert_equal 8, c.send_email(**MSG).id
+    learned = c.instance_variable_get(:@http).send(:clock_offset)
+    assert_in_delta 600.0, learned, 5.0
+
+    mode = :bad_date
+    assert_raises(Unsent::AuthenticationError) { c.send_email(**MSG) }
+    assert_equal learned, c.instance_variable_get(:@http).send(:clock_offset)
+  end
 end
 
 class TimeoutAndAbortTest < UnsentTestCase

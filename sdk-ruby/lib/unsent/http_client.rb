@@ -17,6 +17,9 @@ module Unsent
     BASE_BACKOFF = 0.5
     # Skews smaller than this are not worth correcting (the server tolerates 180 s).
     MIN_CLOCK_CORRECTION = 30.0
+    # Server clocks outside this window are ignored (a hostile Date header must not poison signatures).
+    MIN_PLAUSIBLE_SERVER_TIME = Time.utc(2000, 1, 1).to_f
+    MAX_PLAUSIBLE_SERVER_TIME = Time.utc(2200, 1, 1).to_f
     MAX_RESPONSE_BYTES = 32 * 1024 * 1024
     USER_AGENT = "unsent-sdk-ruby/#{VERSION}"
 
@@ -124,7 +127,7 @@ module Unsent
     def sync_clock(error, cancel)
       server = error.server_time
       local = @clock.now
-      if server.nil?
+      unless plausible_server_time?(server)
         begin
           before = @clock.now
           probe = Call.new(method: 'GET', path: '/api/health', auth: false, retry_safe: true, cancel: cancel)
@@ -134,6 +137,8 @@ module Unsent
           return false unless ts.is_a?(Numeric) && ts.respond_to?(:finite?) && ts.finite?
 
           server = ts / 1000.0
+          return false unless plausible_server_time?(server)
+
           local = (before + after) / 2.0
         rescue StandardError
           raise aborted('The request was aborted') if cancel&.cancelled?
@@ -284,7 +289,7 @@ module Unsent
     end
 
     def redirect_error(path, location)
-      loc = location.to_s.dup.force_encoding(Encoding::UTF_8).scrub('?').gsub(/[[:cntrl:]]/, '')[0, 200]
+      loc = redact(location.to_s).gsub(/[[:cntrl:]]/, '')[0, 200]
       Error.new("#{path} was redirected#{loc.empty? ? '' : " to #{loc}"}. The SDK does not follow redirects because " \
                 'that would send your API key to another host. Set base_url to the final URL.',
                 code: 'unexpected_redirect')
@@ -348,10 +353,16 @@ module Unsent
       time && [[time.to_f - @clock.now, 0.0].max, MAX_RETRY_AFTER].min
     end
 
+    def plausible_server_time?(seconds)
+      seconds.is_a?(Numeric) && seconds.respond_to?(:finite?) && seconds.finite? &&
+        seconds >= MIN_PLAUSIBLE_SERVER_TIME && seconds <= MAX_PLAUSIBLE_SERVER_TIME
+    end
+
     def parse_server_time(value)
       return nil unless value.is_a?(String) && value.length <= 100
 
-      parse_http_date(value.strip)&.to_f
+      time = parse_http_date(value.strip)&.to_f
+      plausible_server_time?(time) ? time : nil
     end
 
     def parse_http_date(value)
