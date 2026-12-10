@@ -2,6 +2,7 @@ import { WorkerMailer } from './mailer';
 import { credentialKeys } from './crypto';
 import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
+  isDisallowedHost,
   getActiveProviders,
   getProviderById,
   getActiveProviderByEmail,
@@ -33,6 +34,7 @@ export interface Env {
   SMTP_THROTTLE_DELAY_MS?: string;
   MAX_CONCURRENT_WORKERS?: string;
   SMTP_AUTH_TYPE?: string;
+  ALLOW_PRIVATE_SMTP_HOST?: string; // 'true' = let the SMTP_HOST fallback be a private/loopback address (local development and tests only; default: refuse)
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   DASHBOARD_USERNAME?: string;
@@ -321,6 +323,10 @@ export async function processQueue(env: Env): Promise<void> {
       } else if (!sendSuccess && !emailRow.provider_id && envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
         try {
           console.log(`Using fallback environment SMTP settings for email ${emailRow.id}...`);
+          // Same SSRF guard as D1 SMTP providers, unless explicitly allowed for local testing.
+          if (isDisallowedHost(env.SMTP_HOST) && (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() !== 'true') {
+            throw new Error('SSRF protection: SMTP_HOST is a prohibited or invalid host (set ALLOW_PRIVATE_SMTP_HOST=true only for local testing)');
+          }
           if (!sharedSmtpMailer || sharedSmtpMailerKey !== '__env__') {
             if (sharedSmtpMailer) { try { await sharedSmtpMailer.close(); } catch (_) {} }
             sharedSmtpMailer = await WorkerMailer.connect({

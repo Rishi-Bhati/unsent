@@ -1286,10 +1286,14 @@ const handlers = {
         try {
           result = await sendEmailViaProvider(provider, testMsg, null, keys);
         } catch (sendErr: any) {
-          // Admin-only endpoint whose purpose is to diagnose the provider, so the
-          // provider's own error is returned.
+          // Raw socket/SMTP/API errors can reveal internal network details (e.g. when
+          // probing hosts), so they stay in the Worker log.
+          console.error(`POST /api/providers/test: provider "${provider.id}" failed:`, sendErr?.message || String(sendErr));
           return jsonResponse(
-            { error: `Provider test failed: ${sendErr?.message || String(sendErr)}`, code: 'provider_error' },
+            {
+              error: 'Provider test failed. Check the provider host, credentials and sender address; the details are in the Worker log.',
+              code: 'provider_error',
+            },
             502
           );
         }
