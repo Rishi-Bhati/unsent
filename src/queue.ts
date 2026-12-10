@@ -1,5 +1,6 @@
 import { WorkerMailer } from './mailer';
 import { credentialKeys } from './crypto';
+import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
   getActiveProviders,
   getProviderById,
@@ -333,7 +334,8 @@ export async function processQueue(env: Env): Promise<void> {
           }
 
           const fallbackFromEmail = emailRow.from_email || env.SMTP_FROM_EMAIL || env.SMTP_USERNAME;
-          const fallbackFromName = emailRow.from_name || env.SMTP_FROM_NAME || '';
+          const fallbackFromName = safeDisplayName(emailRow.from_name || env.SMTP_FROM_NAME || '');
+          assertDeliverableMessage({ ...emailMessage, fromEmail: fallbackFromEmail });
           const isHtml = emailRow.body.trim().startsWith('<') || emailRow.body.toLowerCase().includes('html');
           const htmlBody: string | undefined = isHtml ? emailRow.body : undefined;
           const textBody: string | undefined = emailRow.text_body || (!isHtml ? emailRow.body : undefined);

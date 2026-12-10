@@ -23,6 +23,14 @@ import {
   type RoutingPolicy,
   type EmailAttachment,
 } from './providers';
+import {
+  isValidMailbox,
+  isValidDisplayName,
+  isValidAttachmentFilename,
+  isValidMimeType,
+  MAX_RECIPIENT_LENGTH,
+  MAX_SENDER_LENGTH,
+} from './validation';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -30,7 +38,6 @@ const MAX_SEND_BODY_BYTES = 3 * 1024 * 1024;
 const MAX_STORED_EMAIL_BYTES = 1_900_000;
 const MAX_EMAIL_BODY_CHARS = 900_000;
 const MAX_RECIPIENTS_PER_FIELD = 100;
-const MAX_RECIPIENT_LENGTH = 320;
 const MAX_PROVIDER_CREDENTIALS_CHARS = 16_384;
 const MAX_ATTACHMENTS = 20;
 const MAX_ATTACHMENT_FILENAME_LEN = 255;
@@ -52,10 +59,6 @@ function asText(value: unknown, field: string): string | undefined {
   throw new ValidationError(`"${field}" must be a string`);
 }
 
-function isValidMailbox(value: string): boolean {
-  return value.length <= 254 && /^[^\s@<>]+@[^\s@<>]+$/.test(value);
-}
-
 function parseBoundedInteger(value: unknown, fallback: number, min: number, max: number): number {
   if (value === undefined || value === null || value === '') return fallback;
   const parsed = Number(value);
@@ -65,8 +68,15 @@ function parseBoundedInteger(value: unknown, fallback: number, min: number, max:
   return parsed;
 }
 
-// Helper to parse recipients into normalized JSON string for D1 storage
-function parseRecipient(field: any): string {
+/** Escape text for interpolation into HTML. */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+// Helper to parse recipients into normalized JSON string for D1 storage.
+// A string is split on commas (legacy form); every resulting entry, and every
+// array entry, must be one bare mailbox (same rules as the SDKs).
+function parseRecipient(field: any, fieldName: string): string {
   if (!field) return '[]';
   let list: string[] = [];
   if (Array.isArray(field)) {
@@ -80,7 +90,7 @@ function parseRecipient(field: any): string {
   }
 
   const cleanList = list
-    .map(s => s.replace(/[\r\n\0]/g, '').trim())
+    .map(s => s.trim())
     .filter(Boolean);
 
   if (cleanList.length === 0) {
@@ -91,6 +101,12 @@ function parseRecipient(field: any): string {
   }
   if (cleanList.some(address => address.length > MAX_RECIPIENT_LENGTH)) {
     throw new ValidationError(`Recipient address is too long (maximum ${MAX_RECIPIENT_LENGTH} characters)`);
+  }
+  const invalid = cleanList.find(address => !isValidMailbox(address, MAX_RECIPIENT_LENGTH));
+  if (invalid !== undefined) {
+    throw new ValidationError(
+      `"${fieldName}" contains an invalid address: ${JSON.stringify(invalid.slice(0, 100))}. Use one bare address per entry (no spaces, commas, quotes, <> or control characters).`
+    );
   }
 
   return JSON.stringify(cleanList);
@@ -373,11 +389,17 @@ const handlers = {
             if (!cleanContent || cleanContent.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanContent)) {
               return jsonResponse({ error: `attachments[${i}].content must be valid base64`, code: 'validation_error' }, 400);
             }
-            const cleanFilename = String(att.filename).replace(/[\r\n\0]/g, '').trim();
+            const cleanFilename = att.filename.trim();
+            if (!isValidAttachmentFilename(cleanFilename)) {
+              return jsonResponse({ error: `attachments[${i}].filename must not contain quotes, backslashes, slashes, semicolons or control characters`, code: 'validation_error' }, 400);
+            }
             if (att.mimeType !== undefined && att.mimeType !== null && typeof att.mimeType !== 'string') {
               return jsonResponse({ error: `attachments[${i}].mimeType must be a string`, code: 'validation_error' }, 400);
             }
-            const cleanMime = att.mimeType ? att.mimeType.replace(/[\r\n\0\s]/g, '').slice(0, 127) : undefined;
+            const cleanMime = att.mimeType ? att.mimeType.trim() : undefined;
+            if (cleanMime && !isValidMimeType(cleanMime)) {
+              return jsonResponse({ error: `attachments[${i}].mimeType must be a MIME type such as "application/pdf" (at most 127 characters)`, code: 'validation_error' }, 400);
+            }
             cleanAttachments.push({ filename: cleanFilename, content: cleanContent, mimeType: cleanMime || undefined });
           }
           attachmentsJson = cleanAttachments.length > 0 ? JSON.stringify(cleanAttachments) : null;
@@ -408,12 +430,19 @@ const handlers = {
         if (body.from_email) senderEmail = senderEmail || asText(body.from_email, 'from_email');
         if (body.from_name) senderName = senderName || asText(body.from_name, 'from_name');
 
-        // Sanitize sender fields against CRLF injection
+        // Sender fields are written into the From header, so reject (rather than
+        // repair) anything that could break out of `"Name" <email>`.
         if (senderName) {
-          senderName = senderName.replace(/[\r\n\0]+/g, ' ').trim().slice(0, 200);
+          senderName = senderName.trim().slice(0, 200);
+          if (!isValidDisplayName(senderName)) {
+            return jsonResponse({ error: 'Sender name must not contain quotes, backslashes, angle brackets or control characters', code: 'validation_error' }, 400);
+          }
         }
         if (senderEmail) {
-          senderEmail = senderEmail.replace(/[\r\n\0\s]+/g, '').trim().slice(0, 254);
+          senderEmail = senderEmail.trim();
+          if (!isValidMailbox(senderEmail, MAX_SENDER_LENGTH)) {
+            return jsonResponse({ error: 'Sender email must be one bare email address', code: 'validation_error' }, 400);
+          }
         }
 
         const explicitProviderId = authResult.explicitProviderId
@@ -435,9 +464,9 @@ const handlers = {
 
         const hasCc = body.cc && (!Array.isArray(body.cc) || body.cc.length > 0) && (typeof body.cc !== 'string' || body.cc.trim());
         const hasBcc = body.bcc && (!Array.isArray(body.bcc) || body.bcc.length > 0) && (typeof body.bcc !== 'string' || body.bcc.trim());
-        const toJSON  = parseRecipient(body.to);
-        const ccJSON  = hasCc ? parseRecipient(body.cc) : null;
-        const bccJSON = hasBcc ? parseRecipient(body.bcc) : null;
+        const toJSON  = parseRecipient(body.to, 'to');
+        const ccJSON  = hasCc ? parseRecipient(body.cc, 'cc') : null;
+        const bccJSON = hasBcc ? parseRecipient(body.bcc, 'bcc') : null;
 
         // Fingerprint of the normalized message, so a reused idempotency key with
         // different content is rejected instead of silently returning the old email.
@@ -831,15 +860,15 @@ const handlers = {
         }
         const cleanName = body.name.trim();
         const cleanFromEmail = body.from_email.replace(/[\r\n\0]+/g, '').trim();
-        const cleanFromName = body.from_name ? String(body.from_name).replace(/[\r\n\0]+/g, '').trim() : null;
+        const cleanFromName = body.from_name ? String(body.from_name).trim() : null;
         if (!cleanName || cleanName.length > 200) {
           return jsonResponse({ error: 'Provider name must be between 1 and 200 characters' }, 400);
         }
         if (!isValidMailbox(cleanFromEmail)) {
           return jsonResponse({ error: 'Invalid provider from_email address' }, 400);
         }
-        if (cleanFromName && cleanFromName.length > 200) {
-          return jsonResponse({ error: 'Provider from_name must not exceed 200 characters' }, 400);
+        if (cleanFromName && (cleanFromName.length > 200 || !isValidDisplayName(cleanFromName))) {
+          return jsonResponse({ error: 'Provider from_name must be at most 200 characters, without quotes, backslashes, angle brackets or control characters' }, 400);
         }
 
         const id = (body.id || `${body.type}_${Date.now()}`).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
@@ -945,7 +974,7 @@ const handlers = {
         const name = body.name !== undefined ? body.name.trim() : existing.name;
         const type = body.type !== undefined ? body.type : existing.type;
         const fromEmail = body.from_email !== undefined ? body.from_email.replace(/[\r\n\0]+/g, '').trim() : existing.from_email;
-        const fromName = body.from_name !== undefined ? (body.from_name ? String(body.from_name).replace(/[\r\n\0]+/g, '').trim() : null) : existing.from_name;
+        const fromName = body.from_name !== undefined ? (body.from_name ? String(body.from_name).trim() : null) : existing.from_name;
         const priority = parseBoundedInteger(body.priority, existing.priority, 0, 1_000_000);
         const dailyLimit = parseBoundedInteger(body.daily_limit, existing.daily_limit, 0, 10_000_000);
         const isActive = body.is_active !== undefined ? (body.is_active ? 1 : 0) : existing.is_active;
@@ -956,8 +985,8 @@ const handlers = {
         if (!isValidMailbox(fromEmail)) {
           return jsonResponse({ error: 'Invalid provider from_email address' }, 400);
         }
-        if (fromName && fromName.length > 200) {
-          return jsonResponse({ error: 'Provider from_name must not exceed 200 characters' }, 400);
+        if (body.from_name !== undefined && fromName && (fromName.length > 200 || !isValidDisplayName(fromName))) {
+          return jsonResponse({ error: 'Provider from_name must be at most 200 characters, without quotes, backslashes, angle brackets or control characters' }, 400);
         }
 
         let credsJson = existing.credentials_json;
