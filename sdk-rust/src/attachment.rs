@@ -133,20 +133,18 @@ impl Attachment {
     /// Validate and convert to the wire format.
     pub(crate) fn to_wire(&self, index: usize) -> Result<WireAttachment, Error> {
         let at = format!("attachments[{index}]");
-        let filename: String = self
-            .filename
-            .as_deref()
-            .unwrap_or("")
-            .chars()
-            .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
-            .collect();
-        let filename = filename.trim().to_owned();
+        let filename = self.filename.as_deref().unwrap_or("").trim().to_owned();
         if filename.is_empty() {
             return Err(Error::validation(format!("{at}.filename is required")));
         }
         if filename.encode_utf16().count() > MAX_FILENAME_UTF16 {
             return Err(Error::validation(format!(
                 "{at}.filename exceeds {MAX_FILENAME_UTF16} characters"
+            )));
+        }
+        if filename.chars().any(is_bad_filename_char) {
+            return Err(Error::validation(format!(
+                "{at}.filename must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters"
             )));
         }
         let content = match &self.content {
@@ -183,6 +181,16 @@ pub(crate) struct WireAttachment {
     pub content: String,
     #[serde(rename = "mimeType", skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
+}
+
+/// Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
+/// inject MIME parameters, `;` starts a new parameter, `/` is a path separator some clients honor, and
+/// control characters (plus Unicode line separators) never belong in a header.
+fn is_bad_filename_char(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\\' | '/' | ';' | '\x00'..='\x1f' | '\x7f' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// `^[A-Za-z0-9+/]*={0,2}$`, in linear time.

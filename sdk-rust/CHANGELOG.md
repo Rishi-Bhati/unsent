@@ -15,4 +15,5 @@ Initial release.
 - Redirects are never followed; oversized responses are refused before they are read.
 - Async on tokio with `reqwest`/rustls, no `unsafe` code (`#![forbid(unsafe_code)]`), `#[non_exhaustive]` error enum. Rust 1.89+. Safe to share and clone between tasks.
 - `Debug` on `TransportRequest` redacts credential-bearing header values (`X-API-Key`, `X-Signature`, `X-Nonce`, `Authorization`, ...) and prints only the body length, so `{:?}` logging cannot leak the API key.
+- Reject quotes, backslashes, `/`, `;` and control characters in attachment filenames client-side to match the server's MIME parameter and path-separator rules.
 - The learned clock offset ignores server times outside 2000-01-01..2200-01-01, for both the `Date` header and the `/api/health` timestamp; a hostile server can no longer poison request timestamps.

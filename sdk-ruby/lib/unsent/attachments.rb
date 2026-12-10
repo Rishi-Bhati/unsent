@@ -14,6 +14,10 @@ module Unsent
     MAX_FILENAME = 255
     MAX_BODY_BYTES = 3 * 1024 * 1024
     BASE64 = %r{\A[A-Za-z0-9+/]*={0,2}\z}
+    # Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
+    # inject MIME parameters, ";" starts a new parameter, "/" is a path separator some clients honor, and
+    # control characters (plus Unicode line separators) never belong in a header.
+    BAD_FILENAME = %r{["\\/;\x00-\x1f\x7f\u0085\u2028\u2029]}
 
     MIME = {
       '.pdf' => 'application/pdf', '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg',
@@ -97,9 +101,13 @@ module Unsent
     def clean_filename(value, raw, at)
       value = !raw.is_a?(String) && Util.responds?(raw, :path) ? safe_basename(raw) : nil if value.nil?
       name = Util.utf8(value)
-      name = name.gsub(/[\r\n\0]/, '').strip if name
+      name = name.gsub(/\A[[:space:]]+|[[:space:]]+\z/, '') if name
       raise ValidationError, "#{at}.filename is required" if name.nil? || name.empty?
       raise ValidationError, "#{at}.filename exceeds #{MAX_FILENAME} characters" if name.length > MAX_FILENAME
+      if name.match?(BAD_FILENAME)
+        raise ValidationError,
+              "#{at}.filename must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters"
+      end
 
       name
     end

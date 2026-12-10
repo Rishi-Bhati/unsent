@@ -14,6 +14,10 @@ from .models import Attachment
 
 MAX_ATTACHMENTS = 20
 _BASE64_RE = re.compile(r"[A-Za-z0-9+/]*={0,2}")  # linear: no nested quantifiers
+# Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
+# inject MIME parameters, ";" starts a new parameter, "/" is a path separator some clients honor, and
+# control characters (plus Unicode line separators) never belong in a header.
+_BAD_FILENAME_RE = re.compile(r'["\\/;\x00-\x1f\x7f\u0085\u2028\u2029]')
 
 
 def _read_filelike(raw: Any, at: str) -> bytes:
@@ -56,11 +60,15 @@ def to_wire_attachment(att: Any, index: int) -> Dict[str, str]:
     name = as_str(raw_name)
     if name is None:
         raise UnsentValidationError(f"{at}.filename must be a string")
-    filename = "".join(ch for ch in name if ch not in "\r\n\0").strip()
+    filename = name.strip()
     if not filename:
         raise UnsentValidationError(f"{at}.filename is required")
     if utf16_len(filename) > 255:
         raise UnsentValidationError(f"{at}.filename exceeds 255 characters")
+    if _BAD_FILENAME_RE.search(filename):
+        raise UnsentValidationError(
+            f"{at}.filename must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters"
+        )
 
     text = as_str(raw)
     if text is not None:

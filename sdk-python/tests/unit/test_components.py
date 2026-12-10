@@ -79,8 +79,11 @@ class TestAttachments:
         w = to_wire_attachment({"filename": "a", "content": " aGVs\r\n bG8= "}, 0)
         assert w["content"] == "aGVsbG8="
 
-    def test_filename_control_chars_are_stripped(self):
-        assert to_wire_attachment({"filename": "a\r\nb.txt\0", "content": b"x"}, 0)["filename"] == "ab.txt"
+    def test_filename_whitespace_is_trimmed_and_bad_chars_are_rejected(self):
+        assert to_wire_attachment({"filename": "  ab.txt\r\n", "content": b"x"}, 0)["filename"] == "ab.txt"
+        for bad in ("a\r\nb.txt\0", "a/b.txt", "../etc/passwd", "a;b.txt", "report.pdf; name=evil"):
+            with pytest.raises(UnsentValidationError, match="must not contain quotes, backslashes, slashes, semicolons"):
+                to_wire_attachment({"filename": bad, "content": b"x"}, 0)
 
     def test_path_content_points_at_the_helper(self, tmp_path):
         with pytest.raises(UnsentValidationError, match="attachment_from_file"):

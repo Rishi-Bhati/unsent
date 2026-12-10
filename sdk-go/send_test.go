@@ -205,7 +205,7 @@ func TestAttachmentEncoding(t *testing.T) {
 		{Filename: "c.txt", Base64: "aGVs\nbG8=\n"},
 		{Reader: namedReader{strings.NewReader("file-body"), "d.txt"}, ContentType: "text/plain"},
 		{Filename: "e.bin", Content: big},
-		{Filename: " f\r\n.txt ", Reader: strings.NewReader("x")},
+		{Filename: " f.txt \r\n", Reader: strings.NewReader("x")},
 	}})
 	if err != nil {
 		t.Fatal(err)

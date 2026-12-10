@@ -800,3 +800,34 @@ async fn a_hostile_date_header_falls_back_to_the_health_probe() {
     assert!((off - 600_000).abs() < 5_000, "{off}");
     assert!((0..calls.len()).any(|i| calls.get(i).path() == "/api/health"));
 }
+
+#[tokio::test]
+async fn rejects_unsafe_characters_in_attachment_filenames() {
+    let (u, calls) = secret_client(|_, _| accepted(1));
+    for bad in [
+        "a\"b.pdf",
+        "a\\b.pdf",
+        "a/b.txt",
+        "../etc/passwd",
+        "a;b.txt",
+        "report.pdf; name=evil",
+        "a\r\nContent-Type: text/html.pdf",
+        "a\0.pdf",
+        "tab\t.pdf",
+        "a\u{2028}b.pdf",
+        "x.pdf\"; filename*=UTF-8''evil.exe; x=\"",
+    ] {
+        let err = u
+            .send(msg().attachment(Attachment::from_base64(bad, "aGk=")))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Validation(_)), "{bad:?}: {err:?}");
+        assert!(
+            err.to_string().contains(
+                "must not contain quotes, backslashes, slashes, semicolons, line breaks or other control characters"
+            ),
+            "{bad:?}: {err}"
+        );
+    }
+    assert_eq!(calls.len(), 0);
+}

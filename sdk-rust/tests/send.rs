@@ -536,7 +536,7 @@ async fn validation_errors_are_raised_before_any_network_io() {
         ),
         (
             "attachment filename of only CRLF",
-            ok().attachment(Attachment::from_base64("\r\n\0", "QQ==")),
+            ok().attachment(Attachment::from_base64("\r\n", "QQ==")),
             "filename is required",
         ),
         (
