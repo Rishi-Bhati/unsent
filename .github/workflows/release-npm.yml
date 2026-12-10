@@ -1,0 +1,107 @@
+name: Release npm
+
+# Publishes sdk/ to npm using trusted publishing (OIDC) when a `sdk-js/v*` tag is pushed.
+
+on:
+  push:
+    tags:
+      - 'sdk-js/v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag matches sdk/package.json
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        name: Compare tag and manifest versions
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#sdk-js/v}"
+          if [ "$version" = "$tag" ] || [ -z "$version" ]; then
+            echo "::error::Tag '$tag' does not match the 'sdk-js/v*' pattern"
+            exit 1
+          fi
+          manifest="$(python3 -c "import json; print(json.load(open('sdk/package.json'))['version'])")"
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::Tag version '$version' does not match sdk/package.json version '$manifest'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck, build, test and lint the package
+        run: npm run check
+
+  publish:
+    name: Publish to npm
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Use npm >= 11.5.1 for trusted publishing
+        run: |
+          npm install --global "npm@^11.5.1"
+          npm --version
+      - name: Install dependencies
+        run: npm ci
+      - name: Publish
+        run: npm publish --provenance --access public
+
+  release:
+    name: Create GitHub release
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="See [sdk/CHANGELOG.md](${{ github.server_url }}/${{ github.repository }}/blob/${tag}/sdk/CHANGELOG.md) for the full changelog."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release for $tag already exists; nothing to do."
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "unsent-sdk $VERSION (npm)" \
+              --notes "$notes"
+          fi

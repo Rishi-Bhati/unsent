@@ -1,0 +1,114 @@
+name: Release PyPI
+
+# Publishes sdk-python/ to PyPI using trusted publishing (OIDC) when a `sdk-python/v*` tag is pushed.
+
+on:
+  push:
+    tags:
+      - 'sdk-python/v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag matches sdk-python version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        name: Compare tag and manifest versions
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#sdk-python/v}"
+          if [ "$version" = "$tag" ] || [ -z "$version" ]; then
+            echo "::error::Tag '$tag' does not match the 'sdk-python/v*' pattern"
+            exit 1
+          fi
+          manifest="$(python3 - <<'PY'
+          import pathlib
+          import re
+
+          text = pathlib.Path("sdk-python/src/unsent/_version.py").read_text()
+          print(re.search(r'__version__\s*=\s*[\'"]([^\'"]+)[\'"]', text).group(1))
+          PY
+          )"
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::Tag version '$version' does not match sdk-python/src/unsent/_version.py version '$manifest'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: sdk-python/pyproject.toml
+      - name: Install the SDK with test and dev dependencies
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest
+      - name: Typecheck with mypy
+        run: mypy
+
+  publish:
+    name: Publish to PyPI
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install build tooling
+        run: python -m pip install --upgrade build
+      - name: Build sdist and wheel
+        run: python -m build
+        working-directory: sdk-python
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: sdk-python/dist/
+
+  release:
+    name: Create GitHub release
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="See [sdk-python/CHANGELOG.md](${{ github.server_url }}/${{ github.repository }}/blob/${tag}/sdk-python/CHANGELOG.md) for the full changelog."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release for $tag already exists; nothing to do."
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "unsent-sdk $VERSION (PyPI)" \
+              --notes "$notes"
+          fi
