@@ -651,6 +651,9 @@ const handlers = {
             continue;
           }
           if (existing.idempotency_hash !== idempotencyHash) {
+            // The id is part of the SDK wire contract (sdk/SPEC.md: existing_email_id is
+            // read from `id` in 409 bodies). It discloses nothing new: there is a single
+            // API key, and any holder of it can already list every email.
             return jsonResponse({
               error: 'Idempotency key was already used for a different email',
               code: 'idempotency_key_conflict',
@@ -830,8 +833,10 @@ const handlers = {
         }
 
         if (qParam && qParam.trim()) {
-          const likeTerm = `%${qParam.trim()}%`;
-          conditions.push(`(subject LIKE ?${bindings.length + 1} OR to_json LIKE ?${bindings.length + 1} OR from_email LIKE ?${bindings.length + 1} OR provider_used LIKE ?${bindings.length + 1} OR body LIKE ?${bindings.length + 1} OR error LIKE ?${bindings.length + 1})`);
+          // Match the search text literally: escape the LIKE wildcards and the escape character.
+          const likeTerm = `%${qParam.trim().replace(/[\\%_]/g, '\\$&')}%`;
+          const n = bindings.length + 1;
+          conditions.push(`(${['subject', 'to_json', 'from_email', 'provider_used', 'body', 'error'].map(col => `${col} LIKE ?${n} ESCAPE '\\'`).join(' OR ')})`);
           bindings.push(likeTerm);
         }
 
@@ -1235,7 +1240,10 @@ const handlers = {
         }
         const body: any = await request.json();
         const id = body.id || body.provider_id;
-        const testTo = (body.to || body.from_email || 'test@example.com').replace(/[\r\n\0]+/g, '').trim();
+        const testTo = String(body.to || body.from_email || 'test@example.com').trim();
+        if (!isValidMailbox(testTo, MAX_RECIPIENT_LENGTH)) {
+          return jsonResponse({ error: 'Test recipient must be one bare email address', code: 'validation_error' }, 400);
+        }
 
         let provider: ProviderRecord | null = null;
 
@@ -1274,7 +1282,7 @@ const handlers = {
         const testMsg = {
           to: [testTo],
           subject: `Test verification from ${provider.name} (${provider.type.toUpperCase()})`,
-          body: `<h1>ESET Mail Provider Test</h1><p>Congratulations! Your email provider <b>${provider.name}</b> (${provider.type}) is configured correctly and working seamlessly.</p><p>Timestamp: ${new Date().toISOString()}</p>`,
+          body: `<h1>ESET Mail Provider Test</h1><p>Congratulations! Your email provider <b>${escapeHtml(provider.name)}</b> (${escapeHtml(provider.type)}) is configured correctly and working seamlessly.</p><p>Timestamp: ${new Date().toISOString()}</p>`,
           fromEmail: provider.from_email,
           fromName: provider.from_name || undefined,
         };
