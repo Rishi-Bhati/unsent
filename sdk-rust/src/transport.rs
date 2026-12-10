@@ -29,7 +29,10 @@ impl Method {
 }
 
 /// A request the SDK wants sent.
-#[derive(Debug, Clone)]
+///
+/// `Debug` redacts the values of credential-bearing headers (`X-API-Key`, `X-Signature`, `Authorization`, ...)
+/// and does not print the body, so `{:?}` output is safe to log.
+#[derive(Clone)]
 pub struct TransportRequest {
     /// HTTP method.
     pub method: Method,
@@ -48,6 +51,55 @@ impl TransportRequest {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Printed instead of a credential (the same marker the SDK uses when it scrubs server text).
+const REDACTED: &str = "***";
+
+/// Whether a header value may carry a credential, signature or session identifier.
+fn is_sensitive_header(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(
+        n.as_str(),
+        "x-api-key"
+            | "x-signature"
+            | "x-nonce"
+            | "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+    ) || n.contains("key")
+        || n.contains("secret")
+        || n.contains("token")
+        || n.contains("signature")
+        || n.contains("auth")
+        || n.contains("password")
+}
+
+impl fmt::Debug for TransportRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(k, v)| {
+                let shown = if is_sensitive_header(k) {
+                    REDACTED
+                } else {
+                    v.as_str()
+                };
+                (k.as_str(), shown)
+            })
+            .collect();
+        f.debug_struct("TransportRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .field(
+                "body",
+                &self.body.as_ref().map(|b| format!("<{} bytes>", b.len())),
+            )
+            .finish()
     }
 }
 
