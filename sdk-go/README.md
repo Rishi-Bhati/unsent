@@ -37,7 +37,7 @@ func main() {
 ## Install
 
 ```bash
-go get github.com/Rishi-Bhati/Serverless-email-service/sdk-go
+go get github.com/Rishi-Bhati/Serverless-email-service/sdk-go@latest
 ```
 
 The package name is `unsent`; the examples import it as `unsent "github.com/Rishi-Bhati/Serverless-email-service/sdk-go"`.
@@ -138,6 +138,8 @@ client.Send(ctx, unsent.SendParams{
 ```
 
 Set exactly one of `Content`, `Reader` or `Base64`. A `Base64` string must be valid padded standard base64 (whitespace is ignored); to attach text or binary data pass `Content` instead. Readers are read fully, bounded by the request limit.
+
+Attachment filenames may not contain quotes (`"`), backslashes, `/`, `;`, line breaks or other control characters. The SDK returns a `*ValidationError` before any request is made.
 
 The service stores the body and attachments together in one database row, so keep the total under about **1.4 MB of raw attachment data**. Larger emails are rejected with a `413 payload_too_large`.
 
@@ -335,3 +337,7 @@ eval "$(scripts/e2e-server.sh start 8812)"
 (cd sdk-go && go test -race -count=1 -run E2E -v ./...)
 scripts/e2e-server.sh stop 8812
 ```
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).

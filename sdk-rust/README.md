@@ -141,7 +141,7 @@ Everything is validated **before any network I/O**; invalid input returns `Error
 - Every address must be a string containing `@`, and must not contain CR, LF or NUL.
 - `subject` is required and must not be blank; over 1000 UTF-16 units it is rejected with the counted length in the message.
 - At least one of `html`/`text` must be non-blank. If only text is given, the SDK derives `<div style="white-space:pre-wrap">` + HTML-escaped text (`& < > " '`) + `</div>`, because the API requires an HTML body.
-- Attachments: at most 20, each with a non-blank filename (≤ 255 UTF-16 units, no CR/LF/NUL) and non-empty content.
+- Attachments: at most 20, each with a non-blank filename (≤ 255 UTF-16 units, with no quotes, backslashes, `/`, `;`, line breaks or other control characters) and non-empty content.
 - `from` must have a non-blank email and no CR/LF/NUL in the email or the display name.
 - `provider_id` must be non-blank and at most 255 UTF-16 units.
 - The finished JSON body must be at most 3 MiB; larger messages are refused as `payload_too_large` **before** the base64 is built, so a huge attachment cannot exhaust memory.
@@ -729,3 +729,7 @@ scripts/e2e-server.sh mails 8814                # what the SMTP sink received
 All three `SECURITY_MODE`s are exercised (`UNSENT_E2E_MODE` is exported by the script). The credentials are fixed test values, only `noreply@e2e.test` is an authorized sender, and nothing is delivered anywhere but the local sink.
 
 The examples are runnable as they are: `cargo run --example custom_transport`, `--example errors`, `--example cancel`, `--example axum_handler` and `--example attachments` need no server, while `basic` and `list_and_iterate` exit early with a note when `UNSENT_BASE_URL` is unset.
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).
