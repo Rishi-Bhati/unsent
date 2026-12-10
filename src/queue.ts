@@ -19,6 +19,8 @@ export interface Env {
   IDEMPOTENCY_TTL_HOURS?: string; // How long an idempotency key is remembered (default: '24', range 1-720)
   SECURITY_MODE?: string;     // 'api-key-only' | 'signed' | 'full'  (default: 'full')
   NONCE_TTL_SECONDS?: string; // How long to keep used nonces in D1 (default: '300' = 5 minutes)
+  ALLOWED_ORIGINS?: string;   // Comma-separated origins allowed to call the SDK/API-key endpoints from a browser (default: any, "*"). Admin endpoints are never cross-origin.
+  SEND_RATE_LIMIT_PER_MINUTE?: string; // Max POST /api/send requests per minute across all clients; 429 rate_limited beyond it (default: unset/0 = unlimited)
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_SECURE?: string;

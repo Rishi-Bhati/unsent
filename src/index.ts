@@ -31,6 +31,7 @@ import {
   MAX_RECIPIENT_LENGTH,
   MAX_SENDER_LENGTH,
 } from './validation';
+import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -112,16 +113,94 @@ function parseRecipient(field: any, fieldName: string): string {
   return JSON.stringify(cleanList);
 }
 
-// CORS headers — allow all security-related and multi-provider request headers
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers':
-    'Content-Type, Authorization, X-Session-Token, X-API-Key, X-Timestamp, X-Nonce, X-Signature, X-Sender-Email, X-Provider-Id, Idempotency-Key',
-  'Access-Control-Max-Age': '86400',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
+// Failed dashboard logins allowed per client IP per window before 429 rate_limited.
+const LOGIN_MAX_FAILED_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SEND_WINDOW_MS = 60 * 1000;
+
+/**
+ * CORS. Only the API-key endpoints the SDKs call are offered to other origins:
+ * POST /api/send and GET /api/{health,status,emails,emails/:id,logs,logs/:id}.
+ * Dashboard and admin endpoints (/api/auth/*, /api/keys, /api/providers*,
+ * DELETE /api/emails/:id) are same-origin only and never get CORS headers.
+ *
+ * ALLOWED_ORIGINS (optional): comma-separated list of origins, e.g.
+ * "https://app.example.com,https://admin.example.com". When set, the API-key
+ * endpoints echo only a matching Origin instead of "*".
+ */
+const CORS_ALLOW_HEADERS =
+  'Content-Type, Authorization, X-Session-Token, X-API-Key, X-Timestamp, X-Nonce, X-Signature, X-Sender-Email, X-Provider-Id, Idempotency-Key';
+
+function isCrossOriginApiRoute(pathname: string, method: string): boolean {
+  if (pathname === '/api/send') return method === 'POST';
+  if (
+    pathname === '/api/health' || pathname === '/api/status' ||
+    pathname === '/api/emails' || pathname === '/api/logs' ||
+    /^\/api\/(?:emails|logs)\/\d+$/.test(pathname)
+  ) {
+    return method === 'GET';
+  }
+  return false;
+}
+
+function normalizeOrigin(origin: string): string {
+  return origin.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+/** Parsed ALLOWED_ORIGINS, or null when unset (or "*"), meaning any origin. */
+function allowedOrigins(env: Env): Set<string> | null {
+  const list = (env.ALLOWED_ORIGINS || '').split(',').map(normalizeOrigin).filter(Boolean);
+  if (list.length === 0 || list.includes('*')) return null;
+  return new Set(list);
+}
+
+/** Add CORS headers to an /api/* response according to the rules above. */
+function applyCors(request: Request, env: Env, response: Response): Response {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/api/')) return response;
+
+  const isPreflight = request.method === 'OPTIONS';
+  const method = isPreflight
+    ? (request.headers.get('Access-Control-Request-Method') || '').trim().toUpperCase()
+    : request.method;
+  const allowed = allowedOrigins(env);
+
+  const res = new Response(response.body, response);
+  if (allowed) res.headers.append('Vary', 'Origin');
+  if (!isCrossOriginApiRoute(url.pathname, method)) return res;
+
+  let allowOrigin: string | null = '*';
+  if (allowed) {
+    const origin = request.headers.get('Origin');
+    allowOrigin = origin && allowed.has(normalizeOrigin(origin)) ? origin : null;
+  }
+  if (!allowOrigin) return res;
+
+  res.headers.set('Access-Control-Allow-Origin', allowOrigin);
+  res.headers.set('Access-Control-Expose-Headers', 'Idempotent-Replayed, Retry-After');
+  if (isPreflight) {
+    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.headers.set('Access-Control-Allow-Headers', CORS_ALLOW_HEADERS);
+    res.headers.set('Access-Control-Max-Age', '86400');
+  }
+  return res;
+}
+
+/** SEND_RATE_LIMIT_PER_MINUTE: max POST /api/send requests per minute across all clients; unset or 0 = unlimited. */
+function sendRateLimitPerMinute(env: Env): number {
+  const raw = (env.SEND_RATE_LIMIT_PER_MINUTE || '').trim();
+  if (!raw) return 0;
+  const limit = Number(raw);
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1_000_000) {
+    throw new ConfigError('SEND_RATE_LIMIT_PER_MINUTE must be an integer between 0 and 1000000');
+  }
+  return limit;
+}
+
+function rateLimitedResponse(hit: RateLimitHit, error: string): Response {
+  const retryAfter = retryAfterSeconds(hit);
+  return jsonResponse({ error, code: 'rate_limited' }, 429, { 'Retry-After': String(retryAfter) });
+}
 
 // Default machine-readable code for error responses that do not set a more specific one.
 const DEFAULT_ERROR_CODES: Record<number, string> = {
@@ -148,8 +227,6 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
     headers: {
       ...extraHeaders,
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Expose-Headers': 'Idempotent-Replayed',
       // API responses include message bodies, delivery logs, and (for the
       // authenticated credential endpoint) secrets. Do not retain them in
       // browser or intermediary caches.
@@ -213,9 +290,12 @@ const handlers = {
       });
     }
 
-    // 2. CORS preflight
+    // 2. CORS preflight (Access-Control-* headers are added by applyCors)
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: CORS_HEADERS });
+      return new Response(null, {
+        status: 204,
+        headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
+      });
     }
 
     // 2b. GET /api/health — Telemetry and uptime probe
@@ -231,6 +311,22 @@ const handlers = {
     // 2c. POST /api/auth/login — Dashboard administrator authentication
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       try {
+        // Count the attempt before checking it (atomic, so parallel guesses are
+        // counted too) and take it back if the login succeeds, so only failures
+        // accumulate. Keyed per client IP, so other clients' failures never block
+        // a legitimate administrator. A rate-limit store failure is logged and
+        // does not block login: the password check still applies.
+        const loginBucket = `login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`;
+        let loginHit: RateLimitHit | null = null;
+        try {
+          loginHit = await hitRateLimit(env.DB, loginBucket, LOGIN_WINDOW_MS);
+        } catch (e) {
+          console.error('Login rate limit unavailable:', e);
+        }
+        if (loginHit && loginHit.count > LOGIN_MAX_FAILED_ATTEMPTS) {
+          return rateLimitedResponse(loginHit, 'Too many failed login attempts. Try again later.');
+        }
+
         const body: any = await request.json();
         const username = String(body.username || '');
         const password = String(body.password || '');
@@ -238,6 +334,13 @@ const handlers = {
         const valid = await verifyAdminCredentials(username, password, env);
         if (!valid) {
           return jsonResponse({ error: 'Invalid username or password' }, 401);
+        }
+        if (loginHit) {
+          try {
+            await undoRateLimitHit(env.DB, loginBucket, loginHit);
+          } catch (e) {
+            console.error('Login rate limit undo failed:', e);
+          }
         }
 
         // Sessions are signed only with the key derived from the admin credentials.
@@ -282,6 +385,15 @@ const handlers = {
             { error: 'Unauthorized', code: authResult.code || 'unauthorized', reason: authResult.reason },
             401
           );
+        }
+
+        // Optional global send rate limit, counted only for authenticated requests.
+        const sendLimit = sendRateLimitPerMinute(env);
+        if (sendLimit > 0) {
+          const sendHit = await hitRateLimit(env.DB, 'send:global', SEND_WINDOW_MS);
+          if (sendHit.count > sendLimit) {
+            return rateLimitedResponse(sendHit, `Send rate limit exceeded (${sendLimit} per minute). Retry after the Retry-After interval.`);
+          }
         }
 
         let body: any;
@@ -1206,13 +1318,15 @@ const handlers = {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    let response: Response;
     try {
-      return await handlers.route(request, env, ctx);
+      response = await handlers.route(request, env, ctx);
     } catch (err) {
       // Last-resort guard for routes without their own handler, so an uncaught
       // exception never returns the platform's error page or internal details.
-      return errorResponse(err, `${request.method} ${new URL(request.url).pathname}`);
+      response = errorResponse(err, `${request.method} ${new URL(request.url).pathname}`);
     }
+    return applyCors(request, env, response);
   },
   scheduled: handlers.scheduled,
 };
