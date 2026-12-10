@@ -136,6 +136,8 @@ client.send_email(
 - any other `String` — treated as **already base64-encoded** and validated;
 - an IO-like object responding to `read` (`File`, `StringIO`, `Tempfile`, ...) — its remaining bytes.
 
+Attachment filenames may not contain quotes (`"`), backslashes, `/`, `;`, line breaks or other control characters. The SDK rejects the send with a validation error before any request is made.
+
 The service stores the body and attachments together in one database row, so keep the total under about **1.4 MB of raw attachment data**. Larger emails are rejected with a `413 payload_too_large`.
 
 ### Idempotency and retries
@@ -391,3 +393,7 @@ eval "$(scripts/e2e-server.sh start 8813)"
 rake test:e2e
 scripts/e2e-server.sh stop 8813
 ```
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).

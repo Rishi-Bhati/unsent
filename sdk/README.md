@@ -121,6 +121,8 @@ import { attachmentFromFile } from 'unsent-sdk/node';
 attachments: [await attachmentFromFile('./invoice.pdf')]
 ```
 
+Attachment filenames may not contain quotes (`"`), backslashes, `/`, `;`, line breaks or other control characters. The SDK rejects the send with a validation error before any request is made.
+
 The service stores the body and attachments together in one database row, so keep the total under about **1.4 MB of raw attachment data**. Larger emails are rejected with a `413 payload_too_large`.
 
 ### Idempotency and retries
@@ -277,3 +279,7 @@ npm run check                       # typecheck, build, unit tests, package lint
 UNSENT_E2E_BASE_URL=http://localhost:8787 UNSENT_E2E_API_KEY=... UNSENT_E2E_API_SECRET=... \
   UNSENT_E2E_FROM=you@example.com npm run test:e2e   # live tests against `wrangler dev` (SECURITY_MODE=full)
 ```
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).

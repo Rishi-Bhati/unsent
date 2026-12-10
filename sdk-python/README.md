@@ -135,6 +135,8 @@ unsent.send(
 
 A `content` that is `str` is treated as **already base64-encoded** (and validated). Pass `bytes`, `bytearray`, `memoryview` or a binary file object and the SDK encodes it. Plain `dict`s with the same keys (`filename`, `content`, `content_type` / `mime_type`) work too.
 
+Attachment filenames may not contain quotes (`"`), backslashes, `/`, `;`, line breaks or other control characters. The SDK rejects the send with a validation error before any request is made.
+
 The service stores the body and attachments together in one database row, so keep the total under about **1.4 MB of raw attachment data**. Larger emails are rejected with a `413 payload_too_large`.
 
 ### Idempotency and retries
@@ -393,3 +395,7 @@ eval "$(scripts/e2e-server.sh start 8811)"
 pytest tests/e2e -q
 scripts/e2e-server.sh stop 8811
 ```
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).
