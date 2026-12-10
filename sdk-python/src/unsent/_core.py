@@ -19,7 +19,7 @@ import random
 import re
 import socket
 import time
-from typing import Any, Dict, Generator, List, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Generator, List, Mapping, Optional, Union
 from urllib.parse import quote, urlencode, urlsplit
 
 from ._crypto import random_nonce, sign_request
@@ -42,6 +42,12 @@ MAX_RETRY_AFTER_S = 60.0
 BASE_BACKOFF_S = 0.5
 #: Skews smaller than this are not worth correcting (the server tolerates 180 s).
 MIN_CLOCK_CORRECTION_MS = 30_000
+#: Server clocks outside this window are ignored (a hostile ``Date`` header must not poison signatures).
+MIN_PLAUSIBLE_SERVER_TIME_MS = float(calendar.timegm((2000, 1, 1, 0, 0, 0)) * 1000)
+MAX_PLAUSIBLE_SERVER_TIME_MS = float(calendar.timegm((2200, 1, 1, 0, 0, 0)) * 1000)
+#: Credentials shorter than this are not redacted from server text (it would garble messages).
+MIN_REDACT_LENGTH = 8
+REDACTED = "[REDACTED]"
 MAX_ATTEMPT_TIMEOUT_S = 86_400.0
 MAX_BODY_BYTES = 3 * 1024 * 1024
 USER_AGENT = f"unsent-sdk-python/{__version__}"
@@ -50,6 +56,16 @@ USER_AGENT = f"unsent-sdk-python/{__version__}"
 def now_ms() -> float:
     """Wall clock in milliseconds (patched by tests)."""
     return time.time() * 1000.0
+
+
+def plausible_server_time_ms(ms: Any) -> bool:
+    """True for a finite server clock reading (epoch milliseconds) between 2000-01-01 and 2200-01-01."""
+    return (
+        isinstance(ms, (int, float))
+        and not isinstance(ms, bool)
+        and math.isfinite(ms)
+        and MIN_PLAUSIBLE_SERVER_TIME_MS <= ms <= MAX_PLAUSIBLE_SERVER_TIME_MS
+    )
 
 
 def monotonic() -> float:
@@ -243,6 +259,22 @@ class ClientState:
     def has_api_secret(self) -> bool:
         return self._api_secret is not None
 
+    def redact(self, text: str) -> str:
+        """Remove the credentials from text a (possibly hostile) server sent back, before it reaches an error."""
+        out = text
+        secrets = [s.reveal() for s in (self._api_key, self._api_secret) if s is not None]
+        # Longest first, so a credential that contains the other is not left half-redacted.
+        for secret in sorted(secrets, key=len, reverse=True):
+            if len(secret) < MIN_REDACT_LENGTH:
+                continue
+            # Also the JSON-escaped and URL-encoded spellings, in case the secret contains special characters.
+            pct = quote(secret, safe="")
+            pct_lower = re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), pct)
+            forms = {secret, json.dumps(secret)[1:-1], pct, pct_lower}
+            for form in sorted(forms, key=len, reverse=True):
+                out = out.replace(form, REDACTED)
+        return out
+
     def __repr__(self) -> str:
         return f"ClientState(base_url={self.base_url!r}, has_api_secret={self.has_api_secret})"
 
@@ -333,7 +365,13 @@ def scrub_traceback(exc: Optional[BaseException]) -> None:
 
 
 def map_transport_error(
-    exc: BaseException, *, cancel: CancelToken, timeout: float, host: str, path: str
+    exc: BaseException,
+    *,
+    cancel: CancelToken,
+    timeout: float,
+    host: str,
+    path: str,
+    redact: Callable[[str], str] = lambda text: text,
 ) -> Optional[UnsentError]:
     """Translate an exception raised by a transport. ``None`` means: not ours, re-raise."""
     if isinstance(exc, UnsentError):
@@ -346,8 +384,13 @@ def map_transport_error(
         return UnsentTimeoutError(f"Request to {path} timed out after {timeout:g} s", cause=exc)
     if isinstance(exc, (OSError, http.client.HTTPException, EOFError)):
         cause = exc.__cause__ or exc
-        detail = clean_text(str(cause) or type(cause).__name__)
-        return UnsentConnectionError(f"Could not reach {host}: {detail}", cause=exc)
+        raw_detail = str(cause) or type(cause).__name__
+        detail = clean_text(redact(raw_detail))
+        # A hostile peer can put text it chose (e.g. an echoed credential) into the exception; do not chain it.
+        safe_cause: BaseException = exc
+        if redact(raw_detail) != raw_detail or redact(repr(exc)) != repr(exc):
+            safe_cause = RuntimeError(f"{type(exc).__name__}: {clean_text(redact(str(exc)), 300)}")
+        return UnsentConnectionError(f"Could not reach {host}: {detail}", cause=safe_cause)
     return None
 
 
@@ -367,7 +410,7 @@ def interpret(resp: TransportResponse, st: ClientState, path: str) -> CallResult
     headers = resp.headers
     if 300 <= status < 400:
         location = headers.get("location")
-        where = f" to {clean_text(location)}" if location else ""
+        where = f" to {clean_text(st.redact(location))}" if location else ""
         raise UnsentError(
             f"{path} was redirected{where}. The SDK does not follow redirects because that would send your API key "
             "to another host. Set base_url to the final URL (use https://).",
@@ -375,13 +418,21 @@ def interpret(resp: TransportResponse, st: ClientState, path: str) -> CallResult
         )
     text, parsed, is_json = parse_body(resp.body)
     if not 200 <= status < 300:
+        # Redact the raw text first so ``err.body`` and every derived field are clean, then parse again.
+        redacted_text = st.redact(text)
+        if redacted_text != text:
+            text, parsed, is_json = parse_body(redacted_text)
+        server_time = parse_http_date(headers.get("date"))
+        if server_time is not None and not plausible_server_time_ms(server_time * 1000.0):
+            server_time = None
         raise api_error_from_response(
             status,
             parsed if is_json else text,
             has_api_secret=st.has_api_secret,
             retry_after=parse_retry_after(headers.get("retry-after")),
-            server_time=parse_http_date(headers.get("date")),
+            server_time=server_time,
             status_text=resp.reason if isinstance(resp.reason, str) else "",
+            redact=st.redact,
         )
     if not is_json:
         raise UnsentError(
@@ -432,7 +483,7 @@ def _sync_clock(st: ClientState, err: UnsentError, timeout: float, cancel: Cance
     server_ms: Optional[float] = None
     local_ms = now_ms()
     st_time = getattr(err, "server_time", None)
-    if isinstance(st_time, (int, float)):
+    if isinstance(st_time, (int, float)) and plausible_server_time_ms(st_time * 1000.0):
         server_ms = st_time * 1000.0
     else:
         try:
@@ -443,7 +494,7 @@ def _sync_clock(st: ClientState, err: UnsentError, timeout: float, cancel: Cance
         except UnsentError:
             return False
         ts = res.data.get("timestamp") if isinstance(res.data, dict) else None
-        if not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts):
+        if not isinstance(ts, (int, float)) or not plausible_server_time_ms(ts):
             return False
         server_ms = float(ts)
         local_ms = (before + after) / 2.0

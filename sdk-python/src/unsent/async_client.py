@@ -127,10 +127,10 @@ class _AsyncRunner:
             try:
                 resp = work.result()
             except BaseException as exc:
-                mapped = _core.map_transport_error(exc, cancel=cancel, timeout=request.timeout, host=self.state.host, path=path)
+                mapped = _core.map_transport_error(exc, cancel=cancel, timeout=request.timeout, host=self.state.host, path=path, redact=self.state.redact)
                 if mapped is None or mapped is exc:
                     raise
-                raise mapped from exc
+                raise mapped from mapped.__cause__ if mapped.__cause__ is not None else exc
             if not isinstance(resp, TransportResponse):
                 raise UnsentError("The transport did not return a TransportResponse", code="invalid_response")
             return resp

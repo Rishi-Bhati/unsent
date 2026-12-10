@@ -6,7 +6,7 @@ Branch on ``error.code`` (stable) rather than on the message (may change).
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Type
+from typing import Any, Callable, Dict, Optional, Type
 
 __all__ = [
     "UnsentError",
@@ -186,6 +186,19 @@ def _clip(text: str) -> str:
     return text if len(text) <= _MAX_TEXT else text[:_MAX_TEXT] + "..."
 
 
+def _redact_value(value: Any, redact: Callable[[str], str], depth: int = 0) -> Any:
+    """Redact every string (and mapping key) in a parsed JSON body."""
+    if isinstance(value, str):
+        return redact(value)
+    if depth > 64:
+        return None
+    if isinstance(value, list):
+        return [_redact_value(v, redact, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {redact(k) if isinstance(k, str) else k: _redact_value(v, redact, depth + 1) for k, v in value.items()}
+    return value
+
+
 def api_error_from_response(
     status: int,
     body: Any,
@@ -194,8 +207,15 @@ def api_error_from_response(
     retry_after: Optional[float] = None,
     server_time: Optional[float] = None,
     status_text: str = "",
+    redact: Optional[Callable[[str], str]] = None,
 ) -> UnsentAPIError:
-    """Build the right error class from an HTTP error response."""
+    """Build the right error class from an HTTP error response.
+
+    ``redact`` scrubs credentials from every server-provided string (body, code, message, reason, status text).
+    """
+    if redact is not None:
+        body = _redact_value(body, redact)
+        status_text = redact(status_text)
     obj: Optional[Dict[str, Any]] = body if isinstance(body, dict) else None
     raw_code = obj.get("code") if obj else None
     if isinstance(raw_code, str) and raw_code:

@@ -19,7 +19,7 @@ import traceback
 
 import pytest
 
-from helpers import API_KEY, API_SECRET, BASE, MockTransport, accepted, api_error, raw, resp
+from helpers import API_KEY, API_SECRET, BASE, Flavor, MockTransport, accepted, api_error, raw, resp
 from servers import RawServer, respond
 from unsent import AsyncUnsent, Unsent, UnsentConfigError, UnsentError, UnsentValidationError
 from unsent._crypto import random_nonce, random_uuid
@@ -462,6 +462,128 @@ class TestRandomness:
             c.send(**MSG, idempotency_key="same")
         assert len({r.header("X-Signature") for r in m.calls}) == 5
         assert len({r.body for r in m.calls}) == 1  # identical body, still distinct signatures (fresh nonce)
+
+
+@pytest.fixture(params=["sync", "async"])
+def flv(request):
+    return Flavor(request.param)
+
+
+def _leaks(err):
+    blob = blob_of_error(err)
+    return [x for x in (KEY, SECRET) if x in blob]
+
+
+class TestServerEchoesCredentials:
+    """A hostile server or misconfigured proxy that reflects X-API-Key / the secret must not reach errors or logs."""
+
+    def make(self, flv, handler, **kw):
+        return flv.make(handler, api_key=KEY, api_secret=SECRET, max_retries=0, **kw)
+
+    def test_location_header(self, flv):
+        m, c = self.make(flv, lambda r, n: raw(b"", 302, {"Location": f"https://evil.test/?k={KEY}&s={SECRET}"}))
+        err = flv.raises(lambda: c.status())
+        assert err.code == "unexpected_redirect" and "[REDACTED]" in str(err) and not _leaks(err)
+
+    def test_location_header_url_encoded(self, flv):
+        from urllib.parse import quote
+
+        key = "key/with+special&chars=1"
+        m, c = flv.make(lambda r, n: raw(b"", 302, {"Location": "https://e.test/?k=" + quote(key, safe="")}), api_key=key, max_retries=0)
+        err = flv.raises(lambda: c.status())
+        assert quote(key, safe="") not in str(err) and key not in str(err)
+
+    def test_json_error_body_every_field(self, flv):
+        body = {"error": f"bad key {KEY}", "code": f"c-{SECRET}", "reason": f"secret {SECRET}", "extra": [{"x": KEY}], KEY: 1}
+        m, c = self.make(flv, lambda r, n: resp(body, 401))
+        err = flv.raises(lambda: c.send(**MSG))
+        assert not _leaks(err)
+        assert KEY not in str(err.body) and SECRET not in str(err.body)
+        assert "[REDACTED]" in err.message and "[REDACTED]" in err.reason and "[REDACTED]" in err.code
+
+    def test_json_error_body_with_unicode_escaped_credentials(self, flv):
+        escaped = "".join(f"\\u{ord(ch):04x}" for ch in SECRET)
+        m, c = self.make(flv, lambda r, n: raw(('{"error":"x ' + escaped + '","code":"bad"}').encode(), 400))
+        err = flv.raises(lambda: c.send(**MSG))
+        assert not _leaks(err) and SECRET not in str(err.body)
+
+    def test_json_escaped_credential_with_special_characters(self, flv):
+        key = 'ab"cd\\ef-1234'
+        m, c = flv.make(lambda r, n: raw(json.dumps({"error": f"echo {key}", "code": "x"}).encode(), 500), api_key=key, max_retries=0)
+        err = flv.raises(lambda: c.status())
+        assert key not in repr(err.body) and key not in str(err) and json.dumps(key)[1:-1] not in str(err.body)
+
+    def test_non_json_body(self, flv):
+        m, c = self.make(flv, lambda r, n: raw(f"<html>proxy saw X-API-Key: {KEY} sig {SECRET}</html>".encode(), 502))
+        err = flv.raises(lambda: c.status())
+        assert not _leaks(err) and isinstance(err.body, str) and "[REDACTED]" in err.body
+
+    def test_status_reason_phrase(self, flv):
+        m, c = self.make(flv, lambda r, n: raw(b"", 503, {}, reason=f"down for {KEY}"))
+        err = flv.raises(lambda: c.status())
+        assert not _leaks(err) and "[REDACTED]" in str(err)
+
+    def test_short_credentials_are_not_redacted(self, flv):
+        m, c = flv.make(lambda r, n: raw(b"abc is the key", 502), api_key="abc", max_retries=0)
+        assert "abc is the key" in str(flv.raises(lambda: c.status()))
+
+    def test_transport_exception_detail_and_cause(self, flv):
+        m, c = self.make(flv, lambda r, n: (_ for _ in ()).throw(ConnectionResetError(f"proxy echoed {KEY} and {SECRET}")))
+        err = flv.raises(lambda: c.send(**MSG))
+        assert err.code == "connection_error" and not _leaks(err)
+
+    def test_over_real_sockets(self):
+        with RawServer(respond(302, b"", [("Location", f"https://e.test/{KEY}")], f"Found {SECRET}")) as srv:
+            err = pytest.raises(UnsentError, Unsent(base_url=srv.url, api_key=KEY, api_secret=SECRET, max_retries=0).status).value
+        assert not _leaks(err)
+        with RawServer(respond(500, f'{{"error":"{KEY}","reason":"{SECRET}"}}'.encode(), reason=f"Err {KEY}")) as srv:
+            err = pytest.raises(UnsentError, Unsent(base_url=srv.url, api_key=KEY, api_secret=SECRET, max_retries=0).status).value
+        assert not _leaks(err)
+
+
+class TestHostileServerClock:
+    HOSTILE = ["Thu, 01 Jan 1970 00:00:00 GMT", "Fri, 31 Dec 9999 23:59:59 GMT", "Sat, 31 Dec 1999 23:59:59 GMT", "Fri, 01 Jan 2200 00:00:01 GMT"]
+
+    def skew_handler(self, date, health=None):
+        def handler(rec, n):
+            if rec.path == "/api/health":
+                if health is None:
+                    raise ConnectionError("down")
+                return resp({"status": "ok", "timestamp": health})
+            return api_error(401, "timestamp_skew", "Unauthorized", "x", {"Date": date})
+
+        return handler
+
+    @pytest.mark.parametrize("date", HOSTILE)
+    def test_out_of_range_date_header_never_changes_the_clock_offset(self, flv, date):
+        m, c = flv.make(self.skew_handler(date), api_key=KEY, api_secret=SECRET, max_retries=0)
+        err = flv.raises(lambda: c.send(**MSG))
+        assert err.code == "timestamp_skew"
+        assert c._runner.state.clock_offset_ms == 0
+        assert err.server_time is None
+        assert len([r for r in m.calls if r.path == "/api/send"]) == 1
+
+    @pytest.mark.parametrize("ts", [0, 1, 4_102_444_800_000 * 100, 253_402_300_799_000, 1e308, float("inf"), -5, 946_684_799_999])
+    @pytest.mark.parametrize("date", ["Thu, 01 Jan 1970 00:00:00 GMT", "Fri, 31 Dec 9999 23:59:59 GMT"])
+    def test_out_of_range_health_timestamp_never_changes_the_clock_offset(self, flv, date, ts):
+        m, c = flv.make(self.skew_handler(date, health=ts), api_key=KEY, api_secret=SECRET, max_retries=0)
+        assert flv.raises(lambda: c.send(**MSG)).code == "timestamp_skew"
+        assert c._runner.state.clock_offset_ms == 0
+        assert len([r for r in m.calls if r.path == "/api/send"]) == 1
+
+    def test_a_plausible_health_timestamp_still_corrects_after_a_hostile_date(self, flv):
+        server_ms = time.time() * 1000 + 600_000
+
+        def handler(rec, n):
+            if rec.path == "/api/health":
+                return resp({"status": "ok", "timestamp": server_ms})
+            if abs(int(rec.header("X-Timestamp")) - server_ms / 1000) > 180:
+                return api_error(401, "timestamp_skew", "Unauthorized", "x", {"Date": "Fri, 31 Dec 9999 23:59:59 GMT"})
+            return accepted(3)
+
+        m, c = flv.make(handler, api_key=KEY, api_secret=SECRET, max_retries=0)
+        assert flv.run(c.send(**MSG)).id == 3
+        assert 590_000 < c._runner.state.clock_offset_ms < 610_000
 
 
 def test_streams_and_files_are_not_retained(tmp_path):
