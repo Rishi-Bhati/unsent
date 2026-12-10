@@ -13,6 +13,8 @@
   ],
   "homepage": "https://github.com/Rishi-Bhati/Serverless-email-service/tree/main/sdk#readme",
   "bugs": "https://github.com/Rishi-Bhati/Serverless-email-service/issues",
+  "license": "MIT",
+  "author": "Rishi Bhati",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Rishi-Bhati/Serverless-email-service.git",
@@ -56,7 +58,8 @@
   "files": [
     "dist",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"

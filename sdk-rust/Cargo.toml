@@ -5,10 +5,14 @@ edition = "2021"
 rust-version = "1.89"
 description = "Official Rust client for the self-hosted Unsent email service"
 license = "MIT"
+repository = "https://github.com/Rishi-Bhati/Serverless-email-service"
+homepage = "https://github.com/Rishi-Bhati/Serverless-email-service/tree/main/sdk-rust"
+documentation = "https://docs.rs/unsent-sdk"
+authors = ["Rishi Bhati"]
 readme = "README.md"
 keywords = ["email", "unsent", "smtp", "sdk", "api-client"]
 categories = ["api-bindings", "email"]
-exclude = [".gitignore"]
+exclude = [".gitignore", "Cargo.lock"]
 
 [lib]
 name = "unsent"

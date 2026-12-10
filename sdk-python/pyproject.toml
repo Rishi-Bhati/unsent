@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.18"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,6 +7,9 @@ name = "unsent-sdk"
 dynamic = ["version"]
 description = "Official Python SDK for the self-hosted Unsent email service. Zero dependencies; sync and asyncio clients, Django email backend, FastAPI helpers."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Rishi Bhati"}]
 requires-python = ">=3.9"
 keywords = ["unsent", "email", "smtp", "sdk", "transactional-email", "idempotency", "django", "fastapi"]
 classifiers = [
@@ -44,7 +47,8 @@ path = "src/unsent/_version.py"
 packages = ["src/unsent"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/unsent", "tests", "examples", "README.md", "CHANGELOG.md", "pyproject.toml"]
+include = ["src/unsent", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
+exclude = ["**/.mypy_cache", "**/.pytest_cache", "**/__pycache__", ".gitignore"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
