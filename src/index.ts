@@ -23,6 +23,15 @@ import {
   type RoutingPolicy,
   type EmailAttachment,
 } from './providers';
+import {
+  isValidMailbox,
+  isValidDisplayName,
+  isValidAttachmentFilename,
+  isValidMimeType,
+  MAX_RECIPIENT_LENGTH,
+  MAX_SENDER_LENGTH,
+} from './validation';
+import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -30,7 +39,6 @@ const MAX_SEND_BODY_BYTES = 3 * 1024 * 1024;
 const MAX_STORED_EMAIL_BYTES = 1_900_000;
 const MAX_EMAIL_BODY_CHARS = 900_000;
 const MAX_RECIPIENTS_PER_FIELD = 100;
-const MAX_RECIPIENT_LENGTH = 320;
 const MAX_PROVIDER_CREDENTIALS_CHARS = 16_384;
 const MAX_ATTACHMENTS = 20;
 const MAX_ATTACHMENT_FILENAME_LEN = 255;
@@ -52,10 +60,6 @@ function asText(value: unknown, field: string): string | undefined {
   throw new ValidationError(`"${field}" must be a string`);
 }
 
-function isValidMailbox(value: string): boolean {
-  return value.length <= 254 && /^[^\s@<>]+@[^\s@<>]+$/.test(value);
-}
-
 function parseBoundedInteger(value: unknown, fallback: number, min: number, max: number): number {
   if (value === undefined || value === null || value === '') return fallback;
   const parsed = Number(value);
@@ -65,8 +69,15 @@ function parseBoundedInteger(value: unknown, fallback: number, min: number, max:
   return parsed;
 }
 
-// Helper to parse recipients into normalized JSON string for D1 storage
-function parseRecipient(field: any): string {
+/** Escape text for interpolation into HTML. */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+// Helper to parse recipients into normalized JSON string for D1 storage.
+// A string is split on commas (legacy form); every resulting entry, and every
+// array entry, must be one bare mailbox (same rules as the SDKs).
+function parseRecipient(field: any, fieldName: string): string {
   if (!field) return '[]';
   let list: string[] = [];
   if (Array.isArray(field)) {
@@ -80,7 +91,7 @@ function parseRecipient(field: any): string {
   }
 
   const cleanList = list
-    .map(s => s.replace(/[\r\n\0]/g, '').trim())
+    .map(s => s.trim())
     .filter(Boolean);
 
   if (cleanList.length === 0) {
@@ -92,20 +103,104 @@ function parseRecipient(field: any): string {
   if (cleanList.some(address => address.length > MAX_RECIPIENT_LENGTH)) {
     throw new ValidationError(`Recipient address is too long (maximum ${MAX_RECIPIENT_LENGTH} characters)`);
   }
+  const invalid = cleanList.find(address => !isValidMailbox(address, MAX_RECIPIENT_LENGTH));
+  if (invalid !== undefined) {
+    throw new ValidationError(
+      `"${fieldName}" contains an invalid address: ${JSON.stringify(invalid.slice(0, 100))}. Use one bare address per entry (no spaces, commas, quotes, <> or control characters).`
+    );
+  }
 
   return JSON.stringify(cleanList);
 }
 
-// CORS headers — allow all security-related and multi-provider request headers
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers':
-    'Content-Type, Authorization, X-Session-Token, X-API-Key, X-Timestamp, X-Nonce, X-Signature, X-Sender-Email, X-Provider-Id, Idempotency-Key',
-  'Access-Control-Max-Age': '86400',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
+// Failed dashboard logins allowed per client IP per window before 429 rate_limited.
+const LOGIN_MAX_FAILED_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SEND_WINDOW_MS = 60 * 1000;
+
+/**
+ * CORS. Only the API-key endpoints the SDKs call are offered to other origins:
+ * POST /api/send and GET /api/{health,status,emails,emails/:id,logs,logs/:id}.
+ * Dashboard and admin endpoints (/api/auth/*, /api/keys, /api/providers*,
+ * DELETE /api/emails/:id) are same-origin only and never get CORS headers.
+ *
+ * ALLOWED_ORIGINS (optional): comma-separated list of origins, e.g.
+ * "https://app.example.com,https://admin.example.com". When set, the API-key
+ * endpoints echo only a matching Origin instead of "*".
+ */
+const CORS_ALLOW_HEADERS =
+  'Content-Type, Authorization, X-Session-Token, X-API-Key, X-Timestamp, X-Nonce, X-Signature, X-Sender-Email, X-Provider-Id, Idempotency-Key';
+
+function isCrossOriginApiRoute(pathname: string, method: string): boolean {
+  if (pathname === '/api/send') return method === 'POST';
+  if (
+    pathname === '/api/health' || pathname === '/api/status' ||
+    pathname === '/api/emails' || pathname === '/api/logs' ||
+    /^\/api\/(?:emails|logs)\/\d+$/.test(pathname)
+  ) {
+    return method === 'GET';
+  }
+  return false;
+}
+
+function normalizeOrigin(origin: string): string {
+  return origin.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+/** Parsed ALLOWED_ORIGINS, or null when unset (or "*"), meaning any origin. */
+function allowedOrigins(env: Env): Set<string> | null {
+  const list = (env.ALLOWED_ORIGINS || '').split(',').map(normalizeOrigin).filter(Boolean);
+  if (list.length === 0 || list.includes('*')) return null;
+  return new Set(list);
+}
+
+/** Add CORS headers to an /api/* response according to the rules above. */
+function applyCors(request: Request, env: Env, response: Response): Response {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/api/')) return response;
+
+  const isPreflight = request.method === 'OPTIONS';
+  const method = isPreflight
+    ? (request.headers.get('Access-Control-Request-Method') || '').trim().toUpperCase()
+    : request.method;
+  const allowed = allowedOrigins(env);
+
+  const res = new Response(response.body, response);
+  if (allowed) res.headers.append('Vary', 'Origin');
+  if (!isCrossOriginApiRoute(url.pathname, method)) return res;
+
+  let allowOrigin: string | null = '*';
+  if (allowed) {
+    const origin = request.headers.get('Origin');
+    allowOrigin = origin && allowed.has(normalizeOrigin(origin)) ? origin : null;
+  }
+  if (!allowOrigin) return res;
+
+  res.headers.set('Access-Control-Allow-Origin', allowOrigin);
+  res.headers.set('Access-Control-Expose-Headers', 'Idempotent-Replayed, Retry-After');
+  if (isPreflight) {
+    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.headers.set('Access-Control-Allow-Headers', CORS_ALLOW_HEADERS);
+    res.headers.set('Access-Control-Max-Age', '86400');
+  }
+  return res;
+}
+
+/** SEND_RATE_LIMIT_PER_MINUTE: max POST /api/send requests per minute across all clients; unset or 0 = unlimited. */
+function sendRateLimitPerMinute(env: Env): number {
+  const raw = (env.SEND_RATE_LIMIT_PER_MINUTE || '').trim();
+  if (!raw) return 0;
+  const limit = Number(raw);
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1_000_000) {
+    throw new ConfigError('SEND_RATE_LIMIT_PER_MINUTE must be an integer between 0 and 1000000');
+  }
+  return limit;
+}
+
+function rateLimitedResponse(hit: RateLimitHit, error: string): Response {
+  const retryAfter = retryAfterSeconds(hit);
+  return jsonResponse({ error, code: 'rate_limited' }, 429, { 'Retry-After': String(retryAfter) });
+}
 
 // Default machine-readable code for error responses that do not set a more specific one.
 const DEFAULT_ERROR_CODES: Record<number, string> = {
@@ -132,8 +227,6 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
     headers: {
       ...extraHeaders,
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Expose-Headers': 'Idempotent-Replayed',
       // API responses include message bodies, delivery logs, and (for the
       // authenticated credential endpoint) secrets. Do not retain them in
       // browser or intermediary caches.
@@ -149,7 +242,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
  * become 400s with their message, everything else is logged and returned as a
  * generic 500.
  */
-function errorResponse(err: unknown, context: string): Response {
+function errorResponse(err: unknown, context: string, opts: { adminDetail?: boolean } = {}): Response {
   if (err instanceof ValidationError) {
     return jsonResponse({ error: err.message, code: 'validation_error' }, 400);
   }
@@ -158,7 +251,13 @@ function errorResponse(err: unknown, context: string): Response {
   }
   if (err instanceof ConfigError) {
     console.error(`${context}: configuration error:`, err.message);
-    return jsonResponse({ error: 'Server misconfiguration', code: 'server_misconfigured' }, 500);
+    // Admin-session routes may see the detail (which setting to fix); it names no secret values.
+    return jsonResponse(
+      opts.adminDetail
+        ? { error: 'Server misconfiguration', code: 'server_misconfigured', reason: err.message }
+        : { error: 'Server misconfiguration', code: 'server_misconfigured' },
+      500
+    );
   }
   console.error(`${context} failed:`, err);
   return jsonResponse({ error: 'Internal server error', code: 'internal_error' }, 500);
@@ -197,9 +296,12 @@ const handlers = {
       });
     }
 
-    // 2. CORS preflight
+    // 2. CORS preflight (Access-Control-* headers are added by applyCors)
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: CORS_HEADERS });
+      return new Response(null, {
+        status: 204,
+        headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
+      });
     }
 
     // 2b. GET /api/health — Telemetry and uptime probe
@@ -215,6 +317,22 @@ const handlers = {
     // 2c. POST /api/auth/login — Dashboard administrator authentication
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       try {
+        // Count the attempt before checking it (atomic, so parallel guesses are
+        // counted too) and take it back if the login succeeds, so only failures
+        // accumulate. Keyed per client IP, so other clients' failures never block
+        // a legitimate administrator. A rate-limit store failure is logged and
+        // does not block login: the password check still applies.
+        const loginBucket = `login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`;
+        let loginHit: RateLimitHit | null = null;
+        try {
+          loginHit = await hitRateLimit(env.DB, loginBucket, LOGIN_WINDOW_MS);
+        } catch (e) {
+          console.error('Login rate limit unavailable:', e);
+        }
+        if (loginHit && loginHit.count > LOGIN_MAX_FAILED_ATTEMPTS) {
+          return rateLimitedResponse(loginHit, 'Too many failed login attempts. Try again later.');
+        }
+
         const body: any = await request.json();
         const username = String(body.username || '');
         const password = String(body.password || '');
@@ -222,6 +340,13 @@ const handlers = {
         const valid = await verifyAdminCredentials(username, password, env);
         if (!valid) {
           return jsonResponse({ error: 'Invalid username or password' }, 401);
+        }
+        if (loginHit) {
+          try {
+            await undoRateLimitHit(env.DB, loginBucket, loginHit);
+          } catch (e) {
+            console.error('Login rate limit undo failed:', e);
+          }
         }
 
         // Sessions are signed only with the key derived from the admin credentials.
@@ -266,6 +391,15 @@ const handlers = {
             { error: 'Unauthorized', code: authResult.code || 'unauthorized', reason: authResult.reason },
             401
           );
+        }
+
+        // Optional global send rate limit, counted only for authenticated requests.
+        const sendLimit = sendRateLimitPerMinute(env);
+        if (sendLimit > 0) {
+          const sendHit = await hitRateLimit(env.DB, 'send:global', SEND_WINDOW_MS);
+          if (sendHit.count > sendLimit) {
+            return rateLimitedResponse(sendHit, `Send rate limit exceeded (${sendLimit} per minute). Retry after the Retry-After interval.`);
+          }
         }
 
         let body: any;
@@ -373,11 +507,17 @@ const handlers = {
             if (!cleanContent || cleanContent.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanContent)) {
               return jsonResponse({ error: `attachments[${i}].content must be valid base64`, code: 'validation_error' }, 400);
             }
-            const cleanFilename = String(att.filename).replace(/[\r\n\0]/g, '').trim();
+            const cleanFilename = att.filename.trim();
+            if (!isValidAttachmentFilename(cleanFilename)) {
+              return jsonResponse({ error: `attachments[${i}].filename must not contain quotes, backslashes, slashes, semicolons or control characters`, code: 'validation_error' }, 400);
+            }
             if (att.mimeType !== undefined && att.mimeType !== null && typeof att.mimeType !== 'string') {
               return jsonResponse({ error: `attachments[${i}].mimeType must be a string`, code: 'validation_error' }, 400);
             }
-            const cleanMime = att.mimeType ? att.mimeType.replace(/[\r\n\0\s]/g, '').slice(0, 127) : undefined;
+            const cleanMime = att.mimeType ? att.mimeType.trim() : undefined;
+            if (cleanMime && !isValidMimeType(cleanMime)) {
+              return jsonResponse({ error: `attachments[${i}].mimeType must be a MIME type such as "application/pdf" (at most 127 characters)`, code: 'validation_error' }, 400);
+            }
             cleanAttachments.push({ filename: cleanFilename, content: cleanContent, mimeType: cleanMime || undefined });
           }
           attachmentsJson = cleanAttachments.length > 0 ? JSON.stringify(cleanAttachments) : null;
@@ -408,12 +548,19 @@ const handlers = {
         if (body.from_email) senderEmail = senderEmail || asText(body.from_email, 'from_email');
         if (body.from_name) senderName = senderName || asText(body.from_name, 'from_name');
 
-        // Sanitize sender fields against CRLF injection
+        // Sender fields are written into the From header, so reject (rather than
+        // repair) anything that could break out of `"Name" <email>`.
         if (senderName) {
-          senderName = senderName.replace(/[\r\n\0]+/g, ' ').trim().slice(0, 200);
+          senderName = senderName.trim().slice(0, 200);
+          if (!isValidDisplayName(senderName)) {
+            return jsonResponse({ error: 'Sender name must not contain quotes, backslashes, angle brackets or control characters', code: 'validation_error' }, 400);
+          }
         }
         if (senderEmail) {
-          senderEmail = senderEmail.replace(/[\r\n\0\s]+/g, '').trim().slice(0, 254);
+          senderEmail = senderEmail.trim();
+          if (!isValidMailbox(senderEmail, MAX_SENDER_LENGTH)) {
+            return jsonResponse({ error: 'Sender email must be one bare email address', code: 'validation_error' }, 400);
+          }
         }
 
         const explicitProviderId = authResult.explicitProviderId
@@ -435,9 +582,9 @@ const handlers = {
 
         const hasCc = body.cc && (!Array.isArray(body.cc) || body.cc.length > 0) && (typeof body.cc !== 'string' || body.cc.trim());
         const hasBcc = body.bcc && (!Array.isArray(body.bcc) || body.bcc.length > 0) && (typeof body.bcc !== 'string' || body.bcc.trim());
-        const toJSON  = parseRecipient(body.to);
-        const ccJSON  = hasCc ? parseRecipient(body.cc) : null;
-        const bccJSON = hasBcc ? parseRecipient(body.bcc) : null;
+        const toJSON  = parseRecipient(body.to, 'to');
+        const ccJSON  = hasCc ? parseRecipient(body.cc, 'cc') : null;
+        const bccJSON = hasBcc ? parseRecipient(body.bcc, 'bcc') : null;
 
         // Fingerprint of the normalized message, so a reused idempotency key with
         // different content is rejected instead of silently returning the old email.
@@ -504,6 +651,9 @@ const handlers = {
             continue;
           }
           if (existing.idempotency_hash !== idempotencyHash) {
+            // The id is part of the SDK wire contract (sdk/SPEC.md: existing_email_id is
+            // read from `id` in 409 bodies). It discloses nothing new: there is a single
+            // API key, and any holder of it can already list every email.
             return jsonResponse({
               error: 'Idempotency key was already used for a different email',
               code: 'idempotency_key_conflict',
@@ -554,6 +704,13 @@ const handlers = {
     // Accepts either:
     // - Dashboard session: Authorization: Bearer <sessionToken> or X-Session-Token
     // - Programmatic API Client: X-API-Key
+    //
+    // Read endpoints (GET /api/emails*, /api/status) deliberately accept the API key
+    // alone, even in SECURITY_MODE=full: every SDK (sdk/SPEC.md, "Other calls") sends
+    // GETs unsigned. Requiring HMAC on reads (a REQUIRE_SIGNED_READS option) needs SDK
+    // changes first, and a new canonical string that binds the method and path:
+    // today's `timestamp\nnonce\nsha256(body)` would let a signature captured from an
+    // empty-body request verify on any other path.
     if (url.pathname.startsWith('/api/')) {
       let authorized = false;
 
@@ -683,8 +840,10 @@ const handlers = {
         }
 
         if (qParam && qParam.trim()) {
-          const likeTerm = `%${qParam.trim()}%`;
-          conditions.push(`(subject LIKE ?${bindings.length + 1} OR to_json LIKE ?${bindings.length + 1} OR from_email LIKE ?${bindings.length + 1} OR provider_used LIKE ?${bindings.length + 1} OR body LIKE ?${bindings.length + 1} OR error LIKE ?${bindings.length + 1})`);
+          // Match the search text literally: escape the LIKE wildcards and the escape character.
+          const likeTerm = `%${qParam.trim().replace(/[\\%_]/g, '\\$&')}%`;
+          const n = bindings.length + 1;
+          conditions.push(`(${['subject', 'to_json', 'from_email', 'provider_used', 'body', 'error'].map(col => `${col} LIKE ?${n} ESCAPE '\\'`).join(' OR ')})`);
           bindings.push(likeTerm);
         }
 
@@ -831,15 +990,15 @@ const handlers = {
         }
         const cleanName = body.name.trim();
         const cleanFromEmail = body.from_email.replace(/[\r\n\0]+/g, '').trim();
-        const cleanFromName = body.from_name ? String(body.from_name).replace(/[\r\n\0]+/g, '').trim() : null;
+        const cleanFromName = body.from_name ? String(body.from_name).trim() : null;
         if (!cleanName || cleanName.length > 200) {
           return jsonResponse({ error: 'Provider name must be between 1 and 200 characters' }, 400);
         }
         if (!isValidMailbox(cleanFromEmail)) {
           return jsonResponse({ error: 'Invalid provider from_email address' }, 400);
         }
-        if (cleanFromName && cleanFromName.length > 200) {
-          return jsonResponse({ error: 'Provider from_name must not exceed 200 characters' }, 400);
+        if (cleanFromName && (cleanFromName.length > 200 || !isValidDisplayName(cleanFromName))) {
+          return jsonResponse({ error: 'Provider from_name must be at most 200 characters, without quotes, backslashes, angle brackets or control characters' }, 400);
         }
 
         const id = (body.id || `${body.type}_${Date.now()}`).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
@@ -905,7 +1064,7 @@ const handlers = {
           201
         );
       } catch (err: any) {
-        return errorResponse(err, 'POST /api/providers');
+        return errorResponse(err, 'POST /api/providers', { adminDetail: isAdminSession });
       }
     }
 
@@ -945,7 +1104,7 @@ const handlers = {
         const name = body.name !== undefined ? body.name.trim() : existing.name;
         const type = body.type !== undefined ? body.type : existing.type;
         const fromEmail = body.from_email !== undefined ? body.from_email.replace(/[\r\n\0]+/g, '').trim() : existing.from_email;
-        const fromName = body.from_name !== undefined ? (body.from_name ? String(body.from_name).replace(/[\r\n\0]+/g, '').trim() : null) : existing.from_name;
+        const fromName = body.from_name !== undefined ? (body.from_name ? String(body.from_name).trim() : null) : existing.from_name;
         const priority = parseBoundedInteger(body.priority, existing.priority, 0, 1_000_000);
         const dailyLimit = parseBoundedInteger(body.daily_limit, existing.daily_limit, 0, 10_000_000);
         const isActive = body.is_active !== undefined ? (body.is_active ? 1 : 0) : existing.is_active;
@@ -956,8 +1115,8 @@ const handlers = {
         if (!isValidMailbox(fromEmail)) {
           return jsonResponse({ error: 'Invalid provider from_email address' }, 400);
         }
-        if (fromName && fromName.length > 200) {
-          return jsonResponse({ error: 'Provider from_name must not exceed 200 characters' }, 400);
+        if (body.from_name !== undefined && fromName && (fromName.length > 200 || !isValidDisplayName(fromName))) {
+          return jsonResponse({ error: 'Provider from_name must be at most 200 characters, without quotes, backslashes, angle brackets or control characters' }, 400);
         }
 
         let credsJson = existing.credentials_json;
@@ -1025,7 +1184,7 @@ const handlers = {
           provider: updated ? await sanitizeProvider(updated, credentialKeys(env)) : null,
         });
       } catch (err: any) {
-        return errorResponse(err, 'PUT /api/providers');
+        return errorResponse(err, 'PUT /api/providers', { adminDetail: isAdminSession });
       }
     }
 
@@ -1088,7 +1247,10 @@ const handlers = {
         }
         const body: any = await request.json();
         const id = body.id || body.provider_id;
-        const testTo = (body.to || body.from_email || 'test@example.com').replace(/[\r\n\0]+/g, '').trim();
+        const testTo = String(body.to || body.from_email || 'test@example.com').trim();
+        if (!isValidMailbox(testTo, MAX_RECIPIENT_LENGTH)) {
+          return jsonResponse({ error: 'Test recipient must be one bare email address', code: 'validation_error' }, 400);
+        }
 
         let provider: ProviderRecord | null = null;
 
@@ -1127,7 +1289,7 @@ const handlers = {
         const testMsg = {
           to: [testTo],
           subject: `Test verification from ${provider.name} (${provider.type.toUpperCase()})`,
-          body: `<h1>ESET Mail Provider Test</h1><p>Congratulations! Your email provider <b>${provider.name}</b> (${provider.type}) is configured correctly and working seamlessly.</p><p>Timestamp: ${new Date().toISOString()}</p>`,
+          body: `<h1>ESET Mail Provider Test</h1><p>Congratulations! Your email provider <b>${escapeHtml(provider.name)}</b> (${escapeHtml(provider.type)}) is configured correctly and working seamlessly.</p><p>Timestamp: ${new Date().toISOString()}</p>`,
           fromEmail: provider.from_email,
           fromName: provider.from_name || undefined,
         };
@@ -1139,10 +1301,14 @@ const handlers = {
         try {
           result = await sendEmailViaProvider(provider, testMsg, null, keys);
         } catch (sendErr: any) {
-          // Admin-only endpoint whose purpose is to diagnose the provider, so the
-          // provider's own error is returned.
+          // Raw socket/SMTP/API errors can reveal internal network details (e.g. when
+          // probing hosts), so they stay in the Worker log.
+          console.error(`POST /api/providers/test: provider "${provider.id}" failed:`, sendErr?.message || String(sendErr));
           return jsonResponse(
-            { error: `Provider test failed: ${sendErr?.message || String(sendErr)}`, code: 'provider_error' },
+            {
+              error: 'Provider test failed. Check the provider host, credentials and sender address; the details are in the Worker log.',
+              code: 'provider_error',
+            },
             502
           );
         }
@@ -1177,13 +1343,15 @@ const handlers = {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    let response: Response;
     try {
-      return await handlers.route(request, env, ctx);
+      response = await handlers.route(request, env, ctx);
     } catch (err) {
       // Last-resort guard for routes without their own handler, so an uncaught
       // exception never returns the platform's error page or internal details.
-      return errorResponse(err, `${request.method} ${new URL(request.url).pathname}`);
+      response = errorResponse(err, `${request.method} ${new URL(request.url).pathname}`);
     }
+    return applyCors(request, env, response);
   },
   scheduled: handlers.scheduled,
 };

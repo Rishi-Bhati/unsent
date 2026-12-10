@@ -6,8 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Apply migration `0006_rate_limits.sql` (`npm run deploy` does this; for a manual setup run `npm run db:migrate:prod`).
+- Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials now fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old behavior but is not recommended.
+- If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
+- An email sent with a `from` address and no `provider_id` is no longer delivered by providers configured for other addresses. Add a provider for that address, or target one with `provider_id`.
+- Browser apps calling the dashboard or admin endpoints from another origin stop working (they get no CORS headers). The SDK endpoints still allow any origin unless `ALLOWED_ORIGINS` is set.
+
 ### Security
 
+- `POST /api/auth/login` allows 10 failed attempts per client IP (`CF-Connecting-IP`) per 15 minutes, then returns `429 rate_limited` with `Retry-After`. Successful logins are not counted, and failures from one IP do not block others. Counters are kept in a new D1 table, `rate_limits` (migration `0006_rate_limits.sql`), with expired windows swept automatically.
+- New optional `SEND_RATE_LIMIT_PER_MINUTE` caps authenticated `POST /api/send` requests per minute across all clients and returns `429 rate_limited` with `Retry-After`. The SDKs already retry 429 for keyed sends. Unset (the default) means unlimited, as before.
+- CORS: `Access-Control-Allow-Origin` is sent only on the endpoints the SDKs call (`POST /api/send` and `GET` `/api/health`, `/api/status`, `/api/emails`, `/api/emails/:id`, `/api/logs`, `/api/logs/:id`). Dashboard and admin endpoints (`/api/auth/*`, `/api/keys`, `/api/providers*`, `DELETE /api/emails/:id`) get no CORS headers. The new optional `ALLOWED_ORIGINS` (comma-separated) limits the SDK endpoints to matching origins. `Retry-After` is now exposed to browsers.
+- `POST /api/send` validates header-bound input the same way as the TypeScript SDK and returns `400 validation_error` instead of silently repairing it: every `to`/`cc`/`bcc` entry and the sender email must be one bare address (no spaces, commas, quotes, `<>`, control characters or U+2028/U+2029); sender display names may not contain `"`, `\`, `<`, `>` or control characters; attachment filenames may not contain `"`, `\`, `/`, `;` or control characters; and `mimeType` must be a `type/subtype` MIME type. Provider `from_name` is validated the same way. Queued messages are checked again at delivery, and display names are RFC 5322 quoted for Resend, Mailgun and Postmark.
+- An email with `from_email` and no `provider_id` is delivered only by active, non-`direct_only` providers configured for that address (or the `SMTP_*` fallback when the address equals `SMTP_FROM_EMAIL`); otherwise it fails with a clear error. It used to fall back to every other provider. Sender authorization no longer approves an address that only a `direct_only` provider has unless `provider_id` targets it.
+- New provider credentials are not encrypted with the `API_SECRET`-derived key any more when `ENCRYPTION_KEY` is unset (see Upgrade notes). Existing v1 records still decrypt.
+- The `SMTP_HOST` environment fallback gets the same SSRF host check as SMTP providers (opt out with `ALLOW_PRIVATE_SMTP_HOST=true`).
+- `POST /api/providers/test` returns a generic failure message instead of raw socket, SMTP or provider API errors. The detail is written to the Worker log.
+- `GET /api/emails?q=` matches `%`, `_` and `\` literally. The provider test email HTML-escapes the provider name.
 - `install.sh`: stop printing `.env` credentials by default (add `--show-secrets`, allowed only on a TTY), validate worker/database names, custom domains, UUIDs, and account IDs, pass values safely to Node (`process.argv` / `JSON.stringify` for `wrangler.toml`), write `.env` atomically with restored `umask`, and add `REPO_REF` / `--ref` to pin the cloned git ref.
 - `deploy-secrets.js`: prefer `node_modules/.bin/wrangler` before `npx wrangler`, preserve `.env` value whitespace (stripping only trailing `\r` and matching outer quotes), and exit non-zero listing failed secret key names when any upload fails.
 

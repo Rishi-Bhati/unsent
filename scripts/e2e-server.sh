@@ -68,6 +68,7 @@ nohup npx wrangler dev --port "$port" --persist-to "$dir/state" \
   --var ADMIN_USERNAME:admin --var ADMIN_PASSWORD:e2e-admin-password \
   --var SMTP_HOST:127.0.0.1 --var "SMTP_PORT:$sink_port" --var SMTP_SECURE:false --var SMTP_STARTTLS:false \
   --var SMTP_USERNAME:u --var SMTP_PASSWORD:p --var SMTP_FROM_EMAIL:noreply@e2e.test --var SMTP_THROTTLE_DELAY_MS:0 \
+  --var ALLOW_PRIVATE_SMTP_HOST:true \
   > "$dir/worker.log" 2>&1 &
 echo $! > "$dir/worker.pid"
 
