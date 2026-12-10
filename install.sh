@@ -7,11 +7,14 @@
 #   ./install.sh --skip-deploy   do everything except the final deploy
 #   ./install.sh --yes           never prompt; take the defaults
 #
-# Options (each also has an interactive prompt):
+# Options (first four also have interactive prompts):
 #   --worker-name NAME   Cloudflare Worker name, default "unsent" (becomes <name>.workers.dev)
 #   --domain HOST        custom domain to serve from; pass '' to use the *.workers.dev URL
 #   --admin-user NAME    dashboard login name, default "admin"
 #   --db-name NAME       D1 database name, default "reportary-email-db"
+#   --ref REF            git tag or branch to clone, default "main" (or REPO_REF env var);
+#                        pinning to a release tag is recommended
+#   --show-secrets       print credentials at the end (only when stdout is a TTY)
 #
 # Run it from a checkout, or let it clone the repository for you:
 #   curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/Serverless-email-service/main/install.sh | bash
@@ -21,12 +24,15 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/Rishi-Bhati/Serverless-email-service.git"
+REPO_REF="${REPO_REF:-main}"
 DB_NAME="reportary-email-db"
 LOCAL_ONLY=0
 SKIP_DEPLOY=0
 ASSUME_YES=0
+SHOW_SECRETS=0
 WORKDIR=""
 OPT_WORKER_NAME=""
+OPT_WORKER_NAME_SET=0
 OPT_ADMIN_USER=""
 CUSTOM_DOMAIN=""
 WORKER_NAME=""
@@ -53,21 +59,71 @@ usage() {
   exit 0
 }
 
+# ---------------------------------------------------------------- validation
+validate_name() {
+  local label="$1" value="$2"
+  local re='^[a-z0-9][a-z0-9-]{0,62}$'
+  if [[ ! "$value" =~ $re ]]; then
+    die "Invalid $label: '$value' (must match ^[a-z0-9][a-z0-9-]{0,62}$)"
+  fi
+}
+
+validate_domain() {
+  local value="$1"
+  local re='^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$'
+  if [[ ! "$value" =~ $re ]]; then
+    die "Invalid custom domain: '$value' (expected a hostname like mail.example.com)"
+  fi
+}
+
+validate_uuid() {
+  local label="$1" value="$2"
+  local re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  if [[ ! "$value" =~ $re ]]; then
+    die "Invalid $label: '$value' (expected a UUID)"
+  fi
+}
+
+validate_account_id() {
+  local value="$1"
+  local re='^[0-9a-fA-F]{32}$'
+  if [[ ! "$value" =~ $re ]]; then
+    die "Invalid Cloudflare account ID: '$value' (expected 32 hex characters)"
+  fi
+}
+
 # ---------------------------------------------------------------- arguments
 while [ $# -gt 0 ]; do
   case "$1" in
     --local-only) LOCAL_ONLY=1 ;;
     --skip-deploy) SKIP_DEPLOY=1 ;;
+    --show-secrets) SHOW_SECRETS=1 ;;
     -y|--yes) ASSUME_YES=1 ;;
     --db-name) [ $# -ge 2 ] || die "--db-name needs a value"; DB_NAME="$2"; shift ;;
-    --worker-name) [ $# -ge 2 ] || die "--worker-name needs a value"; OPT_WORKER_NAME="$2"; shift ;;
+    --worker-name) [ $# -ge 2 ] || die "--worker-name needs a value"; OPT_WORKER_NAME="$2"; OPT_WORKER_NAME_SET=1; shift ;;
     --domain) [ $# -ge 2 ] || die "--domain needs a value (use --domain '' for none)"; OPT_DOMAIN="$2"; shift ;;
     --admin-user) [ $# -ge 2 ] || die "--admin-user needs a value"; OPT_ADMIN_USER="$2"; shift ;;
+    --ref) [ $# -ge 2 ] || die "--ref needs a value"; REPO_REF="$2"; shift ;;
     -h|--help) usage ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
   shift
 done
+
+validate_name "database name" "$DB_NAME"
+if [ "$OPT_WORKER_NAME_SET" -eq 1 ]; then
+  validate_name "worker name" "$OPT_WORKER_NAME"
+fi
+if [ "${OPT_DOMAIN+set}" = set ] && [ -n "$OPT_DOMAIN" ]; then
+  OPT_DOMAIN="${OPT_DOMAIN#https://}"
+  OPT_DOMAIN="${OPT_DOMAIN#http://}"
+  OPT_DOMAIN="${OPT_DOMAIN%%/}"
+  [ -n "$OPT_DOMAIN" ] || die "Invalid custom domain: empty after stripping protocol"
+  validate_domain "$OPT_DOMAIN"
+fi
+if [ -z "$REPO_REF" ] || [[ "$REPO_REF" == -* ]] || [[ "$REPO_REF" =~ [[:space:]] ]]; then
+  die "Invalid git ref: '$REPO_REF'"
+fi
 
 # ---------------------------------------------------------------- prompts
 # Reads an answer into REPLY. Non-interactive runs (or --yes) take the default.
@@ -121,8 +177,8 @@ bootstrap() {
     info "Using the existing checkout at $WORKDIR"
     git -C "$WORKDIR" pull --ff-only || warn "Could not update the existing checkout; continuing with it as is."
   else
-    info "Cloning into $WORKDIR"
-    git clone --depth 1 "$REPO_URL" "$WORKDIR" || die "Could not clone $REPO_URL"
+    info "Cloning into $WORKDIR (ref: $REPO_REF)"
+    git clone --depth 1 --branch "$REPO_REF" -- "$REPO_URL" "$WORKDIR" || die "Could not clone $REPO_URL (ref: $REPO_REF)"
   fi
   cd "$WORKDIR"
 }
@@ -162,7 +218,7 @@ random_hex() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex "$bytes"
   else
-    node -e 'process.stdout.write(require("crypto").randomBytes('"$bytes"').toString("hex"))'
+    node -e 'process.stdout.write(require("crypto").randomBytes(Number(process.argv[1])).toString("hex"))' "$bytes"
   fi
 }
 
@@ -189,6 +245,7 @@ configure_env() {
 
   ask "Admin dashboard username" "${OPT_ADMIN_USER:-admin}"; local admin_user="$REPLY"
   ask "Cloudflare Worker name (used in the URL)" "${OPT_WORKER_NAME:-unsent}"; WORKER_NAME="$REPLY"
+  validate_name "worker name" "$WORKER_NAME"
   if [ "${OPT_DOMAIN+set}" = set ]; then
     CUSTOM_DOMAIN="$OPT_DOMAIN"
   else
@@ -197,6 +254,7 @@ configure_env() {
   CUSTOM_DOMAIN="${CUSTOM_DOMAIN#https://}"
   CUSTOM_DOMAIN="${CUSTOM_DOMAIN#http://}"
   CUSTOM_DOMAIN="${CUSTOM_DOMAIN%%/}"
+  [ -n "$CUSTOM_DOMAIN" ] && validate_domain "$CUSTOM_DOMAIN"
 
   local admin_password api_key api_secret encryption_key
   admin_password="$(master_env ADMIN_PASSWORD)"
@@ -227,8 +285,11 @@ configure_env() {
     fi
   fi
 
+  local old_umask tmp_env
+  old_umask=$(umask)
   umask 077
-  {
+  tmp_env=$(mktemp ./.env.tmp.XXXXXX)
+  if ! {
     printf '# Generated by install.sh on %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '# Keep this file private. It holds the credentials for your deployment.\n\n'
     printf '# API clients authenticate with these two values.\n'
@@ -256,9 +317,18 @@ configure_env() {
       printf 'SMTP_FROM_NAME=%s\n' "$smtp_from_name"
       printf 'SMTP_THROTTLE_DELAY_MS=1000\n'
     fi
-  } > .env
-  chmod 600 .env
-  umask 022
+  } > "$tmp_env"; then
+    rm -f "$tmp_env"
+    umask "$old_umask"
+    die "Failed to write .env"
+  fi
+  chmod 600 "$tmp_env"
+  if ! mv "$tmp_env" .env; then
+    rm -f "$tmp_env"
+    umask "$old_umask"
+    die "Failed to move temporary .env into place"
+  fi
+  umask "$old_umask"
 
   info "Wrote .env (permissions 600) with newly generated keys"
 }
@@ -272,6 +342,11 @@ patch_wrangler_toml() {
     die "wrangler.toml is missing; the checkout looks incomplete."
   fi
 
+  validate_uuid "database id" "$db_id"
+  [ -n "$worker_name" ] && validate_name "worker name" "$worker_name"
+  [ -n "$account_id" ] && validate_account_id "$account_id"
+  [ -n "${CUSTOM_DOMAIN:-}" ] && validate_domain "$CUSTOM_DOMAIN"
+
   DB_ID="$db_id" WORKER_NAME="$worker_name" ACCOUNT_ID="$account_id" CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}" node - <<'NODE'
 const fs = require('fs');
 const path = 'wrangler.toml';
@@ -279,15 +354,18 @@ let text = fs.readFileSync(path, 'utf8');
 const { DB_ID, WORKER_NAME, ACCOUNT_ID, CUSTOM_DOMAIN } = process.env;
 
 if (WORKER_NAME) {
-  if (/^name\s*=/m.test(text)) text = text.replace(/^name\s*=.*$/m, `name = "${WORKER_NAME}"`);
-  else text = `name = "${WORKER_NAME}"\n` + text;
+  const val = JSON.stringify(WORKER_NAME);
+  if (/^name\s*=/m.test(text)) text = text.replace(/^name\s*=.*$/m, () => `name = ${val}`);
+  else text = `name = ${val}\n` + text;
 }
 if (DB_ID) {
-  if (/^database_id\s*=/m.test(text)) text = text.replace(/^database_id\s*=.*$/m, `database_id = "${DB_ID}"`);
+  const val = JSON.stringify(DB_ID);
+  if (/^database_id\s*=/m.test(text)) text = text.replace(/^database_id\s*=.*$/m, () => `database_id = ${val}`);
 }
 if (ACCOUNT_ID) {
-  if (/^account_id\s*=/m.test(text)) text = text.replace(/^account_id\s*=.*$/m, `account_id = "${ACCOUNT_ID}"`);
-  else text = text.replace(/^(name\s*=.*)$/m, `$1\naccount_id = "${ACCOUNT_ID}"`);
+  const val = JSON.stringify(ACCOUNT_ID);
+  if (/^account_id\s*=/m.test(text)) text = text.replace(/^account_id\s*=.*$/m, () => `account_id = ${val}`);
+  else text = text.replace(/^(name\s*=.*)$/m, (_m, p1) => `${p1}\naccount_id = ${val}`);
 }
 
 // `routes` names a zone the operator must own. The checked-in value points at this repository's own
@@ -295,8 +373,8 @@ if (ACCOUNT_ID) {
 // otherwise remove the block so the Worker uses its *.workers.dev URL.
 const routeBlock = /^routes\s*=\s*\[[\s\S]*?^\]\s*\n?/m;
 if (CUSTOM_DOMAIN) {
-  const block = `routes = [\n  { pattern = "${CUSTOM_DOMAIN}", custom_domain = true }\n]\n`;
-  text = routeBlock.test(text) ? text.replace(routeBlock, block) : text + '\n' + block;
+  const block = `routes = [\n  { pattern = ${JSON.stringify(CUSTOM_DOMAIN)}, custom_domain = true }\n]\n`;
+  text = routeBlock.test(text) ? text.replace(routeBlock, () => block) : text + '\n' + block;
 } else if (routeBlock.test(text)) {
   text = text.replace(routeBlock, '');
 }
@@ -345,6 +423,7 @@ cloudflare_login() {
   # `wrangler whoami` prints a table of accounts; the first 32-hex token is the account id.
   ACCOUNT_ID="$(printf '%s' "$whoami" | grep -oE '[0-9a-f]{32}' | head -n1 || true)"
   if [ -n "${ACCOUNT_ID:-}" ]; then
+    validate_account_id "$ACCOUNT_ID"
     info "Cloudflare account: $ACCOUNT_ID"
   else
     dim "Could not read the account id; wrangler will use the default account."
@@ -367,6 +446,7 @@ provision_database() {
     local id
     id="$(printf '%s\n' "$existing" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1 || true)"
     if [ -n "$id" ]; then
+      validate_uuid "database id" "$id"
       info "Reusing the existing database ($id)"
       patch_wrangler_toml "$id" "${WORKER_NAME:-}" "${ACCOUNT_ID:-}"
       return
@@ -383,6 +463,7 @@ provision_database() {
   local id
   id="$(printf '%s\n' "$out" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1 || true)"
   [ -n "$id" ] || die "Created the database but could not read its id from the output. Copy it into wrangler.toml manually."
+  validate_uuid "database id" "$id"
   patch_wrangler_toml "$id" "${WORKER_NAME:-}" "${ACCOUNT_ID:-}"
 }
 
@@ -422,6 +503,20 @@ do_deploy() {
   dim "Open the dashboard there and sign in with the ADMIN_USERNAME / ADMIN_PASSWORD from .env"
 }
 
+show_credentials() {
+  step "Credentials"
+  info "Credentials are saved in .env (mode 600). View them with: cat .env"
+  if [ "$SHOW_SECRETS" -eq 1 ]; then
+    if [ -t 1 ]; then
+      if [ -f .env ]; then
+        grep -E '^(API_KEY|API_SECRET|ADMIN_USERNAME|ADMIN_PASSWORD)=' .env | sed 's/^/    /' || true
+      fi
+    else
+      warn "Refusing to print secrets because stdout is not a TTY. View .env directly with: cat .env"
+    fi
+  fi
+}
+
 # ---------------------------------------------------------------- main
 main() {
   printf '\n%sUnsent installer%s\n' "$BOLD" "$RESET"
@@ -441,7 +536,8 @@ main() {
     apply_migrations
     step "Done"
     info "Start the service locally with: npm run dev"
-    info "Local dashboard: http://localhost:8787 (credentials are in .env)"
+    info "Local dashboard: http://localhost:8787"
+    show_credentials
     printf '\n'
     return
   fi
@@ -458,11 +554,7 @@ main() {
     do_deploy
   fi
 
-  step "Credentials"
-  dim "Saved in .env (mode 600). Keep them private."
-  if [ -f .env ]; then
-    grep -E '^(API_KEY|API_SECRET|ADMIN_USERNAME|ADMIN_PASSWORD)=' .env | sed 's/^/    /' || true
-  fi
+  show_credentials
   printf '\n'
 }
 

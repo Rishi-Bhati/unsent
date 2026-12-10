@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- `install.sh`: stop printing `.env` credentials by default (add `--show-secrets`, allowed only on a TTY), validate worker/database names, custom domains, UUIDs, and account IDs, pass values safely to Node (`process.argv` / `JSON.stringify` for `wrangler.toml`), write `.env` atomically with restored `umask`, and add `REPO_REF` / `--ref` to pin the cloned git ref.
+- `deploy-secrets.js`: prefer `node_modules/.bin/wrangler` before `npx wrangler`, preserve `.env` value whitespace (stripping only trailing `\r` and matching outer quotes), and exit non-zero listing failed secret key names when any upload fails.
+
 ### Added
 
 - `sdk/`: the official JavaScript/TypeScript client, `unsent-sdk` 1.0.0 (see `sdk/CHANGELOG.md`). It does not change the server, the API, or the database.
