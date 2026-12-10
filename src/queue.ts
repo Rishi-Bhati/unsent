@@ -218,20 +218,13 @@ export async function processQueue(env: Env): Promise<void> {
           .sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
 
         if (emailRow.from_email) {
-          // Explicit sender email requested: prioritize active providers configured for this email
-          const matchingNormal = normalPriorityProviders.filter(
-            p => p.from_email.toLowerCase() === emailRow.from_email!.toLowerCase()
+          // Explicit sender email: only providers configured for this address may send
+          // it. Never fall back to unrelated providers, which would send the message
+          // with a From address they were not configured (or authorized) for.
+          const fromLower = emailRow.from_email.toLowerCase();
+          candidateProviders = [...normalPriorityProviders, ...lastResortProviders].filter(
+            p => p.from_email.toLowerCase() === fromLower
           );
-          const matchingLastResort = lastResortProviders.filter(
-            p => p.from_email.toLowerCase() === emailRow.from_email!.toLowerCase()
-          );
-
-          if (matchingNormal.length > 0 || matchingLastResort.length > 0) {
-            candidateProviders = [...matchingNormal, ...matchingLastResort];
-          } else {
-            // If no provider explicitly matches from_email in D1, use remaining priority waterfall
-            candidateProviders = [...normalPriorityProviders, ...lastResortProviders];
-          }
         } else {
           // Standard priority waterfall: normal priority providers first, then last resort providers
           candidateProviders = [...normalPriorityProviders, ...lastResortProviders];
@@ -313,8 +306,18 @@ export async function processQueue(env: Env): Promise<void> {
       }
 
       // 7. Fallback to legacy environment variables if D1 providers failed or none configured.
-      // Do not fall back to env SMTP if the caller explicitly requested a specific provider circuit.
-      if (!sendSuccess && !emailRow.provider_id && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
+      // Do not fall back to env SMTP if the caller explicitly requested a specific provider
+      // circuit, or a sender address other than SMTP_FROM_EMAIL.
+      const envSenderMatches = !emailRow.from_email
+        || (!!env.SMTP_FROM_EMAIL && emailRow.from_email.toLowerCase() === env.SMTP_FROM_EMAIL.toLowerCase());
+      if (!sendSuccess && !emailRow.provider_id && emailRow.from_email && !envSenderMatches && candidateProviders.length === 0) {
+        failoverHistory.push({
+          provider: 'None',
+          type: 'none',
+          error: `No active provider is configured to send as "${emailRow.from_email}" (providers with routing_policy "direct_only" must be targeted with provider_id).`,
+          timestamp: Date.now(),
+        });
+      } else if (!sendSuccess && !emailRow.provider_id && envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
         try {
           console.log(`Using fallback environment SMTP settings for email ${emailRow.id}...`);
           if (!sharedSmtpMailer || sharedSmtpMailerKey !== '__env__') {

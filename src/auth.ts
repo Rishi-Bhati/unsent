@@ -108,13 +108,18 @@ export async function validateSenderAuthorization(
     return { ok: true, provider: p };
   }
 
-  // Check explicit sender email if supplied
+  // Check explicit sender email if supplied. The queue routes a sender-only email
+  // through automatically selectable providers (not 'direct_only') for that address,
+  // so approve only what it can actually deliver.
   if (senderEmail) {
-    const p = allActive.find(item => item.from_email.toLowerCase() === senderEmail.toLowerCase());
+    const matches = allActive.filter(item => item.from_email.toLowerCase() === senderEmail.toLowerCase());
+    const p = matches.find(item => item.routing_policy !== 'direct_only');
     if (!p) {
       return {
         ok: false,
-        reason: `Sender email "${senderEmail}" is not configured in allowed active providers.`,
+        reason: matches.length > 0
+          ? `Sender email "${senderEmail}" is only configured on a direct_only provider; pass its provider_id to use it.`
+          : `Sender email "${senderEmail}" is not configured in allowed active providers.`,
       };
     }
     return { ok: true, provider: p };
