@@ -73,6 +73,12 @@ export function timingSafeEqual(a: string, b: string): boolean {
 export interface CredentialKeys {
   encryptionKey?: string;
   apiSecret?: string;
+  /**
+   * ALLOW_LEGACY_CREDENTIAL_KEY=true: without ENCRYPTION_KEY, keep encrypting new
+   * credentials with the API_SECRET-derived (v1) key. Off by default; reading
+   * existing v1 records never needs it.
+   */
+  allowLegacyEncryption?: boolean;
 }
 
 export const MIN_ENCRYPTION_KEY_LENGTH = 32;
@@ -80,14 +86,18 @@ export const MIN_ENCRYPTION_KEY_LENGTH = 32;
 /** Thrown when server configuration (secrets, settings) is missing or invalid; mapped to 500 server_misconfigured. */
 export class ConfigError extends Error {}
 
-export function credentialKeys(env: { ENCRYPTION_KEY?: string; API_SECRET?: string }): CredentialKeys {
+export function credentialKeys(env: { ENCRYPTION_KEY?: string; API_SECRET?: string; ALLOW_LEGACY_CREDENTIAL_KEY?: string }): CredentialKeys {
   const encryptionKey = env.ENCRYPTION_KEY?.trim() || undefined;
   if (encryptionKey && encryptionKey.length < MIN_ENCRYPTION_KEY_LENGTH) {
     throw new ConfigError(
       `ENCRYPTION_KEY must be at least ${MIN_ENCRYPTION_KEY_LENGTH} characters (generate one with: openssl rand -hex 32)`
     );
   }
-  return { encryptionKey, apiSecret: env.API_SECRET || undefined };
+  return {
+    encryptionKey,
+    apiSecret: env.API_SECRET || undefined,
+    allowLegacyEncryption: (env.ALLOW_LEGACY_CREDENTIAL_KEY || '').trim().toLowerCase() === 'true',
+  };
 }
 
 type KeyVersion = 'v2' | 'v1' | 'legacy';
@@ -112,9 +122,11 @@ let warnedMissingEncryptionKey = false;
 /**
  * Encrypt provider credentials JSON using AES-256-GCM.
  *
- * With ENCRYPTION_KEY set, writes a v2 envelope. Without it, falls back to the
- * v1 API_SECRET-derived key so existing deployments keep working, and logs a
- * warning, because anyone holding API_SECRET can then decrypt a database dump.
+ * With ENCRYPTION_KEY set, writes a v2 envelope. Without it, refuses (ConfigError),
+ * because the only other key is derived from API_SECRET, which every API client
+ * holds, so anyone with API_SECRET could decrypt a database dump. Deployments that
+ * must keep working without ENCRYPTION_KEY can set ALLOW_LEGACY_CREDENTIAL_KEY=true
+ * to write v1 envelopes (with a logged warning). Decryption is unaffected.
  */
 export async function encryptCredentials(
   credentials: Record<string, any> | string,
@@ -127,7 +139,7 @@ export async function encryptCredentials(
   if (keys.encryptionKey) {
     version = 2;
     key = await getAesGcmKey(keys.encryptionKey, 'v2');
-  } else if (keys.apiSecret) {
+  } else if (keys.apiSecret && keys.allowLegacyEncryption) {
     if (!warnedMissingEncryptionKey) {
       console.warn('ENCRYPTION_KEY is not set: provider credentials are encrypted with a key derived from API_SECRET, which API clients also hold. Set ENCRYPTION_KEY.');
       warnedMissingEncryptionKey = true;
@@ -135,7 +147,9 @@ export async function encryptCredentials(
     version = 1;
     key = await getAesGcmKey(keys.apiSecret, 'v1');
   } else {
-    throw new ConfigError('ENCRYPTION_KEY (or API_SECRET) is required to encrypt provider credentials');
+    throw new ConfigError(
+      'ENCRYPTION_KEY is not set, so provider credentials cannot be saved. Set ENCRYPTION_KEY (generate one with: openssl rand -hex 32), or set ALLOW_LEGACY_CREDENTIAL_KEY=true to keep using the API_SECRET-derived key (not recommended).'
+    );
   }
 
   const iv = crypto.getRandomValues(new Uint8Array(12)); // 96-bit IV

@@ -242,7 +242,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
  * become 400s with their message, everything else is logged and returned as a
  * generic 500.
  */
-function errorResponse(err: unknown, context: string): Response {
+function errorResponse(err: unknown, context: string, opts: { adminDetail?: boolean } = {}): Response {
   if (err instanceof ValidationError) {
     return jsonResponse({ error: err.message, code: 'validation_error' }, 400);
   }
@@ -251,7 +251,13 @@ function errorResponse(err: unknown, context: string): Response {
   }
   if (err instanceof ConfigError) {
     console.error(`${context}: configuration error:`, err.message);
-    return jsonResponse({ error: 'Server misconfiguration', code: 'server_misconfigured' }, 500);
+    // Admin-session routes may see the detail (which setting to fix); it names no secret values.
+    return jsonResponse(
+      opts.adminDetail
+        ? { error: 'Server misconfiguration', code: 'server_misconfigured', reason: err.message }
+        : { error: 'Server misconfiguration', code: 'server_misconfigured' },
+      500
+    );
   }
   console.error(`${context} failed:`, err);
   return jsonResponse({ error: 'Internal server error', code: 'internal_error' }, 500);
@@ -1046,7 +1052,7 @@ const handlers = {
           201
         );
       } catch (err: any) {
-        return errorResponse(err, 'POST /api/providers');
+        return errorResponse(err, 'POST /api/providers', { adminDetail: isAdminSession });
       }
     }
 
@@ -1166,7 +1172,7 @@ const handlers = {
           provider: updated ? await sanitizeProvider(updated, credentialKeys(env)) : null,
         });
       } catch (err: any) {
-        return errorResponse(err, 'PUT /api/providers');
+        return errorResponse(err, 'PUT /api/providers', { adminDetail: isAdminSession });
       }
     }
 
