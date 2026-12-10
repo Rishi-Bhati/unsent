@@ -606,19 +606,19 @@ export function renderDashboard(): string {
 
     .drawer-frame {
       width: 100%;
-      min-height: 520px;
-      height: 560px;
+      min-height: 240px;
+      height: 540px;
       background: #ffffff;
       border: 1px solid var(--border-subtle);
       border-radius: 8px;
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
       display: block;
-      transition: height 0.2s ease;
       resize: vertical;
     }
 
     .drawer-frame.expanded {
       min-height: 850px;
+      height: 900px;
     }
 
     .drawer-code {
@@ -2712,7 +2712,7 @@ async function doAuth() {
   const origText = btn ? btn.textContent : '';
 
   const username = (document.getElementById('login-username').value || '').trim();
-  const password = (document.getElementById('login-password').value || '').trim();
+  const password = document.getElementById('login-password').value || '';
 
   if (!username) {
     errEl.textContent = 'Please enter your username';
@@ -3343,13 +3343,36 @@ function prevLogs() { if (logsPage > 0) { logsPage--; fetchLogs(); } }
 function nextLogs() { logsPage++; fetchLogs(); }
 
 // ── Accordion Inspection Drawer ────────────────────────────
+const EMAIL_PREVIEW_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
+const EMAIL_PREVIEW_CSP = "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'";
+const drawerRawHtml = Object.create(null);
+
+// Rely on the opaque-origin iframe sandbox (no allow-same-origin, no allow-scripts,
+// no allow-forms, no allow-top-navigation) plus a strict meta CSP rather than a
+// regex <script> stripper, which is easily bypassed and can mangle legitimate content.
+function buildEmailPreviewSrcdoc(rawPayload, isHtml) {
+  const body = isHtml
+    ? String(rawPayload || '')
+    : '<pre style="margin:0;padding:12px;white-space:pre-wrap;word-break:break-word;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.5;color:#111;">'
+      + esc(rawPayload || '(no payload available)')
+      + '</pre>';
+  return '<!DOCTYPE html><html><head><meta charset="utf-8">'
+    + '<meta http-equiv="Content-Security-Policy" content="' + EMAIL_PREVIEW_CSP + '">'
+    + '<base target="_blank">'
+    + '</head><body>'
+    + body
+    + '</body></html>';
+}
+
 function renderLogRow(e, pfx, cols) {
   const to = Array.isArray(e.to) ? e.to.join(', ') : (e.to || '—');
   const bid = pfx + esc(e.id);
   const jsonString = esc(JSON.stringify(e, null, 2));
   const latency = (e.updated_at && e.created_at) ? Math.max(14, e.updated_at - e.created_at) : 38;
+  const hasHtmlBody = Boolean(e.html_body);
   const rawPayload = e.html_body || e.text_body || '(no payload available)';
-  const sanitizedIframeHtml = rawPayload.replace(new RegExp('<' + 'script[\\s\\S]*?<\\/' + 'script>', 'gi'), '');
+  drawerRawHtml[bid] = e.html_body || e.text_body || '';
+  const previewSrcdoc = buildEmailPreviewSrcdoc(rawPayload, hasHtmlBody);
   const attachments = Array.isArray(e.attachments) ? e.attachments : [];
   const attachCount = attachments.length;
 
@@ -3433,7 +3456,7 @@ function renderLogRow(e, pfx, cols) {
             + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copyDrawerJson(\\'' + bid + '\\', this)">Copy JSON</button>'
           + '</div>'
         + '</div>'
-        + '<div id="' + bid + '-preview" style="padding-top:4px;"><iframe id="iframe-' + bid + '" class="drawer-frame" sandbox="allow-popups allow-same-origin" referrerpolicy="no-referrer" onload="fitDrawerIframe(this)" srcdoc="' + esc(sanitizedIframeHtml) + '"></iframe></div>'
+        + '<div id="' + bid + '-preview" style="padding-top:4px;"><iframe id="iframe-' + bid + '" class="drawer-frame" sandbox="' + EMAIL_PREVIEW_SANDBOX + '" referrerpolicy="no-referrer" srcdoc="' + esc(previewSrcdoc) + '"></iframe></div>'
         + '<div id="' + bid + '-raw" style="display:none;padding-top:4px;"><div class="drawer-code">' + esc(e.html_body || e.text_body || '(empty payload)') + '</div></div>'
         + '<div id="' + bid + '-attachments" style="display:none;padding-top:4px;">' + attachHtml + '</div>'
         + '<div id="' + bid + '-json" style="display:none;padding-top:4px;"><div class="drawer-code">' + jsonString + '</div></div>'
@@ -3483,22 +3506,6 @@ function switchBodyTab(ev, bid, tab) {
   document.getElementById(bid + '-json').style.display = tab === 'json' ? '' : 'none';
 }
 
-function fitDrawerIframe(ifr) {
-  if (!ifr) return;
-  if (ifr.classList.contains('expanded')) return;
-  try {
-    const doc = ifr.contentDocument || ifr.contentWindow?.document;
-    if (doc && doc.body) {
-      const h = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
-      if (h > 120 && h < 800) {
-        ifr.style.height = Math.min(Math.max(h + 36, 520), 700) + 'px';
-        return;
-      }
-    }
-  } catch (err) {}
-  ifr.style.height = '520px';
-}
-
 function toggleDrawerExpand(bid, btn) {
   const ifr = document.getElementById('iframe-' + bid);
   const rawEl = document.querySelector('#' + bid + '-raw .drawer-code');
@@ -3516,42 +3523,36 @@ function toggleDrawerExpand(bid, btn) {
   if (ifr) {
     if (nextExpanded) {
       ifr.classList.add('expanded');
-      try {
-        const doc = ifr.contentDocument || ifr.contentWindow?.document;
-        const h = doc && doc.body ? Math.max(doc.body.scrollHeight, 900) : 900;
-        ifr.style.height = Math.max(h + 48, 900) + 'px';
-      } catch (e) {
-        ifr.style.height = '900px';
-      }
+      ifr.style.height = '900px';
     } else {
       ifr.classList.remove('expanded');
-      ifr.style.height = '520px';
+      ifr.style.height = '540px';
     }
   }
 
-  if (rawEl) rawEl.style.maxHeight = nextExpanded ? '900px' : '520px';
-  if (jsonEl) jsonEl.style.maxHeight = nextExpanded ? '900px' : '520px';
+  if (rawEl) rawEl.style.maxHeight = nextExpanded ? '900px' : '540px';
+  if (jsonEl) jsonEl.style.maxHeight = nextExpanded ? '900px' : '540px';
 }
 
 function openDrawerPreview(bid) {
   const ifr = document.getElementById('iframe-' + bid);
   if (!ifr) return;
-  const html = ifr.getAttribute('srcdoc') || '';
-  const newWin = window.open('', '_blank');
-  if (!newWin) return;
+  const srcdoc = ifr.getAttribute('srcdoc') || '';
+  const outerCsp = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'";
+  const outerHtml = '<!DOCTYPE html><html><head><meta charset="utf-8">'
+    + '<meta http-equiv="Content-Security-Policy" content="' + outerCsp + '">'
+    + '<title>Email Preview</title>'
+    + '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#fff;}'
+    + 'iframe{border:0;width:100%;height:100%;display:block;}</style>'
+    + '</head><body>'
+    + '<iframe sandbox="' + EMAIL_PREVIEW_SANDBOX + '" referrerpolicy="no-referrer" srcdoc="' + esc(srcdoc) + '"></iframe>'
+    + '</body></html>';
   try {
-    newWin.opener = null;
-    newWin.document.open();
-    newWin.document.write(
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Email Preview</title>'
-      + '<meta http-equiv="Content-Security-Policy" content="default-src \\'none\\'; style-src \\'unsafe-inline\\'; img-src data: https: http:; font-src data: https:;">'
-      + '<style>body{margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#111;}</style>'
-      + '</head><body>'
-      + html
-      + '</body></html>'
-    );
-    newWin.document.close();
-  } catch(e) {
+    const blob = new Blob([outerHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
     console.error('Failed to open preview window', e);
   }
 }
@@ -3565,8 +3566,12 @@ function copyDrawerJson(bid, btn) {
 }
 
 function copyDrawerHtml(bid, btn) {
-  const ifr = document.getElementById('iframe-' + bid);
-  const html = ifr ? (ifr.getAttribute('srcdoc') || '') : '';
+  if (Object.prototype.hasOwnProperty.call(drawerRawHtml, bid)) {
+    copyCredValue(drawerRawHtml[bid], btn);
+    return;
+  }
+  const rawEl = document.querySelector('#' + bid + '-raw .drawer-code');
+  const html = rawEl ? (rawEl.textContent || '') : '';
   copyCredValue(html, btn);
 }
 
@@ -3578,10 +3583,6 @@ function toggleDetail(id, pfx = '') {
   const opening = dr.style.display === 'none';
   dr.style.display = opening ? '' : 'none';
   if (cr) cr.classList.toggle('rotated', opening);
-  if (opening) {
-    const ifr = document.getElementById('iframe-' + bid);
-    if (ifr) setTimeout(() => fitDrawerIframe(ifr), 40);
-  }
 }
 
 // ── Export CSV & JSONL ─────────────────────────────────────
