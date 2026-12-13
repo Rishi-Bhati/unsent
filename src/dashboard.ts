@@ -3066,7 +3066,7 @@ export function renderDashboard(): string {
         </div>
         <div class="form-control">
           <label>Description</label>
-          <input type="text" id="wf-desc" maxlength="200" placeholder="Optional note" autocomplete="off">
+          <input type="text" id="wf-desc" maxlength="500" placeholder="Optional note" autocomplete="off">
         </div>
         <div class="modal-actions">
           <button type="button" class="btn-subtle" onclick="closeModal('wh-modal')">Cancel</button>
@@ -4115,7 +4115,11 @@ function renderLogs(emails) {
   tb.innerHTML = emails.map(e => renderLogRow(e, 'log-', 7)).join('');
 }
 
-function applyLogsFilter(btn) { logsPage = 0; fetchLogs(btn); }
+function applyLogsFilter(btn) {
+  if (!consumeMetaFilterInput()) return;
+  logsPage = 0;
+  fetchLogs(btn);
+}
 function resetLogsFilter() {
   document.getElementById('lf-q').value = '';
   document.getElementById('lf-status').value = '';
@@ -6261,7 +6265,12 @@ async function loadDrawerEvents(id, bid) {
   el.dataset.loaded = '1';
   try {
     const r = await api('/api/emails/' + encodeURIComponent(id));
-    const events = r && r.email && Array.isArray(r.email.events) ? r.email.events : [];
+    if (!r || r.error || !r.email) {
+      el.dataset.loaded = '';
+      el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
+      return;
+    }
+    const events = Array.isArray(r.email.events) ? r.email.events : [];
     el.innerHTML = renderEventTimeline(events);
   } catch (err) {
     el.dataset.loaded = '';
@@ -6284,16 +6293,7 @@ function renderQueuedByPriority(q) {
 }
 
 // ── Logs: metadata filters ────────────────────────────────
-function addMetaFilterFromInput() {
-  const inp = document.getElementById('lf-meta');
-  const raw = inp.value.trim();
-  if (!raw) { applyLogsFilter(); return; }
-  const i = raw.indexOf('=');
-  if (i < 1) { toast('Use key=value, e.g. project=acme', false); return; }
-  if (addMetaFilter(raw.slice(0, i).trim(), raw.slice(i + 1).trim())) inp.value = '';
-}
-
-function addMetaFilter(key, value) {
+function pushMetaFilter(key, value) {
   if (!META_KEY_RE.test(key)) { toast('Metadata keys are 1-40 letters, digits, _ . or -', false); return false; }
   const idx = logsMetaFilters.findIndex(f => f.key === key);
   if (idx !== -1) {
@@ -6303,6 +6303,28 @@ function addMetaFilter(key, value) {
     logsMetaFilters.push({ key: key, value: value });
   }
   renderMetaFilterChips();
+  return true;
+}
+
+function consumeMetaFilterInput() {
+  const inp = document.getElementById('lf-meta');
+  if (!inp) return true;
+  const raw = inp.value.trim();
+  if (!raw) return true;
+  const i = raw.indexOf('=');
+  if (i < 1) { toast('Use key=value, e.g. project=acme', false); return false; }
+  if (!pushMetaFilter(raw.slice(0, i).trim(), raw.slice(i + 1).trim())) return false;
+  inp.value = '';
+  return true;
+}
+
+function addMetaFilterFromInput() {
+  if (!consumeMetaFilterInput()) return;
+  applyLogsFilter();
+}
+
+function addMetaFilter(key, value) {
+  if (!pushMetaFilter(key, value)) return false;
   logsPage = 0;
   if (document.getElementById('v-logs').classList.contains('active')) fetchLogs();
   else switchView('v-logs');
@@ -6446,6 +6468,7 @@ function renderApiKeys(supported) {
     + '</tr>').join('');
   }
   tb.innerHTML = html;
+  if (webhooksCache.length) renderWebhooks();
 }
 
 let kfAddrs = [];
@@ -6709,7 +6732,12 @@ async function saveWebhook(ev) {
   const events = Array.from(document.querySelectorAll('#wf-events input:checked')).map(x => x.value);
   if (!events.length) { toast('Pick at least one event', false); return; }
   const desc = document.getElementById('wf-desc').value.trim();
-  const body = { url: url, events: events, api_key_id: document.getElementById('wf-scope').value || null, description: desc || null };
+  const scopeVal = document.getElementById('wf-scope').value;
+  const existing = id ? webhooksCache.find(x => x.id === id) : null;
+  const body = { url: url, events: events, description: desc || null };
+  if (!existing || scopeVal !== (existing.api_key_id || '')) {
+    body.api_key_id = scopeVal || null;
+  }
   const btn = document.getElementById('wf-save-btn');
   setBtnBusy(btn, true, 'Saving…');
   try {
@@ -6831,15 +6859,15 @@ async function loadDeliveries() {
       + list.map(function(d) {
           const t = d.attempted_at || d.last_attempt_at || d.updated_at || d.created_at;
           const evType = d.event_type || d.type || (d.event && d.event.type) || '—';
-          const http = d.response_status !== undefined ? d.response_status : d.http_status !== undefined ? d.http_status : d.status_code;
+          const http = d.last_status !== undefined ? d.last_status : d.response_status !== undefined ? d.response_status : d.http_status !== undefined ? d.http_status : d.status_code;
           const attempts = d.attempts !== undefined ? d.attempts : d.attempt;
           const err = d.error || d.last_error || '';
-          const next = d.next_attempt_at ? 'retry ' + fmt(d.next_attempt_at) : '';
+          const next = (d.status === 'pending' && d.next_attempt_at) ? 'retry ' + fmt(d.next_attempt_at) : '';
           return '<tr><td>' + fmtTimeCell(t) + '</td>'
             + '<td class="mono" style="font-size:12px">' + esc(evType) + (d.event_id ? '<div class="cell-sub">' + esc(d.event_id) + '</div>' : '') + '</td>'
             + '<td>' + deliveryStatusTag(d) + '</td>'
-            + '<td class="mono" style="font-size:12px">' + (http === null || http === undefined ? '—' : esc(http)) + '</td>'
-            + '<td class="mono" style="font-size:12px">' + (attempts === undefined || attempts === null ? '—' : esc(attempts)) + '</td>'
+            + '<td class="mono" style="font-size:12px">' + (http === null || http === undefined ? '—' : esc(String(http))) + '</td>'
+            + '<td class="mono" style="font-size:12px">' + (attempts === undefined || attempts === null ? '—' : esc(String(attempts))) + '</td>'
             + '<td class="mono" style="font-size:11.5px;color:var(--text-muted);word-break:break-word;max-width:240px">' + esc([err, next].filter(Boolean).join(' · ') || '—') + '</td></tr>';
         }).join('')
       + '</tbody></table></div>';
@@ -6898,10 +6926,10 @@ function resetProviderEventFields(creds, providerId) {
     const pill = document.getElementById('pf-ev-set-' + f);
     const isSet = c[f] !== undefined && c[f] !== null && c[f] !== '';
     if (inp) {
+      if (!inp.dataset.ph) inp.dataset.ph = inp.placeholder;
       const plainUser = f === 'webhook_username' && isSet && String(c[f]).indexOf('•') === -1;
       inp.value = plainUser ? String(c[f]) : '';
-      inp.placeholder = isSet && !plainUser ? '•••••••• (leave blank to keep)' : (inp.dataset.ph || inp.placeholder);
-      if (!inp.dataset.ph) inp.dataset.ph = inp.placeholder;
+      inp.placeholder = isSet && !plainUser ? '•••••••• (leave blank to keep)' : inp.dataset.ph;
     }
     if (pill) pill.textContent = isSet ? '● Set' : '';
   });
