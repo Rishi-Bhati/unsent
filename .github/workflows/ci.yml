@@ -11,6 +11,7 @@ on:
       - 'sdk-go/**'
       - 'src/**'
       - 'scripts/**'
+      - 'test/**'
       - 'migrations/**'
       - 'package.json'
       - 'package-lock.json'
@@ -26,6 +27,7 @@ on:
       - 'sdk-go/**'
       - 'src/**'
       - 'scripts/**'
+      - 'test/**'
       - 'migrations/**'
       - 'package.json'
       - 'package-lock.json'
@@ -167,3 +169,5 @@ jobs:
         working-directory: sdk
       - name: BCC regression test
         run: npm run test:bcc
+      - name: Server integration tests
+        run: npm run test:server

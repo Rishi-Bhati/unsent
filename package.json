@@ -10,7 +10,8 @@
     "db:migrate:prod": "wrangler d1 migrations apply reportary-email-db --remote",
     "secrets:deploy": "node deploy-secrets.js",
     "typecheck": "tsc --noEmit",
-    "test:bcc": "node scripts/test-bcc.mjs"
+    "test:bcc": "node scripts/test-bcc.mjs",
+    "test:server": "bash scripts/run-server-tests.sh"
   },
   "dependencies": {
     "worker-mailer": "^1.2.1"
