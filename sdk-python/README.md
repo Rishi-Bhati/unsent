@@ -70,9 +70,17 @@ result = unsent.send(
     to=["a@example.com", "b@example.com"],
     cc="manager@example.com",
     bcc=["audit@example.com"],
+    reply_to="replies@acme.com",          # optional: single bare Reply-To address
     subject="Your order has shipped",
     html="<p>It is on its way.</p>",
     text="It is on its way.",             # optional plain-text version
+    headers={                             # optional: List-Unsubscribe, List-Unsubscribe-Post, List-Id
+        "List-Unsubscribe": "<https://acme.com/unsub/8492>, <mailto:unsub@acme.com>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        "List-Id": "Acme Updates <updates.acme.com>",
+    },
+    priority="high",                      # optional: "high" | "normal" | "bulk" (default "normal")
+    metadata={"project": "acme", "category": "shipping"},  # optional: up to 20 string labels
     attachments=[attachment_from_file("./invoice.pdf")],
     provider_id="resend_marketing",       # optional: force a specific provider
     idempotency_key="order-8492:shipped", # optional, see below
@@ -89,6 +97,10 @@ result = unsent.send(
 | `subject` | `str` | Required, up to 1000 characters. |
 | `html` / `text` | `str` | Provide at least one. A text-only send gets an HTML body derived from the text automatically (the API requires HTML). |
 | `from_` | `str \| Mapping` | `"Name <a@b.co>"`, `"a@b.co"` or `{"email": ..., "name": ...}`. Omit to use the client's `default_from` / your default provider. |
+| `reply_to` | `str` | Optional single bare email address (e.g. `support@acme.com`). |
+| `headers` | `Mapping[str, str]` | Optional allowlisted headers (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively). |
+| `priority` | `Literal["high", "normal", "bulk"]` | Optional queue priority (`high` sent before `normal` before `bulk`). Default `"normal"`. |
+| `metadata` | `Mapping[str, str]` | Optional labels (≤ 20 keys, `A-Za-z0-9_.-`, values ≤ 256 chars, ≤ 4096 bytes JSON). Returned on reads, filterable in `list()`, included in webhooks. |
 | `provider_id` | `str` | Route through one provider. Falls back to `default_provider_id`. |
 | `attachments` | `Sequence[Attachment \| Mapping]` | Up to 20. See below. |
 | `idempotency_key` | `str \| bool \| None` | `None` means "generate one"; `False` disables idempotency (and retries); see below. |
@@ -173,24 +185,65 @@ Cancelling closes the in-flight socket, so the abort is prompt instead of waitin
 ## Inspecting emails
 
 ```python
-email = unsent.emails.get(1234)  # includes attachment content (base64); email.attachments[0].to_bytes()
-page = unsent.emails.list(status="failed", search="invoice", from_="2026-01-01", limit=50)
+email = unsent.emails.get(1234)  # includes attachment content (base64), metadata, headers, and provider events
+page = unsent.emails.list(
+    status="failed",
+    priority="high",
+    metadata={"project": "acme", "category": "shipping"},  # exact match, up to 5 keys (ANDed)
+    search="invoice",
+    from_="2026-01-01",
+    limit=50,
+)
 # page.emails, page.total, page.has_more
 
-status = unsent.status()  # QueueStatus; also verifies your credentials
-health = unsent.health()  # public liveness probe (does not verify credentials)
+status = unsent.status()    # QueueStatus (with queued_by_priority when supported); also verifies credentials
+senders = unsent.senders()  # SendersResult: active senders allowed for this API key (and default_sender)
+health = unsent.health()    # public liveness probe (does not verify credentials)
 ```
 
-`list` filters: `limit` 1-200, `offset` ≥ 0, `status` one of `queued | sending | sent | failed`, `search` (matches subject, recipients, sender, provider, body and error text), `from_` / `to` (a `date`/`datetime` or `YYYY-MM-DD`, UTC day bounds) and `sort` one of `updated_at_desc | updated_at_asc | created_at_desc | created_at_asc | attempts_desc`. The status and sort values are validated client-side.
+`list` filters: `limit` 1-200, `offset` ≥ 0, `status` one of `queued | sending | sent | failed`, `priority` one of `high | normal | bulk`, `metadata` (mapping of up to 5 exact key/value string filters), `search` (matches subject, recipients, sender, provider, body and error text), `from_` / `to` (a `date`/`datetime` or `YYYY-MM-DD`, UTC day bounds) and `sort` one of `updated_at_desc | updated_at_asc | created_at_desc | created_at_asc | attempts_desc`. The status, sort, priority and metadata filters are validated client-side.
 
 ### Iterating
 
 `iterate` fetches pages as needed, oldest first (so mail sent while you iterate does not shift pages):
 
 ```python
-for email in unsent.emails.iterate(status="failed"):
+for email in unsent.emails.iterate(status="failed", priority="high"):
     print(email.id, email.subject)
 ```
+
+### Verifying webhooks
+
+Verify incoming Unsent webhook deliveries with `verify_webhook()` (no client instance needed). Always pass the **raw** request body (`bytes` or `str`) — re-serialized JSON will not match the signature:
+
+```python
+import os
+from fastapi import FastAPI, Request, Response
+from unsent import UnsentWebhookError, verify_webhook
+
+app = FastAPI()
+
+@app.post("/webhooks/unsent")
+async def unsent_webhook(request: Request):
+    payload = await request.body()
+    try:
+        event = verify_webhook(
+            payload=payload,
+            headers=request.headers,
+            secret=os.environ["UNSENT_WEBHOOK_SECRET"],  # whsec_...
+        )
+    except UnsentWebhookError as err:
+        return Response(content=err.code, status_code=400)
+
+    # De-duplicate on event.id: Unsent retries with the same id until you respond 2xx.
+    if event.type == "email.bounced":
+        print("bounce:", event.data.email_id, event.data.event.kind, event.data.event.recipient)
+    elif event.type == "email.sent":
+        print("sent:", event.data.email_id, event.data.metadata)
+    return {"ok": True}
+```
+
+`verify_webhook()` checks the `Unsent-Signature` HMAC-SHA256 header (including multiple `v1=` signatures during secret rotation) with `hmac.compare_digest()` and enforces a 300-second timestamp tolerance by default (`tolerance_seconds`).
 
 ### Async
 
@@ -310,18 +363,19 @@ except UnsentAPIError as err:      # err.status, err.code, err.reason, err.hint,
 | Exception | When | Typical `code` |
 |---|---|---|
 | `UnsentConfigError` | Bad client options (nothing was sent) | `invalid_config` |
-| `UnsentValidationError` | Bad arguments caught before sending | `validation_error`, `invalid_idempotency_key`, `payload_too_large` |
+| `UnsentValidationError` | Bad arguments caught before sending | `validation_error`, `invalid_idempotency_key`, `payload_too_large`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata` |
+| `UnsentWebhookError` | Webhook signature, timestamp or payload failed verification | `invalid_webhook_signature`, `webhook_timestamp_out_of_range`, `invalid_webhook_payload` |
 | `UnsentAuthenticationError` (401) | Wrong key or secret, clock skew | `invalid_api_key`, `invalid_signature`, `missing_signature`, `timestamp_skew` |
-| `UnsentRequestError` (400, 413) | The server rejected the request | `validation_error`, `unauthorized_sender`, `payload_too_large` |
+| `UnsentRequestError` (400, 413) | The server rejected the request | `validation_error`, `unauthorized_sender`, `payload_too_large`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata` |
 | `UnsentConflictError` (409) | Idempotency key reused with different content | `idempotency_key_conflict` |
 | `UnsentNotFoundError` (404) | Unknown email id | `not_found` |
-| `UnsentPermissionError` (403) | Endpoint needs an admin session | `forbidden` |
+| `UnsentPermissionError` (403) | Endpoint needs an admin session or sender not allowed for key | `forbidden`, `sender_not_allowed` |
 | `UnsentRateLimitError` (429) | Rate limited upstream | `rate_limited` |
 | `UnsentServerError` (5xx) | Server failure (already retried) | `internal_error`, `server_misconfigured` |
 | `UnsentTimeoutError` | A request or `wait` timed out | `timeout` |
 | `UnsentConnectionError` | No HTTP response (DNS, TLS, reset); also `aborted` | `connection_error`, `aborted` |
 
-All of them expose `code`, `reason`, `hint` and `cause`; `UnsentAPIError` adds `status`, `body` and `existing_email_id`. Messages include a fix hint where the SDK knows one, for example "Check that api_secret matches the API_SECRET secret of your Unsent deployment".
+All of them expose `code`, `reason`, `hint`, `field` and `cause`; `UnsentAPIError` adds `status`, `body` and `existing_email_id`. Messages include a fix hint where the SDK knows one, for example "Check that api_secret matches the API_SECRET secret of your Unsent deployment".
 
 ## Client options
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (1.1.0)
+
+- `send()` options on `Unsent` and `AsyncUnsent`: `reply_to`, allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`), `priority` (`"high"` | `"normal"` | `"bulk"`), and `metadata` (up to 20 string labels) with client-side validation matching the server's rules and error codes.
+- `emails.list()` and `emails.iterate()` filters: `priority` and `metadata` (exact match, up to 5 keys).
+- `senders()` method (`GET /api/senders`) returning `SendersResult` (active senders allowed for the current API key, `default_sender`, and `api_key` metadata).
+- `status()` now maps `queued_by_priority` (`QueuedByPriority`) when returned by the server.
+- `Email` and `EmailDetail` now include `reply_to`, `headers`, `priority`, `metadata`, `api_key_id`, `provider_message_id`, and (on `emails.get()`) `events` (`List[EmailEvent]`).
+- `verify_webhook()` helper, `UnsentWebhookError`, and typed webhook event dataclasses (`WebhookEmailSent`, `WebhookEmailFailed`, `WebhookEmailBounced`, `WebhookEmailComplained`, `WebhookEmailDelivered`, `WebhookTest`, and forward-compatible `WebhookUnknownEvent`).
+- `field` attribute on `UnsentError` and fix hints for `sender_not_allowed`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, and `invalid_metadata`.
+
 ## 1.0.0
 
 Initial release.
