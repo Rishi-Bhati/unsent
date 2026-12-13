@@ -76,6 +76,8 @@ export interface EmailMessage {
   text?: string;      // Optional plain-text alternative (multipart/alternative)
   fromEmail?: string;
   fromName?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
   attachments?: EmailAttachment[];
 }
 
@@ -351,6 +353,8 @@ export async function sendEmailViaProvider(
         to: message.to,
         cc: message.cc && message.cc.length ? message.cc : undefined,
         bcc: message.bcc && message.bcc.length ? message.bcc : undefined,
+        reply: message.replyTo || undefined,
+        headers: message.headers ? { ...message.headers } : undefined,
         subject: cleanSubject,
         text: textBody,
         html: htmlBody,
@@ -379,6 +383,8 @@ export async function sendEmailViaProvider(
           to: message.to,
           cc: message.cc && message.cc.length ? message.cc : undefined,
           bcc: message.bcc && message.bcc.length ? message.bcc : undefined,
+          reply_to: message.replyTo || undefined,
+          headers: message.headers && Object.keys(message.headers).length ? message.headers : undefined,
           subject: cleanSubject,
           text: textBody,
           html: htmlBody,
@@ -422,6 +428,12 @@ export async function sendEmailViaProvider(
         subject: cleanSubject,
         content,
       };
+      if (message.replyTo) {
+        payload.reply_to = { email: message.replyTo };
+      }
+      if (message.headers && Object.keys(message.headers).length) {
+        payload.headers = message.headers;
+      }
 
       if (attachments) {
         payload.attachments = attachments.map(a => ({
@@ -476,6 +488,12 @@ export async function sendEmailViaProvider(
       if (message.cc) message.cc.forEach(r => formData.append('cc', r));
       if (message.bcc) message.bcc.forEach(r => formData.append('bcc', r));
       formData.append('subject', cleanSubject);
+      if (message.replyTo) formData.append('h:Reply-To', message.replyTo);
+      if (message.headers) {
+        for (const [k, v] of Object.entries(message.headers)) {
+          formData.append(`h:${k}`, v);
+        }
+      }
       if (htmlBody) formData.append('html', htmlBody);
       if (textBody) formData.append('text', textBody);
       if (!htmlBody && !textBody) formData.append('text', message.body);
@@ -517,6 +535,10 @@ export async function sendEmailViaProvider(
         To: message.to.join(', '),
         Cc: message.cc && message.cc.length ? message.cc.join(', ') : undefined,
         Bcc: message.bcc && message.bcc.length ? message.bcc.join(', ') : undefined,
+        ReplyTo: message.replyTo || undefined,
+        Headers: message.headers && Object.keys(message.headers).length
+          ? Object.entries(message.headers).map(([Name, Value]) => ({ Name, Value }))
+          : undefined,
         Subject: cleanSubject,
         HtmlBody: htmlBody,
         TextBody: textBody,

@@ -60,6 +60,11 @@ export interface EmailRow {
   provider_id?: string | null;
   provider_used?: string | null;
   failover_history?: string | null;
+  reply_to?: string | null;
+  headers_json?: string | null;
+  priority?: string | null;
+  priority_rank?: number | null;
+  metadata_json?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -142,7 +147,7 @@ export async function processQueue(env: Env): Promise<void> {
         WHERE id = (
           SELECT id FROM emails
           WHERE status = 'queued' OR (status = 'failed' AND attempts < 3 AND updated_at < (?1 - (attempts * 30000)))
-          ORDER BY created_at ASC
+          ORDER BY priority_rank ASC, created_at ASC
           LIMIT 1
         )
         RETURNING *
@@ -183,6 +188,18 @@ export async function processQueue(env: Env): Promise<void> {
         text: emailRow.text_body || undefined,
         fromEmail: emailRow.from_email || undefined,
         fromName: emailRow.from_name || undefined,
+        replyTo: emailRow.reply_to || undefined,
+        headers: (() => {
+          if (!emailRow.headers_json) return undefined;
+          try {
+            const parsed = JSON.parse(emailRow.headers_json);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0
+              ? parsed
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        })(),
         attachments: (() => {
           if (!emailRow.attachments_json) return undefined;
           try {
@@ -359,6 +376,8 @@ export async function processQueue(env: Env): Promise<void> {
             to,
             cc,
             bcc,
+            reply: emailMessage.replyTo || undefined,
+            headers: emailMessage.headers ? { ...emailMessage.headers } : undefined,
             subject: emailRow.subject,
             text: textBody,
             html: htmlBody,

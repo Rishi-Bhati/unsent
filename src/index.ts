@@ -32,6 +32,14 @@ import {
   MAX_SENDER_LENGTH,
 } from './validation';
 import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
+import {
+  SendOptionError,
+  parseSendOptions,
+  appendSendOptionsToFingerprint,
+  parseEmailListFilters,
+  parseJsonRecord,
+  normalizePriorityValue,
+} from './sendOptions';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -243,6 +251,17 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
  * generic 500.
  */
 function errorResponse(err: unknown, context: string, opts: { adminDetail?: boolean } = {}): Response {
+  if (err instanceof SendOptionError) {
+    return jsonResponse(
+      {
+        error: err.message,
+        code: err.code,
+        ...(err.field ? { field: err.field } : {}),
+        ...(err.reason ? { reason: err.reason } : {}),
+      },
+      400
+    );
+  }
   if (err instanceof ValidationError) {
     return jsonResponse({ error: err.message, code: 'validation_error' }, 400);
   }
@@ -585,14 +604,15 @@ const handlers = {
         const toJSON  = parseRecipient(body.to, 'to');
         const ccJSON  = hasCc ? parseRecipient(body.cc, 'cc') : null;
         const bccJSON = hasBcc ? parseRecipient(body.bcc, 'bcc') : null;
+        const sendOpts = parseSendOptions(body);
 
         // Fingerprint of the normalized message, so a reused idempotency key with
         // different content is rejected instead of silently returning the old email.
         const idempotencyHash = idempotencyKey
-          ? await sha256Hex(JSON.stringify([
+          ? await sha256Hex(JSON.stringify(appendSendOptionsToFingerprint([
               toJSON, ccJSON, bccJSON, cleanSubject, htmlBody, textBody, attachmentsJson,
               senderEmail || null, senderName || null, explicitProviderId || null,
-            ]))
+            ], sendOpts)))
           : null;
 
         // Resolve before writing, so a bad IDEMPOTENCY_TTL_HOURS fails the request cleanly.
@@ -604,9 +624,10 @@ const handlers = {
           INSERT INTO emails (
             to_json, cc_json, bcc_json, subject, body, text_body, attachments_json,
             from_email, from_name, provider_id, status,
-            attempts, created_at, updated_at, idempotency_key, idempotency_hash
+            attempts, created_at, updated_at, idempotency_key, idempotency_hash,
+            reply_to, headers_json, priority, priority_rank, metadata_json
           )
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
           ON CONFLICT(idempotency_key) DO NOTHING
           RETURNING id
         `)
@@ -624,7 +645,12 @@ const handlers = {
             Date.now(),
             Date.now(),
             idempotencyKey,
-            idempotencyHash
+            idempotencyHash,
+            sendOpts.replyTo,
+            sendOpts.headersJson,
+            sendOpts.priority,
+            sendOpts.priorityRank,
+            sendOpts.metadataJson
           )
           .first<{ id: number }>();
 
@@ -785,7 +811,15 @@ const handlers = {
           }
         });
 
-        return jsonResponse(result);
+        const prioStats = await env.DB.prepare(
+          "SELECT priority, COUNT(*) as count FROM emails WHERE status = 'queued' GROUP BY priority"
+        ).all<{ priority: string | null; count: number }>();
+        const queued_by_priority = { high: 0, normal: 0, bulk: 0 };
+        for (const row of prioStats.results || []) {
+          queued_by_priority[normalizePriorityValue(row.priority)] += row.count;
+        }
+
+        return jsonResponse({ ...result, queued_by_priority });
       } catch (err: any) {
         return errorResponse(err, 'GET /api/status');
       }
@@ -814,13 +848,27 @@ const handlers = {
              'size', length(json_extract(a.value, '$.content')) * 3 / 4
                - (length(json_extract(a.value, '$.content')) - length(rtrim(json_extract(a.value, '$.content'), '=')))
            )) FROM json_each(emails.attachments_json) AS a) AS attachments_meta,
-          from_email, from_name, provider_id, provider_used, failover_history, idempotency_key, status, attempts, error, created_at, updated_at FROM emails`;
+          from_email, from_name, provider_id, provider_used, failover_history, idempotency_key,
+          reply_to, headers_json, priority, metadata_json, status, attempts, error, created_at, updated_at FROM emails`;
         const conditions: string[] = [];
         const bindings: any[] = [];
+        const { priority: priorityFilter, metadataFilters } = parseEmailListFilters(url.searchParams);
 
         if (statusParam && ['queued', 'sending', 'sent', 'failed'].includes(statusParam)) {
           conditions.push(`status = ?${bindings.length + 1}`);
           bindings.push(statusParam);
+        }
+
+        if (priorityFilter) {
+          conditions.push(`priority = ?${bindings.length + 1}`);
+          bindings.push(priorityFilter);
+        }
+
+        for (const mf of metadataFilters) {
+          const pathIdx = bindings.length + 1;
+          const valIdx = bindings.length + 2;
+          conditions.push(`json_extract(metadata_json, ?${pathIdx}) = ?${valIdx}`);
+          bindings.push(`$."${mf.key}"`, mf.value);
         }
 
         if (fromParam && fromParam.trim()) {
@@ -880,12 +928,16 @@ const handlers = {
           try { if (row.cc_json) cc = JSON.parse(row.cc_json); } catch {}
           try { if (row.bcc_json) bcc = JSON.parse(row.bcc_json); } catch {}
           try { if (row.attachments_meta) attachments = JSON.parse(row.attachments_meta); } catch {}
-          const { attachments_meta, ...rest } = row;
+          const { attachments_meta, headers_json, metadata_json, ...rest } = row;
           return {
             ...rest,
             to,
             cc,
             bcc,
+            reply_to: row.reply_to ?? null,
+            headers: parseJsonRecord(headers_json),
+            priority: normalizePriorityValue(row.priority),
+            metadata: parseJsonRecord(metadata_json),
             html_body: row.body,
             text_body: row.text_body || row.body,
             attachments,
@@ -921,13 +973,17 @@ const handlers = {
         if (row.bcc_json) { try { bcc = JSON.parse(row.bcc_json); } catch { bcc = [row.bcc_json]; } }
         let attachments: any[] = [];
         if (row.attachments_json) { try { attachments = JSON.parse(row.attachments_json); } catch {} }
-        const { attachments_json, idempotency_hash, ...rest } = row;
+        const { attachments_json, idempotency_hash, headers_json, metadata_json, priority_rank, ...rest } = row;
         return jsonResponse({
           email: {
             ...rest,
             to,
             cc,
             bcc,
+            reply_to: row.reply_to ?? null,
+            headers: parseJsonRecord(headers_json),
+            priority: normalizePriorityValue(row.priority),
+            metadata: parseJsonRecord(metadata_json),
             html_body: row.body,
             text_body: row.text_body || row.body,
             attachments,

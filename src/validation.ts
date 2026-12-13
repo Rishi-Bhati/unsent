@@ -70,11 +70,16 @@ export function safeDisplayName(name: string): string {
  * existed cannot inject headers or extra recipients. Throws with a message that is
  * safe to store in the email's error column.
  */
+const DELIVERABLE_ALLOWED_HEADERS = new Set(['List-Unsubscribe', 'List-Unsubscribe-Post', 'List-Id']);
+const DELIVERABLE_HEADER_CONTROL_RE = /[\x00-\x08\x0a-\x1f\x7f\u0085\u2028\u2029]/;
+
 export function assertDeliverableMessage(message: {
   to: string[];
   cc?: string[];
   bcc?: string[];
   fromEmail?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
   attachments?: Array<{ filename: string; mimeType?: string }>;
 }): void {
   for (const list of [message.to, message.cc || [], message.bcc || []]) {
@@ -84,6 +89,19 @@ export function assertDeliverableMessage(message: {
   }
   if (message.fromEmail && !isValidMailbox(message.fromEmail)) {
     throw new Error('Invalid sender address');
+  }
+  if (message.replyTo && !isValidMailbox(message.replyTo, MAX_SENDER_LENGTH)) {
+    throw new Error('Invalid reply-to address');
+  }
+  if (message.headers) {
+    for (const [name, value] of Object.entries(message.headers)) {
+      if (!DELIVERABLE_ALLOWED_HEADERS.has(name) || DELIVERABLE_HEADER_CONTROL_RE.test(name)) {
+        throw new Error(`Disallowed or invalid header name "${name}"`);
+      }
+      if (typeof value !== 'string' || !value.trim() || value.length > 998 || DELIVERABLE_HEADER_CONTROL_RE.test(value)) {
+        throw new Error(`Invalid header value for "${name}"`);
+      }
+    }
   }
   for (const att of message.attachments || []) {
     if (!isValidAttachmentFilename(att.filename)) throw new Error('Invalid attachment filename');
