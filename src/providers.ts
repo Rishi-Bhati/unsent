@@ -68,6 +68,7 @@ export interface EmailAttachment {
 }
 
 export interface EmailMessage {
+  emailId?: number;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -162,6 +163,11 @@ export async function sanitizeProvider(p: ProviderRecord, keys: CredentialKeys):
   if (maskedCreds.server_token) {
     const token = String(maskedCreds.server_token);
     maskedCreds.server_token = token.length > 12 ? `${token.slice(0, 3)}••••••••` : '••••••••';
+  }
+  for (const field of ['webhook_secret', 'webhook_signing_key', 'webhook_password', 'webhook_public_key']) {
+    if (maskedCreds[field]) {
+      maskedCreds[field] = '••••••••';
+    }
   }
 
   return {
@@ -385,6 +391,9 @@ export async function sendEmailViaProvider(
           attachments: attachments
             ? attachments.map(a => ({ filename: a.filename, content: a.content }))
             : undefined,
+          tags: message.emailId !== undefined
+            ? [{ name: 'unsent_email_id', value: String(message.emailId) }]
+            : undefined,
         }),
       });
 
@@ -409,6 +418,9 @@ export async function sendEmailViaProvider(
       }
       if (message.bcc && message.bcc.length) {
         personalizations.bcc = message.bcc.map(e => ({ email: e }));
+      }
+      if (message.emailId !== undefined) {
+        personalizations.custom_args = { unsent_email_id: String(message.emailId) };
       }
 
       const content: Array<{ type: string; value: string }> = [];
@@ -453,7 +465,8 @@ export async function sendEmailViaProvider(
         throw new Error(errDesc);
       }
 
-      return { success: true };
+      const sgMessageId = res.headers.get('X-Message-Id') || undefined;
+      return { success: true, messageId: sgMessageId };
     }
 
     case 'mailgun': {
@@ -479,6 +492,7 @@ export async function sendEmailViaProvider(
       if (htmlBody) formData.append('html', htmlBody);
       if (textBody) formData.append('text', textBody);
       if (!htmlBody && !textBody) formData.append('text', message.body);
+      if (message.emailId !== undefined) formData.append('v:unsent_email_id', String(message.emailId));
 
       if (attachments) {
         for (const att of attachments) {
@@ -528,6 +542,9 @@ export async function sendEmailViaProvider(
           Content: a.content,
           ContentType: a.mimeType || 'application/octet-stream',
         }));
+      }
+      if (message.emailId !== undefined) {
+        payload.Metadata = { unsent_email_id: String(message.emailId) };
       }
 
       const postmarkUrl = testBaseUrl ? `${testBaseUrl}/postmark/email` : 'https://api.postmarkapp.com/email';

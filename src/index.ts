@@ -33,6 +33,8 @@ import {
 import { authenticateApiKey, applyKeySenderRules, handleApiKeyAdminRoute, type CallerIdentity } from './apiKeys';
 import { buildSenders } from './senders';
 import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
+import { handleWebhookAdminRoute, dispatchDueWebhookDeliveries } from './webhooks';
+import { handleProviderEventsRoute } from './providerEvents';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -713,6 +715,16 @@ const handlers = {
       }
     }
 
+    // 3b. POST /api/provider-events/{provider_id} — Inbound provider bounce/complaint/delivery events (no API key)
+    if (url.pathname.startsWith('/api/provider-events/') && request.method === 'POST') {
+      try {
+        const eventRoute = await handleProviderEventsRoute(request, url.pathname, env, ctx);
+        if (eventRoute) return jsonResponse(eventRoute.body, eventRoute.status);
+      } catch (err: any) {
+        return errorResponse(err, 'POST /api/provider-events');
+      }
+    }
+
     let isAdminSession = false;
     let apiIdentity: CallerIdentity | null = null; // set when an API key (root or managed) authenticated the request
 
@@ -772,6 +784,15 @@ const handlers = {
       }
       const keyRoute = await handleApiKeyAdminRoute(request, url.pathname, env);
       if (keyRoute) return jsonResponse(keyRoute.body, keyRoute.status);
+    }
+
+    // 4a1. Webhooks (admin session only; API keys get 403 forbidden)
+    if (url.pathname === '/api/webhooks' || url.pathname.startsWith('/api/webhooks/')) {
+      if (!isAdminSession) {
+        return jsonResponse({ error: 'Forbidden: Admin session required to manage webhooks', code: 'forbidden' }, 403);
+      }
+      const webhookRoute = await handleWebhookAdminRoute(request, url, env);
+      if (webhookRoute) return jsonResponse(webhookRoute.body, webhookRoute.status);
     }
 
     // 4a2. GET /api/senders — From addresses the caller may send from
@@ -852,7 +873,7 @@ const handlers = {
              'size', length(json_extract(a.value, '$.content')) * 3 / 4
                - (length(json_extract(a.value, '$.content')) - length(rtrim(json_extract(a.value, '$.content'), '=')))
            )) FROM json_each(emails.attachments_json) AS a) AS attachments_meta,
-          from_email, from_name, provider_id, provider_used, failover_history, idempotency_key, api_key_id, status, attempts, error, created_at, updated_at FROM emails`;
+          from_email, from_name, provider_id, provider_used, provider_message_id, failover_history, idempotency_key, api_key_id, status, attempts, error, created_at, updated_at FROM emails`;
         const conditions: string[] = [];
         const bindings: any[] = [];
 
@@ -965,10 +986,15 @@ const handlers = {
         if (row.bcc_json) { try { bcc = JSON.parse(row.bcc_json); } catch { bcc = [row.bcc_json]; } }
         let attachments: any[] = [];
         if (row.attachments_json) { try { attachments = JSON.parse(row.attachments_json); } catch {} }
+        const eventsRes = await env.DB.prepare(
+          'SELECT type, recipient, reason, provider_event, occurred_at, received_at FROM email_events WHERE email_id = ?1 ORDER BY received_at ASC, id ASC'
+        ).bind(emailId).all();
         const { attachments_json, idempotency_hash, ...rest } = row;
         return jsonResponse({
           email: {
             ...rest,
+            provider_message_id: row.provider_message_id ?? null,
+            events: eventsRes.results || [],
             to,
             cc,
             bcc,
@@ -1186,6 +1212,11 @@ const handlers = {
           if (typeof newCreds.server_token === 'string' && newCreds.server_token.includes('••••••••')) {
             newCreds.server_token = oldCreds.server_token;
           }
+          for (const field of ['webhook_secret', 'webhook_signing_key', 'webhook_password', 'webhook_public_key']) {
+            if (newCreds[field] === '••••••••' || (typeof newCreds[field] === 'string' && newCreds[field].includes('••••••••'))) {
+              newCreds[field] = oldCreds[field];
+            }
+          }
 
           const merged = { ...oldCreds, ...newCreds };
           credsJson = await encryptCredentials(merged, credentialKeys(env));
@@ -1374,6 +1405,9 @@ const handlers = {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     console.log('Cron trigger activated. Running queue processor...');
     ctx.waitUntil(processQueue(env));
+    ctx.waitUntil(dispatchDueWebhookDeliveries(env).catch(err => {
+      console.error('Scheduled webhook dispatch failed:', err);
+    }));
     // Move provider credentials off the API_SECRET-derived key once ENCRYPTION_KEY is set.
     ctx.waitUntil((async () => {
       try {

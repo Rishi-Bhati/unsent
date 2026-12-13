@@ -11,6 +11,7 @@ import {
   type ProviderRecord,
   type EmailMessage,
 } from './providers';
+import { emitEmailWebhook, dispatchDueWebhookDeliveries } from './webhooks';
 
 export interface Env {
   DB: D1Database;
@@ -35,6 +36,8 @@ export interface Env {
   MAX_CONCURRENT_WORKERS?: string;
   SMTP_AUTH_TYPE?: string;
   ALLOW_PRIVATE_SMTP_HOST?: string; // 'true' = let the SMTP_HOST fallback and D1 SMTP providers use private/loopback addresses (local development and tests only; default: refuse)
+  ALLOW_PRIVATE_WEBHOOK_URLS?: string; // 'true' = allow http:// and private/loopback webhook URLs (tests only; default: refuse)
+  WEBHOOK_RETRY_DELAY_MS?: string;  // Tests only (requires ALLOW_PRIVATE_WEBHOOK_URLS='true'): override webhook retry backoff in ms
   TEST_PROVIDER_BASE_URL?: string;  // Tests only: loopback base URL for fake HTTP providers (requires ALLOW_TEST_PROVIDER_BASE_URL='true')
   ALLOW_TEST_PROVIDER_BASE_URL?: string; // Tests only: 'true' = allow HTTP providers to call TEST_PROVIDER_BASE_URL when loopback
   ADMIN_USERNAME?: string;
@@ -59,6 +62,9 @@ export interface EmailRow {
   from_name?: string | null;
   provider_id?: string | null;
   provider_used?: string | null;
+  provider_message_id?: string | null;
+  idempotency_key?: string | null;
+  api_key_id?: string | null;
   failover_history?: string | null;
   created_at: number;
   updated_at: number;
@@ -67,16 +73,32 @@ export interface EmailRow {
 export async function processQueue(env: Env): Promise<void> {
   const now = Date.now();
 
+  let webhooksEnqueued = 0;
+
   // 1. Self-healing cleanup: Reset emails stuck in 'sending' for more than 5 minutes
   try {
     const fiveMinutesAgo = now - 5 * 60 * 1000;
 
     // Mark stuck emails with >= 3 attempts as failed
-    await env.DB.prepare(`
+    const stuckFailed = await env.DB.prepare(`
       UPDATE emails
       SET status = 'failed', error = 'Worker timeout / stuck in sending state', attempts = attempts + 1, updated_at = ?1
       WHERE status = 'sending' AND updated_at < ?2 AND attempts >= 3
-    `).bind(now, fiveMinutesAgo).run();
+      RETURNING *
+    `).bind(now, fiveMinutesAgo).all<EmailRow>();
+
+    for (const stuckRow of stuckFailed.results || []) {
+      webhooksEnqueued += await emitEmailWebhook(env, {
+        type: 'email.failed',
+        email: stuckRow,
+        status: 'failed',
+        attempts: stuckRow.attempts,
+        fromEmail: stuckRow.from_email || null,
+        provider: null,
+        providerMessageId: stuckRow.provider_message_id || null,
+        error: stuckRow.error || 'Worker timeout / stuck in sending state',
+      });
+    }
 
     // Reset stuck emails with < 3 attempts back to queued (increment attempts to prevent poison-pill loops)
     await env.DB.prepare(`
@@ -175,6 +197,7 @@ export async function processQueue(env: Env): Promise<void> {
       }
 
       const emailMessage: EmailMessage = {
+        emailId: emailRow.id,
         to,
         cc,
         bcc,
@@ -205,11 +228,22 @@ export async function processQueue(env: Env): Promise<void> {
           candidateProviders = [explicitProvider];
         } else {
           const errMsg = `Explicitly requested provider "${emailRow.provider_id}" is inactive or not found`;
+          const finalAttempts = Math.max((emailRow.attempts || 0) + 1, 3);
           await env.DB.prepare(`
             UPDATE emails
-            SET status = 'failed', error = ?1, attempts = attempts + 1, updated_at = ?2
-            WHERE id = ?3
-          `).bind(errMsg, Date.now(), emailRow.id).run();
+            SET status = 'failed', error = ?1, attempts = ?2, updated_at = ?3
+            WHERE id = ?4
+          `).bind(errMsg, finalAttempts, Date.now(), emailRow.id).run();
+          webhooksEnqueued += await emitEmailWebhook(env, {
+            type: 'email.failed',
+            email: emailRow,
+            status: 'failed',
+            attempts: finalAttempts,
+            fromEmail: emailRow.from_email || null,
+            provider: null,
+            providerMessageId: null,
+            error: errMsg,
+          });
           continue;
         }
       } else {
@@ -239,6 +273,8 @@ export async function processQueue(env: Env): Promise<void> {
       // 6. Execute delivery with automatic priority failover
       let sendSuccess = false;
       let usedProviderName = '';
+      let usedProviderRecord: ProviderRecord | null = null;
+      let providerMessageId: string | null = null;
       let usedFromEmail = emailRow.from_email || '';
       let usedFromName = emailRow.from_name || '';
 
@@ -282,6 +318,8 @@ export async function processQueue(env: Env): Promise<void> {
             // Success!
             sendSuccess = true;
             usedProviderName = `${provider.name} (${provider.type})`;
+            usedProviderRecord = provider;
+            providerMessageId = result.messageId || null;
             usedFromEmail = emailRow.from_email || provider.from_email;
             usedFromName = emailRow.from_name || provider.from_name || '';
 
@@ -400,24 +438,40 @@ export async function processQueue(env: Env): Promise<void> {
           UPDATE emails
           SET status = 'sent',
               provider_used = ?1,
-              from_email = ?2,
-              from_name = ?3,
-              failover_history = ?4,
+              provider_message_id = ?2,
+              from_email = ?3,
+              from_name = ?4,
+              failover_history = ?5,
               error = NULL,
-              updated_at = ?5
-          WHERE id = ?6
+              updated_at = ?6
+          WHERE id = ?7
         `).bind(
           usedProviderName,
+          providerMessageId,
           usedFromEmail,
           usedFromName,
           failoverHistory.length > 0 ? JSON.stringify(failoverHistory) : null,
           Date.now(),
           emailRow.id
         ).run();
+
+        webhooksEnqueued += await emitEmailWebhook(env, {
+          type: 'email.sent',
+          email: emailRow,
+          status: 'sent',
+          attempts: (emailRow.attempts || 0) + 1,
+          fromEmail: usedFromEmail || null,
+          provider: usedProviderRecord
+            ? { id: usedProviderRecord.id, name: usedProviderRecord.name, type: usedProviderRecord.type }
+            : { id: null, name: 'Environment SMTP', type: 'smtp' },
+          providerMessageId,
+          error: null,
+        });
       } else {
         const errorSummary = failoverHistory.length > 0
           ? failoverHistory.map(f => `[${f.provider}]: ${f.error}`).join(' | ')
           : 'All providers failed or daily quota exhausted';
+        const newAttempts = (emailRow.attempts || 0) + 1;
 
         await env.DB.prepare(`
           UPDATE emails
@@ -433,6 +487,20 @@ export async function processQueue(env: Env): Promise<void> {
           Date.now(),
           emailRow.id
         ).run();
+
+        // Interim failures that will be retried (attempts < 3) do not emit email.failed.
+        if (newAttempts >= 3) {
+          webhooksEnqueued += await emitEmailWebhook(env, {
+            type: 'email.failed',
+            email: emailRow,
+            status: 'failed',
+            attempts: newAttempts,
+            fromEmail: emailRow.from_email || null,
+            provider: null,
+            providerMessageId: null,
+            error: errorSummary,
+          });
+        }
       }
 
       // 9. Throttle delay & wall-clock budget protection (prevent Cloudflare 30s isolate kill)
@@ -454,6 +522,11 @@ export async function processQueue(env: Env): Promise<void> {
       } catch (closeErr) {
         console.error('Error closing SMTP connection:', closeErr);
       }
+    }
+    if (webhooksEnqueued > 0) {
+      await dispatchDueWebhookDeliveries(env).catch(err => {
+        console.error('Webhook dispatch failed:', err);
+      });
     }
   }
 }
