@@ -1299,7 +1299,7 @@ const handlers = {
         const keys = credentialKeys(env);
         let result: { messageId?: string };
         try {
-          result = await sendEmailViaProvider(provider, testMsg, null, keys);
+          result = await sendEmailViaProvider(provider, testMsg, null, keys, env);
         } catch (sendErr: any) {
           // Raw socket/SMTP/API errors can reveal internal network details (e.g. when
           // probing hosts), so they stay in the Worker log.

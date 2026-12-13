@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Start/stop an isolated local Unsent worker + SMTP sink for end-to-end tests.
+# Start/stop an isolated local Unsent worker + SMTP sink + fake HTTP provider for end-to-end tests.
 # It runs a clean copy of src/ (no .dev.vars, no real secrets, fresh local D1), so nothing is ever delivered
-# anywhere but a local sink.
+# anywhere but local sinks.
 #
 #   scripts/e2e-server.sh start <port> [mode]   mode: full (default) | signed | api-key-only
 #   scripts/e2e-server.sh stop  <port>
 #   scripts/e2e-server.sh mails <port>          print the raw messages the sink received (JSON lines)
 #
 # `start` prints shell `export` lines; use:  eval "$(scripts/e2e-server.sh start 8811)"
+# Extra wrangler --var NAME:value pairs may be passed via UNSENT_E2E_EXTRA_VARS (space separated).
 # State lives in $E2E_ROOT/unsent-e2e-<port> (default /tmp).
 set -euo pipefail
 
@@ -16,11 +17,12 @@ cmd="${1:-}"; port="${2:-}"; mode="${3:-full}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${E2E_ROOT:-/tmp}/unsent-e2e-$port"
 sink_port=$((port + 1000))
+fake_port=$((port + 2000))
 API_KEY="e2e-key-0123456789"
 API_SECRET="e2e-secret-0123456789abcdef"
 
 stop() {
-  for f in worker.pid sink.pid; do
+  for f in worker.pid sink.pid fake.pid; do
     if [[ -f "$dir/$f" ]]; then
       pid="$(cat "$dir/$f")"
       # wrangler spawns workerd as a child; stop the children first, then the parent.
@@ -60,6 +62,17 @@ TOML
 nohup node "$root/scripts/smtp-sink.mjs" "$dir/mails.jsonl" "$sink_port" > "$dir/sink.log" 2>&1 &
 echo $! > "$dir/sink.pid"
 
+: > "$dir/provider-requests.jsonl"
+nohup node "$root/scripts/fake-provider.mjs" "$dir/provider-requests.jsonl" "$fake_port" > "$dir/fake.log" 2>&1 &
+echo $! > "$dir/fake.pid"
+
+extra_args=()
+if [[ -n "${UNSENT_E2E_EXTRA_VARS:-}" ]]; then
+  for kv in $UNSENT_E2E_EXTRA_VARS; do
+    extra_args+=(--var "$kv")
+  done
+fi
+
 cd "$dir/server"
 npx wrangler d1 migrations apply reportary-email-db --local --persist-to "$dir/state" > "$dir/migrate.log" 2>&1
 nohup npx wrangler dev --port "$port" --persist-to "$dir/state" \
@@ -69,11 +82,14 @@ nohup npx wrangler dev --port "$port" --persist-to "$dir/state" \
   --var SMTP_HOST:127.0.0.1 --var "SMTP_PORT:$sink_port" --var SMTP_SECURE:false --var SMTP_STARTTLS:false \
   --var SMTP_USERNAME:u --var SMTP_PASSWORD:p --var SMTP_FROM_EMAIL:noreply@e2e.test --var SMTP_THROTTLE_DELAY_MS:0 \
   --var ALLOW_PRIVATE_SMTP_HOST:true \
+  --var "TEST_PROVIDER_BASE_URL:http://127.0.0.1:$fake_port" --var ALLOW_TEST_PROVIDER_BASE_URL:true \
+  "${extra_args[@]}" \
   > "$dir/worker.log" 2>&1 &
 echo $! > "$dir/worker.pid"
 
 for _ in $(seq 1 60); do
-  if curl -fs "http://localhost:$port/api/health" >/dev/null 2>&1; then
+  if curl -fs "http://localhost:$port/api/health" >/dev/null 2>&1 && \
+     curl -fs "http://127.0.0.1:$fake_port/_health" >/dev/null 2>&1; then
     cat <<EXPORTS
 export UNSENT_E2E_BASE_URL=http://localhost:$port
 export UNSENT_E2E_API_KEY=$API_KEY
@@ -83,6 +99,8 @@ export UNSENT_E2E_MODE=$mode
 export UNSENT_E2E_ADMIN_USER=admin
 export UNSENT_E2E_ADMIN_PASSWORD=e2e-admin-password
 export UNSENT_E2E_MAILS_FILE=$dir/mails.jsonl
+export UNSENT_E2E_FAKE_PROVIDER_URL=http://127.0.0.1:$fake_port
+export UNSENT_E2E_PROVIDER_REQUESTS_FILE=$dir/provider-requests.jsonl
 EXPORTS
     exit 0
   fi

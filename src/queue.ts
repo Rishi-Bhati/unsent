@@ -34,7 +34,9 @@ export interface Env {
   SMTP_THROTTLE_DELAY_MS?: string;
   MAX_CONCURRENT_WORKERS?: string;
   SMTP_AUTH_TYPE?: string;
-  ALLOW_PRIVATE_SMTP_HOST?: string; // 'true' = let the SMTP_HOST fallback be a private/loopback address (local development and tests only; default: refuse)
+  ALLOW_PRIVATE_SMTP_HOST?: string; // 'true' = let the SMTP_HOST fallback and D1 SMTP providers use private/loopback addresses (local development and tests only; default: refuse)
+  TEST_PROVIDER_BASE_URL?: string;  // Tests only: loopback base URL for fake HTTP providers (requires ALLOW_TEST_PROVIDER_BASE_URL='true')
+  ALLOW_TEST_PROVIDER_BASE_URL?: string; // Tests only: 'true' = allow HTTP providers to call TEST_PROVIDER_BASE_URL when loopback
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   DASHBOARD_USERNAME?: string;
@@ -271,7 +273,7 @@ export async function processQueue(env: Env): Promise<void> {
               sharedSmtpMailer = null;
               sharedSmtpMailerKey = null;
             }
-            const result = await sendEmailViaProvider(provider, emailMessage, mailerToPass, credentialKeys(env));
+            const result = await sendEmailViaProvider(provider, emailMessage, mailerToPass, credentialKeys(env), env);
             if (provider.type === 'smtp' && result.mailerInstance) {
               sharedSmtpMailer = result.mailerInstance;
               sharedSmtpMailerKey = provider.id;

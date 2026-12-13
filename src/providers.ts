@@ -255,6 +255,32 @@ export async function incrementProviderDailySent(db: D1Database, providerId: str
   ).bind(Date.now(), providerId).run();
 }
 
+export interface ProviderTestEnv {
+  ALLOW_PRIVATE_SMTP_HOST?: string;
+  TEST_PROVIDER_BASE_URL?: string;
+  ALLOW_TEST_PROVIDER_BASE_URL?: string;
+}
+
+/**
+ * Tests-only override for HTTP provider endpoints. Active only when
+ * ALLOW_TEST_PROVIDER_BASE_URL === 'true', TEST_PROVIDER_BASE_URL is set,
+ * and its hostname is loopback (127.0.0.1 or localhost).
+ */
+function resolveTestProviderBaseUrl(testEnv?: ProviderTestEnv): string | null {
+  if (!testEnv || testEnv.ALLOW_TEST_PROVIDER_BASE_URL !== 'true' || !testEnv.TEST_PROVIDER_BASE_URL) {
+    return null;
+  }
+  try {
+    const parsed = new URL(testEnv.TEST_PROVIDER_BASE_URL.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== '127.0.0.1' && host !== 'localhost') return null;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Send an email via a specific provider record
  */
@@ -262,8 +288,11 @@ export async function sendEmailViaProvider(
   provider: ProviderRecord,
   message: EmailMessage,
   sharedMailer: any,
-  keys: CredentialKeys
+  keys: CredentialKeys,
+  testEnv?: ProviderTestEnv
 ): Promise<{ success: boolean; messageId?: string; mailerInstance?: any }> {
+  const testBaseUrl = resolveTestProviderBaseUrl(testEnv);
+  const allowPrivateSmtp = (testEnv?.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() === 'true';
   let creds: any = {};
   try {
     creds = await decryptCredentials(provider.credentials_json || '{}', keys);
@@ -288,12 +317,16 @@ export async function sendEmailViaProvider(
 
   switch (provider.type) {
     case 'smtp': {
-      if (!creds.host || isDisallowedHost(creds.host)) {
+      if (!creds.host || (!allowPrivateSmtp && isDisallowedHost(creds.host))) {
         throw new Error(`SSRF protection: Prohibited or invalid host "${creds.host || ''}"`);
       }
       const port = parseInt(String(creds.port || 587), 10);
       const ALLOWED_SMTP_PORTS = [25, 465, 587, 2525];
-      if (!ALLOWED_SMTP_PORTS.includes(port)) {
+      if (allowPrivateSmtp) {
+        if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+          throw new Error(`Invalid SMTP port ${port}`);
+        }
+      } else if (!ALLOWED_SMTP_PORTS.includes(port)) {
         throw new Error(`SSRF protection: Port ${port} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
       }
       let mailer = sharedMailer;
@@ -334,7 +367,8 @@ export async function sendEmailViaProvider(
       if (!apiKey) throw new Error('Missing Resend API Key');
 
       const formattedFrom = formatMailbox(senderName, senderEmail);
-      const res = await fetch('https://api.resend.com/emails', {
+      const resendUrl = testBaseUrl ? `${testBaseUrl}/resend/emails` : 'https://api.resend.com/emails';
+      const res = await fetch(resendUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
@@ -398,7 +432,8 @@ export async function sendEmailViaProvider(
         }));
       }
 
-      const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+      const sendgridUrl = testBaseUrl ? `${testBaseUrl}/sendgrid/v3/mail/send` : 'https://api.sendgrid.com/v3/mail/send';
+      const res = await fetch(sendgridUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
@@ -431,7 +466,9 @@ export async function sendEmailViaProvider(
       }
 
       const host = region === 'eu' ? 'api.eu.mailgun.net' : 'api.mailgun.net';
-      const endpoint = `https://${host}/v3/${encodeURIComponent(domain)}/messages`;
+      const endpoint = testBaseUrl
+        ? `${testBaseUrl}/mailgun/v3/${encodeURIComponent(domain)}/messages`
+        : `https://${host}/v3/${encodeURIComponent(domain)}/messages`;
 
       const formData = new FormData();
       formData.append('from', formatMailbox(senderName, senderEmail));
@@ -493,7 +530,8 @@ export async function sendEmailViaProvider(
         }));
       }
 
-      const res = await fetch('https://api.postmarkapp.com/email', {
+      const postmarkUrl = testBaseUrl ? `${testBaseUrl}/postmark/email` : 'https://api.postmarkapp.com/email';
+      const res = await fetch(postmarkUrl, {
         method: 'POST',
         headers: {
           'X-Postmark-Server-Token': serverToken,
