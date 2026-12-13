@@ -18,6 +18,7 @@ export const DEFAULT_WEBHOOK_TOLERANCE_SECONDS = 300;
 const MAX_SIGNATURE_HEADER = 4096;
 const MAX_SIGNATURES = 10;
 const MAX_HEADER_ID = 200;
+const MAX_HEADER_VALUES = 32;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const TIMESTAMP_RE = /^\d{1,15}$/;
 const ID_RE = /^[\x21-\x7e]+$/;
@@ -143,7 +144,20 @@ function headerValue(headers: unknown, name: string): string | undefined {
     if (key.toLowerCase() !== name) continue;
     const v = rec[key];
     if (typeof v === 'string') return v;
-    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return (v as string[]).join(' ');
+    if (Array.isArray(v)) {
+      const len = v.length;
+      if (typeof len !== 'number' || !Number.isInteger(len) || len < 0 || len > MAX_HEADER_VALUES) return undefined;
+      const parts: string[] = [];
+      let total = 0;
+      for (let i = 0; i < len; i++) {
+        const item: unknown = v[i];
+        if (typeof item !== 'string') return undefined;
+        total += item.length + (i > 0 ? 1 : 0);
+        if (total > MAX_SIGNATURE_HEADER) return undefined;
+        parts.push(item);
+      }
+      return parts.join(' ');
+    }
     return undefined;
   }
   return undefined;
