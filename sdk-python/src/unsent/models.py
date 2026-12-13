@@ -9,6 +9,7 @@ from typing import (
     Any,
     Dict,
     List,
+    Literal,
     Mapping,
     Optional,
     Protocol,
@@ -23,12 +24,19 @@ __all__ = [
     "AttachmentInfo",
     "Email",
     "EmailDetail",
+    "EmailEvent",
+    "EmailPriority",
     "EmailStatus",
     "FailoverAttempt",
     "Health",
     "ListEmailsResult",
     "QueueStatus",
+    "QueuedByPriority",
     "SendEmailResult",
+    "Sender",
+    "SenderApiKey",
+    "SenderProvider",
+    "SendersResult",
     "Transport",
     "TransportRequest",
     "TransportResponse",
@@ -36,6 +44,7 @@ __all__ = [
 ]
 
 EmailStatus = str  # one of "queued" | "sending" | "sent" | "failed"
+EmailPriority = Literal["high", "normal", "bulk"]
 
 #: ``"a@b.com"``, ``"Name <a@b.com>"`` or ``{"email": ..., "name": ...}``.
 Address = Union[str, Mapping[str, Any]]
@@ -98,6 +107,18 @@ class AttachmentDetail(AttachmentInfo):
 
 
 @dataclasses.dataclass(frozen=True)
+class EmailEvent:
+    """A delivery event the provider reported for an email (bounce, complaint, delivery)."""
+
+    type: str
+    recipient: Optional[str]
+    reason: Optional[str]
+    provider_event: Optional[str]
+    occurred_at: _dt.datetime
+    received_at: _dt.datetime
+
+
+@dataclasses.dataclass(frozen=True)
 class Email:
     """An email as stored by the service (list view: attachment metadata only)."""
 
@@ -121,6 +142,12 @@ class Email:
     created_at: _dt.datetime
     updated_at: _dt.datetime
     attachments: List[AttachmentInfo]
+    reply_to: Optional[str] = None
+    headers: Dict[str, str] = dataclasses.field(default_factory=dict)
+    priority: EmailPriority = "normal"
+    metadata: Dict[str, str] = dataclasses.field(default_factory=dict)
+    api_key_id: Optional[str] = None
+    provider_message_id: Optional[str] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -146,6 +173,13 @@ class EmailDetail:
     created_at: _dt.datetime
     updated_at: _dt.datetime
     attachments: List[AttachmentDetail]
+    reply_to: Optional[str] = None
+    headers: Dict[str, str] = dataclasses.field(default_factory=dict)
+    priority: EmailPriority = "normal"
+    metadata: Dict[str, str] = dataclasses.field(default_factory=dict)
+    api_key_id: Optional[str] = None
+    provider_message_id: Optional[str] = None
+    events: List[EmailEvent] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -158,11 +192,61 @@ class ListEmailsResult:
 
 
 @dataclasses.dataclass(frozen=True)
+class QueuedByPriority:
+    high: int
+    normal: int
+    bulk: int
+
+
+@dataclasses.dataclass(frozen=True)
 class QueueStatus:
     queued: int
     sending: int
     sent: int
     failed: int
+    queued_by_priority: Optional[QueuedByPriority] = None
+
+
+@dataclasses.dataclass(frozen=True)
+class SenderProvider:
+    """A provider that can send from a given address."""
+
+    id: Optional[str]
+    name: str
+    type: str
+    routing_policy: str
+    is_default: bool
+    priority: Optional[int]
+    daily_limit: int
+    daily_sent_today: Optional[int]
+
+
+@dataclasses.dataclass(frozen=True)
+class Sender:
+    """An address the API key may send from right now."""
+
+    email: str
+    name: Optional[str]
+    requires_provider_id: bool
+    providers: List[SenderProvider]
+
+
+@dataclasses.dataclass(frozen=True)
+class SenderApiKey:
+    """Metadata about the API key calling ``senders()``."""
+
+    id: str
+    label: str
+    restricted: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class SendersResult:
+    """Result of ``client.senders()``."""
+
+    senders: List[Sender]
+    default_sender: Optional[str]
+    api_key: Optional[SenderApiKey]
 
 
 @dataclasses.dataclass(frozen=True)

@@ -12,6 +12,7 @@ __all__ = [
     "UnsentError",
     "UnsentConfigError",
     "UnsentValidationError",
+    "UnsentWebhookError",
     "UnsentConnectionError",
     "UnsentTimeoutError",
     "UnsentAPIError",
@@ -44,6 +45,8 @@ class UnsentError(Exception):
     reason: Optional[str]
     #: A short suggestion for fixing the problem, when the SDK knows one.
     hint: Optional[str]
+    #: The request field the error is about (e.g. ``headers.List-Id``), when known.
+    field: Optional[str]
 
     def __init__(
         self,
@@ -52,6 +55,7 @@ class UnsentError(Exception):
         code: str,
         reason: Optional[str] = None,
         hint: Optional[str] = None,
+        field: Optional[str] = None,
         cause: Optional[BaseException] = None,
     ) -> None:
         super().__init__(message)
@@ -59,6 +63,7 @@ class UnsentError(Exception):
         self.code = code
         self.reason = reason
         self.hint = hint
+        self.field = field
         if cause is not None:
             self.__cause__ = cause
 
@@ -84,7 +89,18 @@ class UnsentConfigError(UnsentError):
 class UnsentValidationError(UnsentError):
     """A call argument failed client-side validation. Nothing was sent."""
 
-    def __init__(self, message: str, code: str = "validation_error") -> None:
+    def __init__(self, message: str, code: str = "validation_error", *, field: Optional[str] = None) -> None:
+        super().__init__(message, code=code, field=field)
+
+
+class UnsentWebhookError(UnsentError):
+    """A webhook delivery could not be verified by :func:`verify_webhook`.
+
+    Reject the request (HTTP 400) and do not process the payload.
+    Codes: ``invalid_webhook_signature``, ``webhook_timestamp_out_of_range``, ``invalid_webhook_payload``.
+    """
+
+    def __init__(self, message: str, code: str = "invalid_webhook_signature") -> None:
         super().__init__(message, code=code)
 
 
@@ -125,12 +141,13 @@ class UnsentAPIError(UnsentError):
         code: str,
         reason: Optional[str] = None,
         hint: Optional[str] = None,
+        field: Optional[str] = None,
         body: Any = None,
         existing_email_id: Optional[int] = None,
         retry_after: Optional[float] = None,
         server_time: Optional[float] = None,
     ) -> None:
-        super().__init__(message, code=code, reason=reason, hint=hint)
+        super().__init__(message, code=code, reason=reason, hint=hint, field=field)
         self.status = status
         self.body = body
         self.existing_email_id = existing_email_id
@@ -179,6 +196,19 @@ _HINTS: Dict[str, str] = {
     "server_misconfigured": "The Unsent server is missing configuration (API_KEY, API_SECRET, SECURITY_MODE or IDEMPOTENCY_TTL_HOURS). See the server logs.",
     "unauthorized_sender": 'The "from" address or provider_id is not an active provider. Configure it in the dashboard, or omit "from" to use the default provider.',
     "forbidden": "This endpoint needs an admin dashboard session; API keys cannot call it.",
+    "sender_not_allowed": "This API key may only send from its allowed from addresses; see GET /api/senders.",
+    "invalid_reply_to": "reply_to must be a single bare email address such as support@example.com.",
+    "invalid_headers": "headers must be a mapping with at most one entry each for List-Unsubscribe, List-Unsubscribe-Post and List-Id.",
+    "header_not_allowed": "Only the List-Unsubscribe, List-Unsubscribe-Post and List-Id headers can be set.",
+    "invalid_header_value": (
+        'List-Unsubscribe needs <https:...> and/or <mailto:...> entries; List-Unsubscribe-Post must be '
+        '"List-Unsubscribe=One-Click" and needs an https List-Unsubscribe entry; List-Id must end in <list-id>.'
+    ),
+    "invalid_priority": 'priority must be "high", "normal" or "bulk".',
+    "invalid_metadata": (
+        "metadata allows up to 20 string values (256 characters each, 4096 bytes in total); "
+        "keys use A-Z a-z 0-9 _ . - (up to 40 characters)."
+    ),
 }
 
 
@@ -232,6 +262,8 @@ def api_error_from_response(
         base = status_text or f"HTTP {status}"
     raw_reason = obj.get("reason") if obj else None
     reason = _clip(raw_reason) if isinstance(raw_reason, str) else None
+    raw_field = obj.get("field") if obj else None
+    field = (raw_field if len(raw_field) <= 200 else raw_field[:200] + "...") if isinstance(raw_field, str) else None
 
     hint = _HINTS.get(code)
     if code == "timestamp_skew":
@@ -260,6 +292,7 @@ def api_error_from_response(
         code=code,
         reason=reason,
         hint=hint,
+        field=field,
         body=body,
         existing_email_id=existing,
         retry_after=retry_after,

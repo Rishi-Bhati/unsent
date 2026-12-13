@@ -9,14 +9,18 @@ import pytest
 
 from fuzzlib import VALID_BODIES, Boom, EvilStr, json_junk, junk, mutate
 from helpers import API_KEY, API_SECRET, BASE, AsyncMockTransport, MockTransport, accepted, raw, resp
-from unsent import AsyncUnsent, CancelToken, Unsent, UnsentError, UnsentValidationError, attachment_from_file
+from unsent import AsyncUnsent, CancelToken, Unsent, UnsentError, UnsentValidationError, attachment_from_file, verify_webhook
 from unsent.models import Attachment
 
 SEED = 20260607
 ITERATIONS = 2500
 
 SEND_BASE = dict(to="a@b.co", subject="s", html="h")
-SEND_PARAMS = ["to", "subject", "html", "text", "cc", "bcc", "from_", "attachments", "provider_id", "idempotency_key", "timeout", "max_retries", "cancel"]
+SEND_PARAMS = [
+    "to", "subject", "html", "text", "cc", "bcc", "from_", "attachments",
+    "reply_to", "headers", "priority", "metadata",
+    "provider_id", "idempotency_key", "timeout", "max_retries", "cancel",
+]
 # Exceptions that would mean an unguarded internal crash if they were the *cause* of a validation error.
 CRASHES = (TypeError, AttributeError, KeyError, IndexError, ValueError, RecursionError, OverflowError, UnicodeError, ZeroDivisionError)
 
@@ -43,7 +47,9 @@ def ok_handler(rec, n):
     if rec.path == "/api/emails":
         return resp({"emails": [], "total": 0, "limit": 100, "offset": 0})
     if rec.path == "/api/status":
-        return resp({"queued": 0, "sending": 0, "sent": 0, "failed": 0})
+        return resp({"queued": 0, "sending": 0, "sent": 0, "failed": 0, "queued_by_priority": {"high": 0, "normal": 0, "bulk": 0}})
+    if rec.path == "/api/senders":
+        return resp({"senders": [{"email": "a@b.co", "providers": [{"id": "p"}]}], "default_sender": "a@b.co", "api_key": {"id": "root", "label": "Root", "restricted": False}})
     if rec.path == "/api/health":
         return resp({"status": "ok", "timestamp": 1780000000000})
     return resp({"email": {"id": 1, "status": "sent", "attempts": 1}})
@@ -105,10 +111,10 @@ def test_every_argument_position_with_every_junk_family(is_async):
 def test_read_methods_with_junk_arguments(is_async):
     rng = random.Random(SEED + 1)
     _m, c = make(is_async)
-    list_params = ["limit", "offset", "status", "search", "from_", "to", "sort", "timeout", "max_retries", "cancel"]
+    list_params = ["limit", "offset", "status", "search", "from_", "to", "sort", "priority", "metadata", "timeout", "max_retries", "cancel"]
     for _ in range(ITERATIONS // 2):
         hostile = rng.random() < 0.5
-        which = rng.choice(["get", "list", "iterate", "wait", "status", "health"])
+        which = rng.choice(["get", "list", "iterate", "wait", "status", "senders", "health"])
         v = junk(rng, hostile)
         if which == "get":
             fn = lambda: run(is_async, c.emails.get(v)) if is_async else c.emails.get(v)
@@ -206,7 +212,7 @@ def test_hostile_server_responses(is_async, fake_time):
     _m, c = make(is_async, hostile_handler(rng), max_retries=2)
     outcomes = {"ok": 0, "err": 0}
     for i in range(ITERATIONS):
-        which = i % 6
+        which = i % 7
         if which == 0:
             fn = lambda: run(is_async, c.send(**SEND_BASE)) if is_async else c.send(**SEND_BASE)
         elif which == 1:
@@ -216,6 +222,8 @@ def test_hostile_server_responses(is_async, fake_time):
         elif which == 3:
             fn = lambda: run(is_async, c.status()) if is_async else c.status()
         elif which == 4:
+            fn = lambda: run(is_async, c.senders()) if is_async else c.senders()
+        elif which == 5:
             fn = lambda: run(is_async, c.health()) if is_async else c.health()
         else:
             fn = lambda: collect(is_async, c.emails.iterate(limit=3))
@@ -274,6 +282,26 @@ def test_threaded_use_with_junk_does_not_corrupt_state():
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert errors == []
+
+
+@pytest.mark.parametrize("hostile", [False, True], ids=["plain", "hostile"])
+def test_verify_webhook_with_junk(hostile):
+    rng = random.Random(SEED + 8 + hostile * 17)
+    for _ in range(ITERATIONS // 2):
+        payload = junk(rng, hostile) if rng.random() < 0.5 else '{"id":"evt_1","type":"email.sent"}'
+        headers = (
+            junk(rng, hostile)
+            if rng.random() < 0.4
+            else {
+                "Unsent-Webhook-Id": junk(rng, hostile),
+                "Unsent-Webhook-Timestamp": junk(rng, hostile),
+                "Unsent-Signature": junk(rng, hostile),
+            }
+        )
+        secret = junk(rng, hostile) if rng.random() < 0.4 else "whsec_test"
+        tol = junk(rng, hostile) if rng.random() < 0.3 else 300
+        now = junk(rng, hostile) if rng.random() < 0.3 else None
+        assert_only_sdk_errors(lambda: verify_webhook(payload, headers, secret, tol, now), hostile)
 
 
 def test_unused_imports_stay_referenced():
