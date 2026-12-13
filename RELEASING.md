@@ -83,11 +83,11 @@ Do this once for each registry, for version 1.0.0.
 4. In npmjs.com (or crates.io), open the `unsent-sdk` package, add the trusted publisher from the table above, and save.
 5. Remove the worktree (`git worktree remove ../unsent-npm-1.0.0`), then push the tag: `git push origin sdk-js/v1.0.0`.
 
-The pushed tag starts the release workflow. Its publish job will fail with "version already exists". That is expected for this one release, because the version was published by hand. Create the GitHub release yourself:
+The pushed tag starts the release workflow. For npm, the publish step sees that this version is already on the registry, skips the upload and lets the workflow create the GitHub release. For crates.io the publish job fails with "version already exists", which is expected for this one release; create the GitHub release yourself:
 
 ```bash
-gh release create sdk-js/v1.0.0 --title "unsent-sdk 1.0.0 (npm)" \
-  --notes "See [sdk/CHANGELOG.md](https://github.com/Rishi-Bhati/unsent/blob/sdk-js/v1.0.0/sdk/CHANGELOG.md) for the full changelog."
+gh release create sdk-rust/v1.0.0 --title "unsent-sdk 1.0.0 (crates.io)" \
+  --notes "See [sdk-rust/CHANGELOG.md](https://github.com/Rishi-Bhati/unsent/blob/sdk-rust/v1.0.0/sdk-rust/CHANGELOG.md) for the full changelog."
 ```
 
 From the next release on, CI publishes every version.
