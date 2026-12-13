@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (1.1.0)
+
+- `send()` options: `replyTo`, allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`), `priority` (`high` | `normal` | `bulk`), and `metadata` (up to 20 string labels) with client-side validation matching the server's rules and error codes.
+- `emails.list()` and `emails.iterate()` filters: `priority` and `metadata` (exact match, up to 5 keys).
+- `senders()` method (`GET /api/senders`) returning active senders allowed for the current API key, default sender, and key metadata.
+- `status()` now maps `queuedByPriority` when returned by the server.
+- Email objects now include `replyTo`, `headers`, `priority`, `metadata`, `apiKeyId`, `providerMessageId`, and (on `emails.get()`) `events`.
+- `verifyWebhook()` helper, `UnsentWebhookError`, and typed webhook event definitions (`email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`, `webhook.test`, and forward-compatible `unknown`).
+- `field` property on `UnsentError` and fix hints for `sender_not_allowed`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, and `invalid_metadata`.
+
 ## 1.0.0
 
 Initial release.

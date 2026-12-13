@@ -56,9 +56,17 @@ const result = await unsent.emails.send({
   to: ['a@example.com', 'b@example.com'],
   cc: 'manager@example.com',
   bcc: ['audit@example.com'],
+  replyTo: 'replies@acme.com',             // optional: single bare Reply-To address
   subject: 'Your order has shipped',
   html: '<p>It is on its way.</p>',
   text: 'It is on its way.',               // optional plain-text version
+  headers: {                               // optional: List-Unsubscribe, List-Unsubscribe-Post, List-Id
+    'List-Unsubscribe': '<https://acme.com/unsub/8492>, <mailto:unsub@acme.com>',
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    'List-Id': 'Acme Updates <updates.acme.com>',
+  },
+  priority: 'high',                        // optional: 'high' | 'normal' | 'bulk' (default 'normal')
+  metadata: { project: 'acme', category: 'shipping' }, // optional: up to 20 string labels
   providerId: 'resend_marketing',          // optional: force a specific provider
   idempotencyKey: 'order-8492:shipped',    // optional, see below
 });
@@ -77,6 +85,10 @@ result.idempotentReplay; // false
 | `subject` | `string` | Required, up to 1000 characters. |
 | `html` / `text` | `string` | Provide at least one. A text-only send gets an HTML body derived from the text automatically (the API requires HTML). |
 | `from` | `string \| { email, name? }` | `"Name <a@b.com>"` is parsed for you. Omit to use your default provider. Falls back to the client's `defaultFrom`. |
+| `replyTo` | `string` | Optional single bare email address (e.g. `support@acme.com`). |
+| `headers` | `EmailHeaders` | Optional allowlisted headers (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively). |
+| `priority` | `'high' \| 'normal' \| 'bulk'` | Optional queue priority (`high` sent before `normal` before `bulk`). Default `'normal'`. |
+| `metadata` | `Record<string, string>` | Optional labels (≤ 20 keys, `A-Za-z0-9_.-`, values ≤ 256 chars, ≤ 4096 bytes JSON). Returned on reads, filterable in `list()`, included in webhooks. |
 | `providerId` | `string` | Route through one provider. Falls back to `defaultProviderId`. |
 | `attachments` | `Attachment[]` | Up to 20. See below. |
 | `idempotencyKey` | `string \| false` | See below. |
@@ -138,25 +150,60 @@ Keys are 1 to 255 printable ASCII characters without spaces.
 ## Inspecting emails
 
 ```ts
-const email = await unsent.emails.get(1234);          // includes attachment content (base64)
+const email = await unsent.emails.get(1234);          // includes attachment content (base64) and provider events
 
 const page = await unsent.emails.list({
   status: 'failed',
+  priority: 'high',
+  metadata: { project: 'acme', category: 'shipping' }, // exact match, up to 5 keys (ANDed)
   search: 'invoice',
   from: '2026-01-01',      // Date or YYYY-MM-DD (UTC)
   limit: 50,
 });
 page.emails; page.total; page.hasMore;
 
-for await (const email of unsent.emails.iterate({ status: 'failed' })) { /* every match, page by page */ }
+for await (const email of unsent.emails.iterate({ status: 'failed', priority: 'high' })) { /* every match, page by page */ }
 
-await unsent.status();   // { queued, sending, sent, failed }
+const { queued, queuedByPriority } = await unsent.status(); // { queued, sending, sent, failed, queuedByPriority?: { high, normal, bulk } }
+const { senders, defaultSender, apiKey } = await unsent.senders(); // active senders allowed for this API key (also verifies credentials)
 await unsent.health();   // public liveness probe (does not verify credentials)
 ```
 
-Dates come back as `Date` objects and fields are camelCase (`htmlBody`, `providerUsed`, `createdAt`, ...).
+Dates come back as `Date` objects and fields are camelCase (`htmlBody`, `providerUsed`, `replyTo`, `providerMessageId`, `createdAt`, ...).
 
-Provider management (adding SMTP/Resend/SendGrid credentials) and deleting emails need an admin dashboard session and are intentionally not exposed through API keys.
+Provider management (adding SMTP/Resend/SendGrid credentials), API key management, webhook management and deleting emails need an admin dashboard session and are intentionally not exposed through API keys.
+
+## Verifying webhooks
+
+Verify incoming Unsent webhook deliveries with `verifyWebhook()` (no client instance needed). Always pass the **raw** request body (`await request.text()`, `await request.arrayBuffer()`, or an unparsed `Buffer`) — re-serialized JSON will not match the signature:
+
+```ts
+import { verifyWebhook, UnsentWebhookError } from 'unsent-sdk';
+
+export async function POST(request: Request) {
+  const payload = await request.text();
+  try {
+    const event = await verifyWebhook({
+      payload,
+      headers: request.headers,
+      secret: process.env.UNSENT_WEBHOOK_SECRET!, // whsec_...
+    });
+
+    // De-duplicate on event.id: Unsent retries with the same id until you respond 2xx.
+    if (event.type === 'email.bounced') {
+      console.log('bounce:', event.data.emailId, event.data.event.kind, event.data.event.recipient);
+    } else if (event.type === 'email.sent') {
+      console.log('sent:', event.data.emailId, event.data.metadata);
+    }
+    return new Response('ok');
+  } catch (err) {
+    if (err instanceof UnsentWebhookError) return new Response(err.code, { status: 400 });
+    throw err;
+  }
+}
+```
+
+`verifyWebhook()` checks the `Unsent-Signature` HMAC-SHA256 header (including multiple `v1=` signatures during secret rotation) in constant time and enforces a 300-second timestamp tolerance by default (`toleranceSeconds`).
 
 ## Error handling
 
@@ -178,18 +225,19 @@ try {
 | Class | When | Typical `code` |
 |---|---|---|
 | `UnsentConfigError` | Bad client options (nothing was sent) | `invalid_config`, `browser_not_allowed` |
-| `UnsentValidationError` | Bad arguments caught before sending | `validation_error`, `invalid_idempotency_key` |
+| `UnsentValidationError` | Bad arguments caught before sending | `validation_error`, `invalid_idempotency_key`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata` |
+| `UnsentWebhookError` | Webhook signature, timestamp or payload failed verification | `invalid_webhook_signature`, `webhook_timestamp_out_of_range`, `invalid_webhook_payload` |
 | `UnsentAuthenticationError` (401) | Wrong key or secret, clock skew | `invalid_api_key`, `invalid_signature`, `missing_signature`, `timestamp_skew` |
-| `UnsentRequestError` (400, 413) | The server rejected the request | `validation_error`, `unauthorized_sender`, `payload_too_large` |
+| `UnsentRequestError` (400, 413) | The server rejected the request | `validation_error`, `unauthorized_sender`, `payload_too_large`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata` |
 | `UnsentConflictError` (409) | Idempotency key reused with different content | `idempotency_key_conflict` |
 | `UnsentNotFoundError` (404) | Unknown email id | `not_found` |
-| `UnsentPermissionError` (403) | Endpoint needs an admin session | `forbidden` |
+| `UnsentPermissionError` (403) | Endpoint needs an admin session or sender not allowed for key | `forbidden`, `sender_not_allowed` |
 | `UnsentRateLimitError` (429) | Rate limited upstream | `rate_limited` |
 | `UnsentServerError` (5xx) | Server failure (already retried) | `internal_error`, `server_misconfigured` |
 | `UnsentTimeoutError` | A request or `wait()` timed out | `timeout` |
 | `UnsentConnectionError` | No HTTP response, or the call was aborted | `connection_error`, `aborted` |
 
-`UnsentAPIError` subclasses also carry `status`, `reason`, `body` and, where the SDK knows one, a `hint` that is appended to the message (for example "Check that apiSecret matches the API_SECRET secret of your deployment").
+`UnsentAPIError` subclasses also carry `status`, `reason`, `field`, `body` and, where the SDK knows one, a `hint` that is appended to the message (for example "Check that apiSecret matches the API_SECRET secret of your deployment").
 
 ## Recipes
 
