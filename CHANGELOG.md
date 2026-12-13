@@ -8,17 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Apply migration `0006_rate_limits.sql` (`npm run deploy` does this; for a manual setup run `npm run db:migrate:prod`).
-- Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials now fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old behavior but is not recommended.
+- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
+- Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
+- Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
 - If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
 - An email sent with a `from` address and no `provider_id` is no longer delivered by providers configured for other addresses. Add a provider for that address, or target one with `provider_id`.
 - Browser apps calling the dashboard or admin endpoints from another origin stop working (they get no CORS headers). The SDK endpoints still allow any origin unless `ALLOWED_ORIGINS` is set.
+- Note on SDK parity: `sdk/` (TypeScript) supports the new U1–U6 fields, senders endpoint, and webhook verification (`sdk/CHANGELOG.md`); `sdk-go`, `sdk-ruby`, and `sdk-rust` do not support the new fields yet.
 
 ### Security
 
+- Webhook URLs are enforced by the SSRF guard: only `https://` URLs targeting public hosts are accepted (private, loopback, link-local, and metadata hosts are rejected with `400 invalid_webhook_url`), and redirects are not followed during delivery.
+- Inbound provider events (`POST /api/provider-events/{provider_id}`) verify each provider's own signature or credentials (Resend Svix HMAC-SHA256, SendGrid ECDSA P-256, Mailgun HMAC-SHA256, Postmark HTTP Basic auth); missing credentials or failed verification return `401 invalid_signature`.
+- Test-only environment flags `TEST_PROVIDER_BASE_URL`, `ALLOW_TEST_PROVIDER_BASE_URL`, `ALLOW_PRIVATE_WEBHOOK_URLS`, and `WEBHOOK_RETRY_DELAY_MS` must never be set in production.
 - `POST /api/auth/login` allows 10 failed attempts per client IP (`CF-Connecting-IP`) per 15 minutes, then returns `429 rate_limited` with `Retry-After`. Successful logins are not counted, and failures from one IP do not block others. Counters are kept in a new D1 table, `rate_limits` (migration `0006_rate_limits.sql`), with expired windows swept automatically.
 - New optional `SEND_RATE_LIMIT_PER_MINUTE` caps authenticated `POST /api/send` requests per minute across all clients and returns `429 rate_limited` with `Retry-After`. The SDKs already retry 429 for keyed sends. Unset (the default) means unlimited, as before.
-- CORS: `Access-Control-Allow-Origin` is sent only on the endpoints the SDKs call (`POST /api/send` and `GET` `/api/health`, `/api/status`, `/api/emails`, `/api/emails/:id`, `/api/logs`, `/api/logs/:id`). Dashboard and admin endpoints (`/api/auth/*`, `/api/keys`, `/api/providers*`, `DELETE /api/emails/:id`) get no CORS headers. The new optional `ALLOWED_ORIGINS` (comma-separated) limits the SDK endpoints to matching origins. `Retry-After` is now exposed to browsers.
+- CORS: `Access-Control-Allow-Origin` is sent only on the endpoints the SDKs call (`POST /api/send` and `GET` `/api/health`, `/api/status`, `/api/senders`, `/api/emails`, `/api/emails/:id`, `/api/logs`, `/api/logs/:id`). Dashboard and admin endpoints (`/api/auth/*`, `/api/keys`, `/api/api-keys*`, `/api/webhooks*`, `/api/providers*`, `DELETE /api/emails/:id`) get no CORS headers. The new optional `ALLOWED_ORIGINS` (comma-separated) limits the SDK endpoints to matching origins. `Retry-After` is now exposed to browsers.
 - `POST /api/send` validates header-bound input the same way as the TypeScript SDK and returns `400 validation_error` instead of silently repairing it: every `to`/`cc`/`bcc` entry and the sender email must be one bare address (no spaces, commas, quotes, `<>`, control characters or U+2028/U+2029); sender display names may not contain `"`, `\`, `<`, `>` or control characters; attachment filenames may not contain `"`, `\`, `/`, `;` or control characters; and `mimeType` must be a `type/subtype` MIME type. Provider `from_name` is validated the same way. Queued messages are checked again at delivery, and display names are RFC 5322 quoted for Resend, Mailgun and Postmark.
 - An email with `from_email` and no `provider_id` is delivered only by active, non-`direct_only` providers configured for that address (or the `SMTP_*` fallback when the address equals `SMTP_FROM_EMAIL`); otherwise it fails with a clear error. It used to fall back to every other provider. Sender authorization no longer approves an address that only a `direct_only` provider has unless `provider_id` targets it.
 - New provider credentials are not encrypted with the `API_SECRET`-derived key any more when `ENCRYPTION_KEY` is unset (see Upgrade notes). Existing v1 records still decrypt.
@@ -30,9 +35,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **U1 (`reply_to` and allowlisted `headers`)**: `POST /api/send` accepts optional `reply_to` (single bare address) and allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively and sent with canonical casing), delivered across all providers and returned on email objects (`400 invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`).
+- **U2 (`GET /api/senders`)**: lists active senders grouped by lowercased `email`, `default_sender`, `requires_provider_id`, and `api_key` metadata without exposing credentials.
+- **U3 (`priority` and queue order)**: `POST /api/send` accepts `priority` (`"high" | "normal" | "bulk"`; `400 invalid_priority` otherwise). The queue worker selects the next eligible email by priority then `created_at` ascending (re-selecting after each send). `GET /api/status` adds `queued_by_priority`, and `GET /api/emails` accepts `priority=`.
+- **U4 (signed status webhooks and inbound provider events)**:
+  - Admin webhook management (`/api/webhooks`, `/api/webhooks/{id}`, `/rotate-secret`, `/test`, `/deliveries`), HMAC-SHA256 signed deliveries (`Unsent-Webhook-Id`, `Unsent-Webhook-Timestamp`, `Unsent-Signature: v1=...`), 24-hour secret rotation overlap, and outbox retries (7 attempts up to 12 h) for `email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`, and `webhook.test`.
+  - Inbound `POST /api/provider-events/{provider_id}` for Resend, SendGrid, Mailgun, and Postmark bounces, spam complaints, and deliveries (stored in `email_events`, exposed on `GET /api/emails/{id}` as `events`, and forwarded to matching webhooks). Emails also record `provider_message_id`.
+- **U5 (`metadata`)**: `POST /api/send` accepts optional `metadata` (up to 20 keys, string values up to 256 chars, up to 4096 bytes JSON; `400 invalid_metadata` otherwise). Returned on email objects and webhook payloads, and filterable via `GET /api/emails?metadata.<key>=<value>` (exact, case-sensitive match; up to 5 filters ANDed).
+- **U6 (multiple API keys)**: admin-only `/api/api-keys*` endpoints to create, update, and revoke managed API keys (`unk_...` + `uns_...`) with `label` and optional `allowed_from` sender restrictions (`403 sender_not_allowed`). Managed keys sign requests with their own `secret`, see only their own emails on `GET /api/emails*`, and get `403 forbidden` on admin endpoints; emails record `api_key_id`.
+- Migrations `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql`.
+- Server integration test suite (`npm run test:server`, `scripts/run-server-tests.sh`, `scripts/e2e-server.sh`, `scripts/fake-provider.mjs`, `test/server/`) running against a local Wrangler Worker, local SMTP sink, and fake HTTP providers.
 - `sdk/`: the official JavaScript/TypeScript client, `unsent-sdk` 1.0.0 (see `sdk/CHANGELOG.md`). It does not change the server, the API, or the database.
 - `sdk-python/`, `sdk-go/`, `sdk-ruby/` and `sdk-rust/`: official Python, Go, Ruby and Rust clients, each version 1.0.0, implementing the same contract as `sdk/SPEC.md` (see each SDK's `CHANGELOG.md`). They contain a Django `EMAIL_BACKEND` and FastAPI helpers (Python) and an ActionMailer delivery method (Ruby). They do not change the server, the API, or the database.
 - `sdk/TEST_PLAN.md` and `sdk/SECURITY_TEST_REPORT.md`: the TypeScript SDK's threat model, test plan and security results.
+
+### Changed
+
+- Passing an unknown, inactive, or revoked `X-API-Key` on `GET` endpoints now returns `401` with `code: "invalid_api_key"` (requests with no credentials still return `401 unauthorized`).
+- Idempotency keys are scoped per API key: reusing an idempotency key held by another API key returns `409 idempotency_key_conflict` with `id: null` instead of replaying or disclosing the other key's email id. Optional send fields (`reply_to`, `headers`, `priority`, `metadata`) are included in the idempotency fingerprint only when present.
+- `GET /api/senders` lists the `SMTP_*` fallback sender only when no D1 provider is active (once a D1 provider is active, the environment SMTP account is only a silent failover path).
 
 ### Fixed
 
