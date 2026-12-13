@@ -190,15 +190,15 @@ Once deployed, your live service URL will be displayed in the terminal:
 
 Before you upgrade an existing deployment, read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md). The main changes are:
 
-- Set `ENCRYPTION_KEY` before you save provider credentials. Without it, saving fails with `500 server_misconfigured`.
-- Migration `0006_rate_limits.sql` adds the `rate_limits` table. `npm run deploy` applies it. For a manual deploy, run `npm run db:migrate:prod` first.
+- Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
+- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
 - Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
 - An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
 
 ## Critical Security Measures
 
 1. Application-Level AES-256-GCM Envelope Encryption
-Third-party credentials (SMTP passwords, Resend/SendGrid API keys, Postmark tokens) stored in Cloudflare D1 are encrypted using AES-256-GCM with a key derived from `ENCRYPTION_KEY`, a server-only secret that is separate from the `API_SECRET` used by API clients. Records written before `ENCRYPTION_KEY` was set are re-encrypted automatically by the cron trigger. If `ENCRYPTION_KEY` is not set, saving provider credentials fails, unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set, which derives the key from `API_SECRET` instead. Each record uses an independent 96-bit initialization vector (`IV`). Database backups and raw database dumps contain only ciphertext, never plaintext secrets. Decryption occurs solely in Worker memory during email dispatch.
+Third-party credentials (SMTP passwords, Resend/SendGrid API keys, Postmark tokens), managed API key signing secrets, and webhook signing secrets stored in Cloudflare D1 are encrypted using AES-256-GCM with a key derived from `ENCRYPTION_KEY`, a server-only secret that is separate from the `API_SECRET` used by API clients. Records written before `ENCRYPTION_KEY` was set are re-encrypted automatically by the cron trigger. If `ENCRYPTION_KEY` is not set, saving provider credentials fails (unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set, which derives the key from `API_SECRET` instead), and creating managed API keys or webhooks fails. Each record uses an independent 96-bit initialization vector (`IV`). Database backups and raw database dumps contain only ciphertext, never plaintext secrets. Decryption occurs solely in Worker memory during dispatch or verification.
 
 2. HMAC-SHA256 Request Signing and Anti-Replay Protection
 In `signed` and `full` security modes, API requests require HMAC-SHA256 signatures over a canonical string composed of the Unix timestamp, unique nonce and SHA-256 body hash. The method and path are not part of the signature. Timestamps are strictly verified within a +/- 3-minute window, and nonces are recorded in D1 to prevent replay and capture attacks.
@@ -207,7 +207,7 @@ In `signed` and `full` security modes, API requests require HMAC-SHA256 signatur
 All API key checks and signature comparisons utilize constant-time equality checks (`timingSafeEqual`) to prevent timing side-channel attacks.
 
 4. Server-Side Request Forgery (SSRF) Prevention
-All outbound network calls validate destination hosts and IP ranges against loopback, RFC 1918 private networks, broadcast addresses, and cloud provider metadata services (such as 169.254.169.254).
+All outbound network calls—including webhook deliveries—validate destination hosts and IP ranges against loopback, RFC 1918 private networks, broadcast addresses, and cloud provider metadata services (such as 169.254.169.254). Webhook URLs require `https://`, and redirects are not followed.
 
 5. Header and Body Injection Prevention
 Recipient, subject, and sender fields are sanitized against carriage return/newline (`CRLF`) characters to prevent email header injection. Secrets returned to the administration dashboard are masked (`••••••••`) before transmission.
@@ -217,6 +217,135 @@ Blind-copied (`bcc`) recipients are delivered through the SMTP envelope only. Th
 
 For the trust model (who can read what with each key) and how to report a vulnerability, see [SECURITY.md](SECURITY.md).
 
+## Send Options: Reply-To, Headers, Priority, and Metadata
+
+`POST /api/send` accepts optional fields for replies, unsubscribe headers, queue prioritization, and structured labels. All of them are backward compatible—requests that omit them behave as before.
+
+### Reply-To and Allowlisted Headers
+
+- **`reply_to`**: a single bare email address (same rules as `to`: up to 254 characters, no display name, spaces, quotes, `<>`, commas, or control characters).
+- **`headers`**: a JSON object limited to an allowlist of headers (matched case-insensitively, stored and sent with canonical casing): `List-Unsubscribe`, `List-Unsubscribe-Post`, and `List-Id`. Any other header returns `400 header_not_allowed`.
+
+Example with RFC 8058 one-click unsubscribe:
+
+```json
+{
+  "to": "subscriber@example.com",
+  "from": "news@example.com",
+  "subject": "Weekly digest",
+  "html": "<p>This week's highlights.</p>",
+  "reply_to": "support@example.com",
+  "headers": {
+    "List-Unsubscribe": "<https://example.com/unsubscribe/abc>, <mailto:unsubscribe@example.com?subject=unsubscribe>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "List-Id": "Example News <news.example.com>"
+  }
+}
+```
+
+- `List-Unsubscribe` accepts one or more comma-separated `<https:...>` or `<mailto:...>` URIs.
+- `List-Unsubscribe-Post` must be exactly `"List-Unsubscribe=One-Click"` and requires an `https:` entry in `List-Unsubscribe`.
+- `List-Id` accepts optional free text ending in `<list-id>` (up to 255 characters).
+
+`reply_to` and `headers` are delivered across every provider (SMTP, Resend, SendGrid, Mailgun, Postmark) and returned on `GET /api/emails` and `GET /api/emails/{id}`.
+
+### Priority and Queue Order
+
+- **`priority`**: `"high"`, `"normal"` (default), or `"bulk"` on `POST /api/send` (invalid values return `400 invalid_priority`).
+- **Queue order**: the worker always picks the next eligible email by priority (`high`, then `normal`, then `bulk`) and then `created_at` ascending. It re-selects after every send, so a `high`-priority email jumps ahead of an existing `bulk` backlog.
+- **`GET /api/status`** returns `queued_by_priority: { "high": ..., "normal": ..., "bulk": ... }` alongside the total `queued`, `sending`, `sent`, and `failed` counts (global across all keys).
+- **`GET /api/emails?priority=high|normal|bulk`** filters the list by priority.
+
+### Metadata and Filtering
+
+- **`metadata`**: an optional JSON object with up to **20** keys (`^[A-Za-z0-9_.-]{1,40}$`), string values up to 256 characters (no control characters), and serialized JSON size up to 4096 bytes (`400 invalid_metadata` otherwise).
+- Metadata is returned on `GET /api/emails`, `GET /api/emails/{id}`, and webhook payloads.
+- Filter emails with exact, case-sensitive matches via query parameters:
+
+```text
+GET /api/emails?metadata.project=acme&metadata.category=confirm&priority=high
+```
+
+Up to 5 `metadata.<key>=<value>` filters can be combined (ANDed together) alongside `priority`, `status`, `q`, `from`, `to`, `sort`, `limit`, and `offset`.
+
+## Discovering Active Senders (`GET /api/senders`)
+
+`GET /api/senders` returns the `from` addresses the caller may currently send from, grouped by lowercased `email`:
+
+- Authenticates with `X-API-Key` (root or managed key; unsigned, CORS-enabled like other SDK `GET` endpoints) or a dashboard session.
+- Returns `senders` (each with `email`, `name`, `requires_provider_id`, and non-secret `providers` routing/daily-limit details), `default_sender`, and `api_key` (`{ id, label, restricted }`). Provider credentials and secrets are never included.
+- Includes the `SMTP_*` fallback sender only when **no** D1 provider is active (once any D1 provider is active, the environment SMTP account is only a silent failover path).
+- For a managed key with `allowed_from`, only matching addresses are returned.
+
+## Multiple API Keys
+
+The environment `API_KEY` and `API_SECRET` remain the unrestricted **root** key (`id: "root"`). From the dashboard (or the admin-only `/api/api-keys` endpoints, requiring `ENCRYPTION_KEY`), you can create **managed API keys** (`unk_...` key and `uns_...` HMAC secret, shown once on creation):
+
+- **Labels and sender restrictions**: each key has a `label` (1–100 characters) and an optional `allowed_from` list of up to 50 bare addresses (`null` allows any active sender).
+- **Signing**: in `signed` and `full` security modes, requests made with a managed key are signed with that key's `secret` using the same HMAC scheme as the root key.
+- **Send rules**: when `allowed_from` is set, `from` (or the `from_email` of an explicit `provider_id`) must be in the list (`403 sender_not_allowed` otherwise). If both are omitted, the email is pinned to the key's first allowed address (`400 unauthorized_sender` if no active provider serves it).
+- **Visibility**: managed keys see only the emails queued with that key on `GET /api/emails` and `GET /api/emails/{id}` (other emails return `404 not_found`). `GET /api/status` remains global (counts only), `GET /api/senders` is filtered to `allowed_from`, and admin endpoints (`/api/keys`, `/api/api-keys*`, `/api/webhooks*`, `/api/providers*`, `DELETE /api/emails/{id}`) return `403 forbidden`.
+
+## Signed Webhooks and Provider Events
+
+### Outgoing Webhooks
+
+Configure webhook endpoints in the dashboard (or `/api/webhooks`, admin session only; requires `ENCRYPTION_KEY`). Each webhook chooses a `https://` URL, subscribed events (`email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`; default all), and an optional `api_key_id` filter (`null` for all emails, `"root"`, or `"key_..."`). `email.failed` fires only on final failure; interim retries do not emit it.
+
+Every delivery is `POST <url>` with JSON body and these headers:
+
+- `Unsent-Webhook-Id`: `evt_<32 hex>` (constant across retries of the same event—use it to de-duplicate)
+- `Unsent-Webhook-Timestamp`: Unix timestamp in seconds for this attempt
+- `Unsent-Signature`: `v1=<hex>` (space-separated `v1=<new> v1=<old>` during the 24-hour window after `rotate-secret`)
+- `User-Agent`: `Unsent-Webhooks/1`
+
+The signature is the lowercase hex HMAC-SHA256 of `<Unsent-Webhook-Id>.<Unsent-Webhook-Timestamp>.<raw_body>`, keyed with the full webhook secret string (including the `whsec_` prefix) as UTF-8. Reject timestamps outside ±300 seconds and compare signatures in constant time.
+
+Example verification in Node.js (pass the exact raw request body):
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export function verifyUnsentWebhook(rawBody, headers, secret, toleranceSeconds = 300) {
+  const id = headers['unsent-webhook-id'];
+  const timestamp = headers['unsent-webhook-timestamp'];
+  const sigHeader = headers['unsent-signature'];
+  if (!id || !timestamp || !sigHeader) return false;
+
+  const ts = Number(timestamp);
+  if (!Number.isInteger(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > toleranceSeconds) {
+    return false;
+  }
+
+  const expected = Buffer.from(
+    createHmac('sha256', secret).update(`${id}.${timestamp}.${rawBody}`).digest('hex'),
+    'utf8'
+  );
+
+  return sigHeader.split(/\s+/).some((part) => {
+    if (!part.startsWith('v1=')) return false;
+    const actual = Buffer.from(part.slice(3), 'utf8');
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
+}
+```
+
+**Retries**: any `2xx` status counts as delivered. Non-`2xx` responses, redirects (not followed), 10-second timeouts, or network errors are retried from the outbox via cron for up to 7 total attempts (~1 min, 5 min, 30 min, 2 h, 6 h, 12 h backoff).
+
+### Inbound Provider Events
+
+Point your email provider's webhook at `POST /api/provider-events/<provider_id>` (displayed for each provider in the dashboard). This endpoint takes no Unsent API key; instead it verifies the provider's own signature or credentials using optional fields stored encrypted on the provider:
+
+| Provider type | Credential field(s) | Verification scheme |
+|---|---|---|
+| `resend` | `webhook_secret` (`whsec_...`) | Svix (`svix-id`, `svix-timestamp`, `svix-signature`, HMAC-SHA256) |
+| `sendgrid` | `webhook_public_key` (base64 DER or PEM) | ECDSA P-256 (`X-Twilio-Email-Event-Webhook-Signature` + `-Timestamp`) |
+| `mailgun` | `webhook_signing_key` | `signature.timestamp` + `signature.token` HMAC-SHA256 |
+| `postmark` | `webhook_username`, `webhook_password` | HTTP Basic auth (constant-time compare) |
+| `smtp` | — | Not supported (`404 not_found`) |
+
+Matched events (by `provider_message_id` or the `unsent_email_id` tag attached when sending) are saved on the email (`events` in `GET /api/emails/{id}` and in the dashboard) and forwarded to matching webhooks as `email.bounced`, `email.complained`, or `email.delivered`.
+
 ## Idempotent Sends
 
 `POST /api/send` accepts an optional idempotency key, so a request retried after a timeout or network error never sends the same email twice.
@@ -224,8 +353,8 @@ For the trust model (who can read what with each key) and how to report a vulner
 - Send it as the `idempotency_key` body field. In `signed` and `full` mode the body field is required, because it is covered by the HMAC signature and the header is not. In `api-key-only` mode and dashboard sessions the `Idempotency-Key` header also works. If both are present they must match.
 - Keys are 1-255 printable ASCII characters without spaces (a UUID or `order-123:receipt` both work).
 - An empty or whitespace-only key (an empty `idempotency_key` field, or an `Idempotency-Key` header that is present but empty) is rejected with `400` and code `invalid_idempotency_key`. It is not ignored.
-- The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header.
-- Reusing a key with a different message returns `409` with code `idempotency_key_conflict`.
+- The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header. When `reply_to`, `headers`, `priority`, or `metadata` are provided, they are included in the fingerprint; replays of pre-upgrade requests without them still match.
+- Idempotency keys are scoped per API key: reusing a key with a different message, or reusing a key held by another API key, returns `409` with code `idempotency_key_conflict`.
 - Each retry still needs a fresh `X-Nonce` and `X-Timestamp` in `signed`/`full` mode; only the idempotency key stays the same.
 - Keys are remembered for 24 hours by default, counted from when the original email was created. Set `IDEMPOTENCY_TTL_HOURS` (1 to 720) to change this. After a key expires, sending with it creates a new email and the key moves to that email. An invalid `IDEMPOTENCY_TTL_HOURS` makes sends that carry a key fail with `500` and code `server_misconfigured`.
 
@@ -241,11 +370,11 @@ Every error response has the same JSON shape:
 
 | Status | Code | Meaning |
 |---|---|---|
-| 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `bad_request` | The request is malformed or the sender/provider is not configured |
-| 401 | `invalid_api_key`, `invalid_header`, `timestamp_skew`, `invalid_nonce`, `missing_signature`, `invalid_signature`, `nonce_reused`, `unauthorized` | Authentication failed |
-| 403 | `forbidden` | Requires an admin dashboard session |
-| 404 | `not_found` | Unknown route or email |
-| 409 | `idempotency_key_conflict` | Idempotency key reused with different content |
+| 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata`, `invalid_webhook_url`, `bad_request` | The request is malformed, a send/webhook option failed validation, or the sender/provider is not configured |
+| 401 | `invalid_api_key`, `invalid_header`, `timestamp_skew`, `invalid_nonce`, `missing_signature`, `invalid_signature`, `nonce_reused`, `unauthorized` | Authentication or inbound provider signature verification failed |
+| 403 | `forbidden`, `sender_not_allowed` | Requires an admin dashboard session, or the sender is not in the managed API key's `allowed_from` list |
+| 404 | `not_found` | Unknown route, email, webhook, API key, or provider |
+| 409 | `idempotency_key_conflict` | Idempotency key reused with different content or held by another API key |
 | 413 | `payload_too_large` | Body or attachments exceed the size limits |
 | 500 | `internal_error`, `server_misconfigured` | Server-side failure. Details are written to the Worker log only and are not returned in the response. Safe to retry with the same idempotency key |
 | 502 | `provider_error` | The provider rejected a provider test from the dashboard (`POST /api/providers/test`). The provider's error message is returned |
@@ -315,6 +444,23 @@ let client = unsent::Unsent::from_env()?;
 client.emails().send(
     unsent::SendEmail::builder().to("user@example.com").subject("Welcome").html("<p>Hello!</p>"),
 ).await?;
+```
+
+## Running the Server Tests
+
+Run the server integration suite against an isolated local environment:
+
+```bash
+npm run test:server
+```
+
+`scripts/run-server-tests.sh` (via `scripts/e2e-server.sh`) starts a local Wrangler Worker (`SECURITY_MODE=full`) backed by a fresh local D1 database with all migrations applied, a local SMTP sink (`scripts/smtp-sink.mjs`), and a fake HTTP provider server (`scripts/fake-provider.mjs`) simulating Resend, SendGrid, Mailgun, and Postmark. No real email is sent and no real provider or Cloudflare API calls are made.
+
+Other checks:
+
+```bash
+npm run typecheck   # TypeScript check for src/
+npm run test:bcc    # Verify blind-copy recipients never appear in message headers
 ```
 
 ## Report Issues

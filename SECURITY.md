@@ -16,30 +16,34 @@ Only the latest release is supported. That means the latest server release (see 
 
 ## Trust model
 
-Unsent is single-tenant. One deployment has one `API_KEY` and one `API_SECRET`, and every client of that deployment shares them. Treat each holder of these values as fully trusted with the deployment's mail.
+A deployment has one environment root key (`API_KEY` and `API_SECRET`) with full access, and optionally one or more **managed API keys** (`unk_...` + `uns_...`, created in the dashboard). Treat each holder of `API_KEY`/`API_SECRET` as fully trusted with all of the deployment's mail.
 
-**Anyone holding `API_KEY` can read every email the deployment sent.** The read endpoints, `GET /api/emails`, `GET /api/emails/:id`, `GET /api/logs` and `GET /api/status`, authenticate with the API key alone. This holds even with `SECURITY_MODE=full`, because the SDKs send reads unsigned. The results include:
+**Anyone holding the root `API_KEY` can read every email the deployment sent.** Managed keys can read only emails sent with that key (`GET /api/emails`, `GET /api/emails/:id`; other emails return `404`). The read endpoints, `GET /api/emails`, `GET /api/emails/:id`, `GET /api/logs`, `GET /api/status` (global counts only), and `GET /api/senders` (filtered to the key's `allowed_from` list; never returns credentials), authenticate with the API key alone. This holds even with `SECURITY_MODE=full`, because the SDKs send reads unsigned. Email results include:
 
-- sender, recipients, `cc` and `bcc` lists, subject, HTML and text bodies, and delivery status and errors (from the list endpoints);
-- attachment content, from `GET /api/emails/:id` (the list endpoint returns attachment metadata only).
+- sender, recipients, `cc` and `bcc` lists, `reply_to`, allowlisted `headers`, `priority`, `metadata`, subject, HTML and text bodies, and delivery status and errors (from the list endpoints);
+- attachment content and provider `events`, from `GET /api/emails/:id` (the list endpoint returns attachment metadata only).
 
-**Only `POST /api/send` is HMAC-signed.** In `signed` and `full` modes the request must carry a timestamp, a nonce and a signature made with `API_SECRET`. No other endpoint checks a signature.
+**Only `POST /api/send` is HMAC-signed.** In `signed` and `full` modes the request must carry a timestamp, a nonce and a signature made with `API_SECRET` (for the root key) or the managed key's own `secret`. No other endpoint checks an API-key HMAC signature.
 
 **An API key cannot do these things.** The following need an admin dashboard session, which is a login with `ADMIN_USERNAME` (or `DASHBOARD_USERNAME`) and `ADMIN_PASSWORD` (or `DASHBOARD_PASSWORD`):
 
 - read `GET /api/keys`;
-- list, create, update, delete or test providers (`/api/providers*`), which hold SMTP and provider credentials;
+- list, create, update, or revoke managed API keys (`/api/api-keys*`);
+- list, create, update, delete, test, inspect deliveries, or rotate secrets for webhooks (`/api/webhooks*`);
+- list, create, update, delete or test providers (`/api/providers*`), which hold SMTP, provider API, and inbound webhook verification credentials;
 - delete emails (`DELETE /api/emails/:id`).
 
-**Provider credentials are encrypted with `ENCRYPTION_KEY`.** Clients hold `API_SECRET`, so the key that protects stored provider credentials must be a separate secret. Without `ENCRYPTION_KEY`, the server refuses to save provider credentials unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set. That setting falls back to a key derived from `API_SECRET`, which clients also hold.
+**Provider credentials, managed API key secrets, and webhook secrets are encrypted with `ENCRYPTION_KEY`.** Clients hold `API_SECRET` (or their managed key's `secret`), so the key that protects stored secrets must be separate. Without `ENCRYPTION_KEY`, creating managed API keys or webhooks fails (`500 server_misconfigured`), and saving provider credentials fails unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set (which falls back to a key derived from `API_SECRET`, which root clients hold).
+
+**Webhooks and inbound provider events.** Outgoing webhook URLs must use `https://` and pass the SSRF guard (blocking loopback, private, link-local, and metadata hosts), and redirects are not followed. `POST /api/provider-events/:provider_id` accepts unauthenticated inbound events from providers and authenticates each request using the provider's own signature or credentials (`webhook_secret` Svix HMAC-SHA256 for Resend, `webhook_public_key` ECDSA P-256 for SendGrid, `webhook_signing_key` HMAC-SHA256 for Mailgun, `webhook_username`/`webhook_password` Basic auth for Postmark; SMTP returns `404`). Missing secrets or failed checks return `401 invalid_signature`.
 
 ### Recommended settings
 
 - **`SECURITY_MODE=full`.** This is the default when the variable is unset. Set it explicitly so a later change cannot weaken signing unnoticed.
-- **`ENCRYPTION_KEY`.** At least 32 characters, for example from `openssl rand -hex 32`. Required before you can save provider credentials. Keep a backup. Do not change it after credentials are stored, or they must be entered again.
+- **`ENCRYPTION_KEY`.** At least 32 characters, for example from `openssl rand -hex 32`. Required before you can save provider credentials, create managed API keys, or create webhooks. Keep a backup. Do not change it after records are stored, or they must be entered again.
 - **`ADMIN_PASSWORD`.** Use a long random value. Dashboard login requires it, and there is no fallback to `API_SECRET`. The login endpoint limits failed attempts to 10 per client IP per 15 minutes.
 - **`ALLOWED_ORIGINS`.** Set it to the origins of your web apps if browsers call the SDK or API-key endpoints. It only controls browser CORS. It does not stop a server-side client that holds the key, so it is not an access control.
 - **`SEND_RATE_LIMIT_PER_MINUTE`.** Set a cap above your normal peak. It limits how fast a leaked key can send mail. It is unlimited when unset.
-- **Keep the development overrides off in production.** `ALLOW_LEGACY_CREDENTIAL_KEY` and `ALLOW_PRIVATE_SMTP_HOST` should be unset outside local development.
+- **Keep the development and test overrides off in production.** `ALLOW_LEGACY_CREDENTIAL_KEY`, `ALLOW_PRIVATE_SMTP_HOST`, `ALLOW_PRIVATE_WEBHOOK_URLS`, `WEBHOOK_RETRY_DELAY_MS`, `TEST_PROVIDER_BASE_URL`, and `ALLOW_TEST_PROVIDER_BASE_URL` must stay unset outside local development and automated tests.
 
-Keep `API_KEY` and `API_SECRET` on servers only. The JavaScript SDK refuses to run in a browser unless you pass `dangerouslyAllowBrowser: true`, and you should not do that with a deployment key.
+Keep `API_KEY` and `API_SECRET` (and any managed key credentials) on servers only. The JavaScript SDK refuses to run in a browser unless you pass `dangerouslyAllowBrowser: true`, and you should not do that with a deployment key.
