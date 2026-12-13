@@ -15,7 +15,13 @@ from .models import (
     AttachmentInfo,
     Email,
     EmailDetail,
+    EmailEvent,
+    EmailPriority,
     FailoverAttempt,
+    Sender,
+    SenderApiKey,
+    SenderProvider,
+    SendersResult,
 )
 
 STATUSES = frozenset({"queued", "sending", "sent", "failed"})
@@ -67,14 +73,47 @@ def to_date(ms: Any) -> _dt.datetime:
         return _EPOCH
 
 
-def _str_list(value: Any) -> Optional[List[str]]:
+def str_list(value: Any) -> Optional[List[str]]:
     if not isinstance(value, list):
         return None
     return [x for x in value if isinstance(x, str)]
 
 
-def _opt_str(value: Any) -> Optional[str]:
+def opt_str(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
+
+
+def str_val(value: Any, fallback: str = "") -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return str(value)
+    return fallback
+
+
+def string_dict(value: Any) -> Dict[str, str]:
+    """A JSON object (or JSON string holding one) of string values."""
+    obj: Any = value
+    if isinstance(value, str):
+        try:
+            obj = json.loads(value)
+        except (ValueError, RecursionError):
+            return {}
+    if not isinstance(obj, dict):
+        return {}
+    return {k: v for k, v in obj.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def priority_val(value: Any) -> EmailPriority:
+    if value == "high":
+        return "high"
+    if value == "bulk":
+        return "bulk"
+    return "normal"
 
 
 def _parse_failover(raw: Any) -> List[FailoverAttempt]:
@@ -113,23 +152,48 @@ def _base(w: Dict[str, Any]) -> Dict[str, Any]:
     return dict(
         id=email_id,
         status=status if isinstance(status, str) and status in STATUSES else "queued",
-        to=_str_list(w.get("to")) or [],
-        cc=_str_list(w.get("cc")),
-        bcc=_str_list(w.get("bcc")),
+        to=str_list(w.get("to")) or [],
+        cc=str_list(w.get("cc")),
+        bcc=str_list(w.get("bcc")),
         subject=subject if isinstance(subject, str) else "",
         html_body=html,
         text_body=text,
-        from_email=_opt_str(w.get("from_email")),
-        from_name=_opt_str(w.get("from_name")),
-        provider_id=_opt_str(w.get("provider_id")),
-        provider_used=_opt_str(w.get("provider_used")),
+        from_email=opt_str(w.get("from_email")),
+        from_name=opt_str(w.get("from_name")),
+        provider_id=opt_str(w.get("provider_id")),
+        provider_used=opt_str(w.get("provider_used")),
         failover_history=_parse_failover(w.get("failover_history")),
-        idempotency_key=_opt_str(w.get("idempotency_key")),
+        idempotency_key=opt_str(w.get("idempotency_key")),
         attempts=as_int(w.get("attempts")) or 0,
-        error=_opt_str(w.get("error")),
+        error=opt_str(w.get("error")),
         created_at=to_date(w.get("created_at")),
         updated_at=to_date(w.get("updated_at")),
+        reply_to=opt_str(w.get("reply_to")),
+        headers=string_dict(w.get("headers")),
+        priority=priority_val(w.get("priority")),
+        metadata=string_dict(w.get("metadata")),
+        api_key_id=opt_str(w.get("api_key_id")),
+        provider_message_id=opt_str(w.get("provider_message_id")),
     )
+
+
+def _map_events(raw: Any) -> List[EmailEvent]:
+    if not isinstance(raw, list):
+        return []
+    out: List[EmailEvent] = []
+    for item in raw:
+        d: Dict[str, Any] = item if isinstance(item, dict) else {}
+        out.append(
+            EmailEvent(
+                type=str_val(d.get("type")),
+                recipient=opt_str(d.get("recipient")),
+                reason=opt_str(d.get("reason")),
+                provider_event=opt_str(d.get("provider_event")),
+                occurred_at=to_date(d.get("occurred_at")),
+                received_at=to_date(d.get("received_at")),
+            )
+        )
+    return out
 
 
 def _attachment_list(w: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -151,7 +215,7 @@ def map_email(w: Any) -> Email:
         else:
             n = 0
         fn = a.get("filename")
-        attachments.append(AttachmentInfo(filename=fn if isinstance(fn, str) else "", mime_type=_opt_str(a.get("mimeType")), size=n))
+        attachments.append(AttachmentInfo(filename=fn if isinstance(fn, str) else "", mime_type=opt_str(a.get("mimeType")), size=n))
     return Email(**_base(w), attachments=attachments)
 
 
@@ -166,9 +230,66 @@ def map_email_detail(w: Any) -> EmailDetail:
         attachments.append(
             AttachmentDetail(
                 filename=fn if isinstance(fn, str) else "",
-                mime_type=_opt_str(a.get("mimeType")),
+                mime_type=opt_str(a.get("mimeType")),
                 size=base64_size(content),
                 content=content,
             )
         )
-    return EmailDetail(**_base(w), attachments=attachments)
+    return EmailDetail(**_base(w), attachments=attachments, events=_map_events(w.get("events")))
+
+
+def _map_sender_provider(raw: Any) -> SenderProvider:
+    o: Dict[str, Any] = raw if isinstance(raw, dict) else {}
+    pid_raw = o.get("id")
+    if isinstance(pid_raw, str):
+        pid: Optional[str] = pid_raw
+    elif is_int(pid_raw):
+        pid = str(pid_raw)
+    else:
+        pid = None
+    return SenderProvider(
+        id=pid,
+        name=str_val(o.get("name")),
+        type=str_val(o.get("type")),
+        routing_policy=str_val(o.get("routing_policy"), "priority"),
+        is_default=o.get("is_default") is True,
+        priority=as_int(o.get("priority")),
+        daily_limit=as_int(o.get("daily_limit")) or 0,
+        daily_sent_today=as_int(o.get("daily_sent_today")),
+    )
+
+
+def _map_sender(raw: Any) -> Sender:
+    o: Dict[str, Any] = raw if isinstance(raw, dict) else {}
+    provs_raw = o.get("providers")
+    providers = [_map_sender_provider(p) for p in provs_raw] if isinstance(provs_raw, list) else []
+    return Sender(
+        email=str_val(o.get("email")),
+        name=opt_str(o.get("name")),
+        requires_provider_id=o.get("requires_provider_id") is True,
+        providers=providers,
+    )
+
+
+def map_senders_data(d: Any) -> SendersResult:
+    if not isinstance(d, dict):
+        raise invalid_response("senders response is not an object")
+    raw_senders = d.get("senders")
+    if raw_senders is not None and not isinstance(raw_senders, list):
+        raise invalid_response("senders is not a list")
+    senders = [_map_sender(s) for s in (raw_senders or [])]
+    key_raw = d.get("api_key")
+    api_key = (
+        SenderApiKey(
+            id=str_val(key_raw.get("id")),
+            label=str_val(key_raw.get("label")),
+            restricted=key_raw.get("restricted") is True,
+        )
+        if isinstance(key_raw, dict)
+        else None
+    )
+    return SendersResult(
+        senders=senders,
+        default_sender=opt_str(d.get("default_sender")),
+        api_key=api_key,
+    )

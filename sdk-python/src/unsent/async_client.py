@@ -26,10 +26,12 @@ from .models import (
     Attachment,
     Email,
     EmailDetail,
+    EmailPriority,
     Health,
     ListEmailsResult,
     QueueStatus,
     SendEmailResult,
+    SendersResult,
     TransportResponse,
 )
 
@@ -164,6 +166,10 @@ class AsyncEmails:
         bcc: Optional[Recipients] = None,
         from_: Optional[Address] = None,
         attachments: Optional[Sequence[Union[Attachment, Mapping[str, Any]]]] = None,
+        reply_to: Optional[str] = None,
+        headers: Optional[Mapping[str, str]] = None,
+        priority: Optional[EmailPriority] = None,
+        metadata: Optional[Mapping[str, str]] = None,
         provider_id: Optional[str] = None,
         idempotency_key: Union[str, bool, None] = None,
         timeout: Optional[float] = None,
@@ -173,7 +179,8 @@ class AsyncEmails:
         """Queue an email for delivery. See :meth:`unsent.Emails.send`."""
         prepared = R.prepare_send(
             self._defaults, to=to, subject=subject, html=html, text=text, cc=cc, bcc=bcc, from_=from_,
-            attachments=attachments, provider_id=provider_id, idempotency_key=idempotency_key,
+            attachments=attachments, reply_to=reply_to, headers=headers, priority=priority, metadata=metadata,
+            provider_id=provider_id, idempotency_key=idempotency_key,
             timeout=timeout, max_retries=max_retries, cancel=cancel,
         )  # fmt: skip
         res = await self._runner.call(
@@ -206,11 +213,16 @@ class AsyncEmails:
         from_: Any = None,
         to: Any = None,
         sort: Optional[str] = None,
+        priority: Optional[EmailPriority] = None,
+        metadata: Optional[Mapping[str, str]] = None,
         timeout: Optional[float] = None,
         max_retries: Optional[int] = None,
         cancel: Optional[CancelToken] = None,
     ) -> ListEmailsResult:
-        query = R.prepare_list_query(limit=limit, offset=offset, status=status, search=search, from_=from_, to=to, sort=sort)
+        query = R.prepare_list_query(
+            limit=limit, offset=offset, status=status, search=search, from_=from_, to=to, sort=sort,
+            priority=priority, metadata=metadata,
+        )  # fmt: skip
         R.check_request_options(timeout, max_retries, cancel)
         res = await self._runner.call(
             _core.CallOptions(method="GET", path="/api/emails", query=query, retry_safe=True, timeout=timeout, max_retries=max_retries),
@@ -227,21 +239,29 @@ class AsyncEmails:
         from_: Any = None,
         to: Any = None,
         sort: Optional[str] = "created_at_asc",
+        priority: Optional[EmailPriority] = None,
+        metadata: Optional[Mapping[str, str]] = None,
         timeout: Optional[float] = None,
         max_retries: Optional[int] = None,
         cancel: Optional[CancelToken] = None,
     ) -> AsyncIterator[Email]:
         """``async for email in client.emails.iterate(...)``; arguments are validated immediately."""
-        R.prepare_list_query(limit=limit, offset=0, status=status, search=search, from_=from_, to=to, sort=sort)
+        R.prepare_list_query(
+            limit=limit, offset=0, status=status, search=search, from_=from_, to=to, sort=sort,
+            priority=priority, metadata=metadata,
+        )  # fmt: skip
         R.check_request_options(timeout, max_retries, cancel)
-        return self._iterate(limit, status, search, from_, to, sort, timeout, max_retries, cancel)
+        return self._iterate(limit, status, search, from_, to, sort, priority, metadata, timeout, max_retries, cancel)
 
-    async def _iterate(self, limit: Any, status: Any, search: Any, from_: Any, to: Any, sort: Any, timeout: Any, max_retries: Any, cancel: Any) -> AsyncIterator[Email]:
+    async def _iterate(
+        self, limit: Any, status: Any, search: Any, from_: Any, to: Any, sort: Any,
+        priority: Any, metadata: Any, timeout: Any, max_retries: Any, cancel: Any,
+    ) -> AsyncIterator[Email]:  # fmt: skip
         offset = 0
         while True:
             page = await self.list(
                 limit=limit, offset=offset, status=status, search=search, from_=from_, to=to, sort=sort,
-                timeout=timeout, max_retries=max_retries, cancel=cancel,
+                priority=priority, metadata=metadata, timeout=timeout, max_retries=max_retries, cancel=cancel,
             )  # fmt: skip
             for email in page.emails:
                 yield email
@@ -314,6 +334,10 @@ class AsyncUnsent:
         bcc: Optional[Recipients] = None,
         from_: Optional[Address] = None,
         attachments: Optional[Sequence[Union[Attachment, Mapping[str, Any]]]] = None,
+        reply_to: Optional[str] = None,
+        headers: Optional[Mapping[str, str]] = None,
+        priority: Optional[EmailPriority] = None,
+        metadata: Optional[Mapping[str, str]] = None,
         provider_id: Optional[str] = None,
         idempotency_key: Union[str, bool, None] = None,
         timeout: Optional[float] = None,
@@ -323,6 +347,7 @@ class AsyncUnsent:
         """Shortcut for :meth:`AsyncEmails.send`."""
         return await self.emails.send(
             to=to, subject=subject, html=html, text=text, cc=cc, bcc=bcc, from_=from_, attachments=attachments,
+            reply_to=reply_to, headers=headers, priority=priority, metadata=metadata,
             provider_id=provider_id, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries,
             cancel=cancel,
         )  # fmt: skip
@@ -333,6 +358,15 @@ class AsyncUnsent:
             _core.CallOptions(method="GET", path="/api/status", retry_safe=True, timeout=timeout, max_retries=max_retries), cancel
         )
         return R.map_status(res)
+
+    async def senders(self, *, timeout: Optional[float] = None, max_retries: Optional[int] = None, cancel: Optional[CancelToken] = None) -> SendersResult:
+        """Addresses this API key may send from right now, the default sender, and key metadata."""
+        R.check_request_options(timeout, max_retries, cancel)
+        res = await self._runner.call(
+            _core.CallOptions(method="GET", path="/api/senders", retry_safe=True, timeout=timeout, max_retries=max_retries),
+            cancel,
+        )
+        return R.map_senders(res)
 
     async def health(self, *, timeout: Optional[float] = None, max_retries: Optional[int] = None, cancel: Optional[CancelToken] = None) -> Health:
         R.check_request_options(timeout, max_retries, cancel)

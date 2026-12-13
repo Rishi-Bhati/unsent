@@ -15,11 +15,19 @@ from ._address import normalize_recipients
 from ._attachments import MAX_ATTACHMENTS, to_wire_attachment
 from ._config import check_from, check_provider_id
 from ._crypto import random_uuid
-from ._mapping import STATUSES, as_int, as_number, invalid_response, map_email, map_email_detail, to_date
+from ._mapping import STATUSES, as_int, as_number, invalid_response, map_email, map_email_detail, map_senders_data, to_date
 from ._util import as_str, is_int, type_name, utf16_len
+from ._validate import (
+    metadata_filter_query,
+    validate_headers,
+    validate_metadata,
+    validate_priority,
+    validate_priority_filter,
+    validate_reply_to,
+)
 from .cancel import CancelToken
 from .errors import UnsentError, UnsentValidationError
-from .models import Email, EmailDetail, Health, ListEmailsResult, QueueStatus, SendEmailResult
+from .models import Email, EmailDetail, Health, ListEmailsResult, QueueStatus, QueuedByPriority, SendEmailResult, SendersResult
 
 #: After this many delivery attempts the service stops retrying a failed email.
 MAX_DELIVERY_ATTEMPTS = 3
@@ -99,6 +107,10 @@ def prepare_send(
     bcc: Any,
     from_: Any,
     attachments: Any,
+    reply_to: Any = None,
+    headers: Any = None,
+    priority: Any = None,
+    metadata: Any = None,
     provider_id: Any,
     idempotency_key: Any,
     timeout: Any,
@@ -108,7 +120,8 @@ def prepare_send(
     """Validate everything client-side and serialize the request. Raises only ``UnsentError``."""
     try:
         return _prepare_send(
-            defaults, to, subject, html, text, cc, bcc, from_, attachments, provider_id, idempotency_key,
+            defaults, to, subject, html, text, cc, bcc, from_, attachments,
+            reply_to, headers, priority, metadata, provider_id, idempotency_key,
             timeout, max_retries, cancel,
         )  # fmt: skip
     except UnsentError:
@@ -121,7 +134,8 @@ def prepare_send(
 
 def _prepare_send(
     defaults: Any, to: Any, subject: Any, html: Any, text: Any, cc: Any, bcc: Any, from_: Any,
-    attachments: Any, provider_id: Any, idempotency_key: Any, timeout: Any, max_retries: Any, cancel: Any,
+    attachments: Any, reply_to: Any, headers: Any, priority: Any, metadata: Any,
+    provider_id: Any, idempotency_key: Any, timeout: Any, max_retries: Any, cancel: Any,
 ) -> PreparedSend:  # fmt: skip
     check_request_options(timeout, max_retries, cancel)
     to_list = normalize_recipients(to, "to", True)
@@ -156,6 +170,11 @@ def _prepare_send(
         if attachments:
             wire_attachments = [to_wire_attachment(a, i) for i, a in enumerate(attachments)]
 
+    valid_reply_to = validate_reply_to(reply_to)
+    valid_headers = validate_headers(headers)
+    valid_priority = validate_priority(priority)
+    valid_metadata = validate_metadata(metadata)
+
     from_in = from_ if from_ is not None else defaults.from_
     sender = check_from(from_in) if from_in is not None else None
 
@@ -189,6 +208,14 @@ def _prepare_send(
         payload["text"] = text_s
     if wire_attachments:
         payload["attachments"] = wire_attachments
+    if valid_reply_to:
+        payload["reply_to"] = valid_reply_to
+    if valid_headers:
+        payload["headers"] = valid_headers
+    if valid_priority:
+        payload["priority"] = valid_priority
+    if valid_metadata:
+        payload["metadata"] = valid_metadata
     if sender:
         payload["from"] = sender
     if provider:
@@ -268,7 +295,16 @@ def day_param(value: Any, field: str) -> Optional[str]:
 
 @guarded
 def prepare_list_query(
-    *, limit: Any, offset: Any, status: Any, search: Any, from_: Any, to: Any, sort: Any
+    *,
+    limit: Any,
+    offset: Any,
+    status: Any,
+    search: Any,
+    from_: Any,
+    to: Any,
+    sort: Any,
+    priority: Any = None,
+    metadata: Any = None,
 ) -> Dict[str, Any]:
     if limit is not None and (not is_int(limit) or limit < 1 or limit > 200):
         raise UnsentValidationError('"limit" must be an integer from 1 to 200')
@@ -283,7 +319,16 @@ def prepare_list_query(
     q = as_str(search) if search is not None else None
     if search is not None and q is None:
         raise UnsentValidationError('"search" must be a string')
-    return {
+    if q is not None:
+        try:
+            q.encode("utf-8")
+        except UnicodeEncodeError:
+            raise UnsentValidationError(
+                '"search" contains characters that cannot be encoded as UTF-8 (for example a lone surrogate)'
+            ) from None
+    valid_priority = validate_priority_filter(priority)
+    metadata_query = metadata_filter_query(metadata)
+    query: Dict[str, Any] = {
         "limit": limit,
         "offset": offset,
         "status": st,
@@ -291,7 +336,10 @@ def prepare_list_query(
         "from": day_param(from_, "from"),
         "to": day_param(to, "to"),
         "sort": so,
+        "priority": valid_priority,
     }
+    query.update(metadata_query)
+    return query
 
 
 def map_list(res: _core.CallResult) -> ListEmailsResult:
@@ -319,12 +367,25 @@ def map_status(res: _core.CallResult) -> QueueStatus:
     d = res.data
     if not isinstance(d, dict):
         raise invalid_response("status response is not an object")
+    qbp_raw = d.get("queued_by_priority")
+    qbp: Optional[QueuedByPriority] = None
+    if isinstance(qbp_raw, dict):
+        qbp = QueuedByPriority(
+            high=as_int(qbp_raw.get("high")) or 0,
+            normal=as_int(qbp_raw.get("normal")) or 0,
+            bulk=as_int(qbp_raw.get("bulk")) or 0,
+        )
     return QueueStatus(
         queued=as_int(d.get("queued")) or 0,
         sending=as_int(d.get("sending")) or 0,
         sent=as_int(d.get("sent")) or 0,
         failed=as_int(d.get("failed")) or 0,
+        queued_by_priority=qbp,
     )
+
+
+def map_senders(res: _core.CallResult) -> SendersResult:
+    return map_senders_data(res.data)
 
 
 def map_health(res: _core.CallResult) -> Health:
