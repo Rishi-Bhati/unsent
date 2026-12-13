@@ -1,0 +1,109 @@
+name: Release Go module
+
+# Go modules are published by pushing a `sdk-go/v*` tag. This workflow runs the tests,
+# then warms proxy.golang.org so the new version is resolvable, and records a GitHub release.
+
+on:
+  push:
+    tags:
+      - 'sdk-go/v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-go-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag matches sdk-go version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        name: Compare tag and manifest versions
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#sdk-go/v}"
+          if [ "$version" = "$tag" ] || [ -z "$version" ]; then
+            echo "::error::Tag '$tag' does not match the 'sdk-go/v*' pattern"
+            exit 1
+          fi
+          manifest="$(sed -n 's/.*const Version = "\([^"]*\)".*/\1/p' sdk-go/version.go)"
+          if [ "${manifest:-none}" != "$version" ]; then
+            echo "::error::Tag version '$version' does not match sdk-go/version.go version '${manifest:-missing}'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Vet
+        run: go vet ./...
+      - name: Run tests
+        run: go test ./...
+
+  publish:
+    name: Warm the Go module proxy
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Request the tagged version from proxy.golang.org
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          module="github.com/Rishi-Bhati/unsent/sdk-go"
+          for attempt in 1 2 3 4 5; do
+            if GOPROXY=https://proxy.golang.org go list -m "${module}@v${VERSION}"; then
+              exit 0
+            fi
+            echo "proxy.golang.org has not indexed v${VERSION} yet (attempt ${attempt}/5); retrying in 15s"
+            sleep 15
+          done
+          echo "::error::proxy.golang.org never served ${module}@v${VERSION}"
+          exit 1
+
+  release:
+    name: Create GitHub release
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="See [sdk-go/CHANGELOG.md](${{ github.server_url }}/${{ github.repository }}/blob/${tag}/sdk-go/CHANGELOG.md) for the full changelog."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release for $tag already exists; nothing to do."
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "unsent-sdk $VERSION (Go)" \
+              --notes "$notes"
+          fi

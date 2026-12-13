@@ -1,6 +1,8 @@
-import { WorkerMailer } from 'worker-mailer';
+import { WorkerMailer } from './mailer';
 import { credentialKeys } from './crypto';
+import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
+  isDisallowedHost,
   getActiveProviders,
   getProviderById,
   getActiveProviderByEmail,
@@ -14,10 +16,13 @@ export interface Env {
   DB: D1Database;
   API_KEY: string;
   API_SECRET: string;         // HMAC signing secret — configure on both server and client, never transmit
-  ENCRYPTION_KEY?: string;    // Server-only key for provider credentials at rest (>= 32 chars). Never give it to API clients.
+  ENCRYPTION_KEY?: string;    // Server-only key for provider credentials at rest (>= 32 chars). Never give it to API clients. Required to save provider credentials.
+  ALLOW_LEGACY_CREDENTIAL_KEY?: string; // 'true' = without ENCRYPTION_KEY, encrypt new credentials with the API_SECRET-derived key (insecure; default: refuse)
   IDEMPOTENCY_TTL_HOURS?: string; // How long an idempotency key is remembered (default: '24', range 1-720)
   SECURITY_MODE?: string;     // 'api-key-only' | 'signed' | 'full'  (default: 'full')
   NONCE_TTL_SECONDS?: string; // How long to keep used nonces in D1 (default: '300' = 5 minutes)
+  ALLOWED_ORIGINS?: string;   // Comma-separated origins allowed to call the SDK/API-key endpoints from a browser (default: any, "*"). Admin endpoints are never cross-origin.
+  SEND_RATE_LIMIT_PER_MINUTE?: string; // Max POST /api/send requests per minute across all clients; 429 rate_limited beyond it (default: unset/0 = unlimited)
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_SECURE?: string;
@@ -29,6 +34,7 @@ export interface Env {
   SMTP_THROTTLE_DELAY_MS?: string;
   MAX_CONCURRENT_WORKERS?: string;
   SMTP_AUTH_TYPE?: string;
+  ALLOW_PRIVATE_SMTP_HOST?: string; // 'true' = let the SMTP_HOST fallback be a private/loopback address (local development and tests only; default: refuse)
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   DASHBOARD_USERNAME?: string;
@@ -215,20 +221,13 @@ export async function processQueue(env: Env): Promise<void> {
           .sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
 
         if (emailRow.from_email) {
-          // Explicit sender email requested: prioritize active providers configured for this email
-          const matchingNormal = normalPriorityProviders.filter(
-            p => p.from_email.toLowerCase() === emailRow.from_email!.toLowerCase()
+          // Explicit sender email: only providers configured for this address may send
+          // it. Never fall back to unrelated providers, which would send the message
+          // with a From address they were not configured (or authorized) for.
+          const fromLower = emailRow.from_email.toLowerCase();
+          candidateProviders = [...normalPriorityProviders, ...lastResortProviders].filter(
+            p => p.from_email.toLowerCase() === fromLower
           );
-          const matchingLastResort = lastResortProviders.filter(
-            p => p.from_email.toLowerCase() === emailRow.from_email!.toLowerCase()
-          );
-
-          if (matchingNormal.length > 0 || matchingLastResort.length > 0) {
-            candidateProviders = [...matchingNormal, ...matchingLastResort];
-          } else {
-            // If no provider explicitly matches from_email in D1, use remaining priority waterfall
-            candidateProviders = [...normalPriorityProviders, ...lastResortProviders];
-          }
         } else {
           // Standard priority waterfall: normal priority providers first, then last resort providers
           candidateProviders = [...normalPriorityProviders, ...lastResortProviders];
@@ -310,10 +309,24 @@ export async function processQueue(env: Env): Promise<void> {
       }
 
       // 7. Fallback to legacy environment variables if D1 providers failed or none configured.
-      // Do not fall back to env SMTP if the caller explicitly requested a specific provider circuit.
-      if (!sendSuccess && !emailRow.provider_id && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
+      // Do not fall back to env SMTP if the caller explicitly requested a specific provider
+      // circuit, or a sender address other than SMTP_FROM_EMAIL.
+      const envSenderMatches = !emailRow.from_email
+        || (!!env.SMTP_FROM_EMAIL && emailRow.from_email.toLowerCase() === env.SMTP_FROM_EMAIL.toLowerCase());
+      if (!sendSuccess && !emailRow.provider_id && emailRow.from_email && !envSenderMatches && candidateProviders.length === 0) {
+        failoverHistory.push({
+          provider: 'None',
+          type: 'none',
+          error: `No active provider is configured to send as "${emailRow.from_email}" (providers with routing_policy "direct_only" must be targeted with provider_id).`,
+          timestamp: Date.now(),
+        });
+      } else if (!sendSuccess && !emailRow.provider_id && envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
         try {
           console.log(`Using fallback environment SMTP settings for email ${emailRow.id}...`);
+          // Same SSRF guard as D1 SMTP providers, unless explicitly allowed for local testing.
+          if (isDisallowedHost(env.SMTP_HOST) && (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() !== 'true') {
+            throw new Error('SSRF protection: SMTP_HOST is a prohibited or invalid host (set ALLOW_PRIVATE_SMTP_HOST=true only for local testing)');
+          }
           if (!sharedSmtpMailer || sharedSmtpMailerKey !== '__env__') {
             if (sharedSmtpMailer) { try { await sharedSmtpMailer.close(); } catch (_) {} }
             sharedSmtpMailer = await WorkerMailer.connect({
@@ -333,7 +346,8 @@ export async function processQueue(env: Env): Promise<void> {
           }
 
           const fallbackFromEmail = emailRow.from_email || env.SMTP_FROM_EMAIL || env.SMTP_USERNAME;
-          const fallbackFromName = emailRow.from_name || env.SMTP_FROM_NAME || '';
+          const fallbackFromName = safeDisplayName(emailRow.from_name || env.SMTP_FROM_NAME || '');
+          assertDeliverableMessage({ ...emailMessage, fromEmail: fallbackFromEmail });
           const isHtml = emailRow.body.trim().startsWith('<') || emailRow.body.toLowerCase().includes('html');
           const htmlBody: string | undefined = isHtml ? emailRow.body : undefined;
           const textBody: string | undefined = emailRow.text_body || (!isHtml ? emailRow.body : undefined);

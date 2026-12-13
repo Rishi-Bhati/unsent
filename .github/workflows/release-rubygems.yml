@@ -1,0 +1,107 @@
+name: Release RubyGems
+
+# Publishes sdk-ruby/ to RubyGems.org using trusted publishing (OIDC) when a `sdk-ruby/v*` tag is pushed.
+
+on:
+  push:
+    tags:
+      - 'sdk-ruby/v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rubygems-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag matches sdk-ruby version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        name: Compare tag and manifest versions
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#sdk-ruby/v}"
+          if [ "$version" = "$tag" ] || [ -z "$version" ]; then
+            echo "::error::Tag '$tag' does not match the 'sdk-ruby/v*' pattern"
+            exit 1
+          fi
+          manifest="$(ruby -e 'require "./sdk-ruby/lib/unsent/version"; print Unsent::VERSION')"
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::Tag version '$version' does not match sdk-ruby/lib/unsent/version.rb version '$manifest'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-ruby
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - name: Run tests
+        run: bundle exec rake test
+
+  publish:
+    name: Publish to RubyGems.org
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    environment: rubygems
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdk-ruby
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      # `rubygems/release-gem` runs `bundle exec rake release`, which needs the Bundler
+      # release tasks in sdk-ruby/Rakefile and aborts when the tag already exists or HEAD
+      # is detached, so it cannot work from a tag-triggered workflow. Do the same OIDC
+      # credential exchange it uses internally, then build and push explicitly.
+      - name: Exchange OIDC token for a short-lived RubyGems credential
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+      - name: Build gem
+        run: gem build unsent-sdk.gemspec
+      - name: Push gem
+        run: gem push unsent-sdk-*.gem
+
+  release:
+    name: Create GitHub release
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="See [sdk-ruby/CHANGELOG.md](${{ github.server_url }}/${{ github.repository }}/blob/${tag}/sdk-ruby/CHANGELOG.md) for the full changelog."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release for $tag already exists; nothing to do."
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "unsent-sdk $VERSION (RubyGems)" \
+              --notes "$notes"
+          fi

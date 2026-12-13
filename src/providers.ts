@@ -1,5 +1,6 @@
-import { WorkerMailer } from 'worker-mailer';
+import { WorkerMailer } from './mailer';
 import { decryptCredentials, encryptCredentials, isCurrentCredentialEnvelope, type CredentialKeys } from './crypto';
+import { assertDeliverableMessage, formatMailbox, safeDisplayName } from './validation';
 
 export type ProviderType = 'smtp' | 'resend' | 'sendgrid' | 'mailgun' | 'postmark';
 
@@ -270,8 +271,10 @@ export async function sendEmailViaProvider(
     throw new Error(`Invalid or undecryptable credentials for provider "${provider.name}": ${err.message}`);
   }
 
-  const senderEmail = (message.fromEmail || provider.from_email || '').replace(/[\r\n\0]+/g, '').trim();
-  const senderName = (message.fromName || provider.from_name || '').replace(/[\r\n\0]+/g, '').trim();
+  const senderEmail = (message.fromEmail || provider.from_email || '').trim();
+  // Display names are validated at ingress; this also neutralizes rows stored earlier.
+  const senderName = safeDisplayName(message.fromName || provider.from_name || '');
+  assertDeliverableMessage({ ...message, fromEmail: senderEmail });
   const cleanSubject = (message.subject || '').replace(/[\r\n\0]+/g, ' ').trim();
 
   // Determine body parts. Both html and text may coexist (multipart/alternative).
@@ -330,7 +333,7 @@ export async function sendEmailViaProvider(
       const apiKey = creds.api_key;
       if (!apiKey) throw new Error('Missing Resend API Key');
 
-      const formattedFrom = senderName ? `${senderName} <${senderEmail}>` : senderEmail;
+      const formattedFrom = formatMailbox(senderName, senderEmail);
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -431,7 +434,7 @@ export async function sendEmailViaProvider(
       const endpoint = `https://${host}/v3/${encodeURIComponent(domain)}/messages`;
 
       const formData = new FormData();
-      formData.append('from', senderName ? `${senderName} <${senderEmail}>` : senderEmail);
+      formData.append('from', formatMailbox(senderName, senderEmail));
       message.to.forEach(r => formData.append('to', r));
       if (message.cc) message.cc.forEach(r => formData.append('cc', r));
       if (message.bcc) message.bcc.forEach(r => formData.append('bcc', r));
@@ -473,7 +476,7 @@ export async function sendEmailViaProvider(
       if (!serverToken) throw new Error('Missing Postmark Server Token');
 
       const payload: any = {
-        From: senderName ? `${senderName} <${senderEmail}>` : senderEmail,
+        From: formatMailbox(senderName, senderEmail),
         To: message.to.join(', '),
         Cc: message.cc && message.cc.length ? message.cc.join(', ') : undefined,
         Bcc: message.bcc && message.bcc.length ? message.bcc.join(', ') : undefined,

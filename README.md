@@ -19,27 +19,71 @@ It includes an embedded, authenticated single-page administration dashboard for 
 
 ## How to Install
 
-### Prerequisites
+### Quick install (one command)
+
+The installer checks your Node.js version, installs dependencies, creates the D1 database, applies migrations, generates your secrets, uploads them to Cloudflare and deploys the Worker.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash
+```
+
+Or from a checkout you already have:
+
+```bash
+./install.sh
+```
+
+For production, pin a release tag instead of piping `main`. The `--ref` flag clones that tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash -s -- --ref <tag>
+```
+
+Replace `<tag>` with a release tag from the repository's Releases or tags list. `main` may contain unreleased changes.
+
+It asks for the dashboard username, Worker name and (optionally) a custom domain and fallback SMTP account. Anything you skip takes a safe default. Useful flags:
+
+| Flag | Effect |
+|---|---|
+| `--local-only` | Install dependencies and set up only the local dev database. No Cloudflare account needed. |
+| `--skip-deploy` | Do everything except the final deploy, so you can review `.env` and `wrangler.toml` first. |
+| `--yes` | Never prompt; accept every default. Non-secret values only. |
+| `--worker-name NAME` | Worker name, default `unsent` (its URL becomes `https://NAME.<subdomain>.workers.dev`). |
+| `--domain HOST` | Serve from a custom domain you already have on Cloudflare. Omit it for the `*.workers.dev` URL. |
+| `--admin-user NAME` | Dashboard login name, default `admin`. |
+| `--db-name NAME` | D1 database name, default `reportary-email-db`. |
+| `--ref REF` | Git tag or branch to clone, default `main` (or the `REPO_REF` environment variable). Pin a release tag for production. |
+| `--show-secrets` | Print the generated credentials at the end. Only works when run in a terminal. |
+
+Secrets are generated with a CSPRNG and written to `.env` with mode `600`. An existing `.env` is never modified, and an existing D1 database is reused rather than duplicated, so the script is safe to re-run. `API_KEY`, `API_SECRET`, `ENCRYPTION_KEY` and `ADMIN_PASSWORD` are honoured if you export them first.
+
+Once it finishes, the generated credentials are saved in `.env`. Sign in to the dashboard with them. Pass `--show-secrets` to print them at the end as well.
+
+### Manual install
+
+Use these steps if you would rather do each part yourself, or if the script does not fit your environment.
+
+#### Prerequisites
 
 - Node.js 18 or later
 - Cloudflare account
 - Cloudflare Wrangler CLI (`npm install -g wrangler` or via `npx wrangler`)
 
-### Step 1: Clone and Install Dependencies
+#### Step 1: Clone and Install Dependencies
 
 ```bash
-git clone https://github.com/Rishi-Bhati/Serverless-email-service.git
-cd Serverless-email-service
+git clone https://github.com/Rishi-Bhati/unsent.git
+cd unsent
 npm install
 ```
 
-### Step 2: Authenticate with Cloudflare
+#### Step 2: Authenticate with Cloudflare
 
 ```bash
 npx wrangler login
 ```
 
-### Step 3: Provision the D1 Database
+#### Step 3: Provision the D1 Database
 
 ```bash
 npx wrangler d1 create reportary-email-db
@@ -54,7 +98,7 @@ database_name = "reportary-email-db"
 database_id = "your-database-id-here"
 ```
 
-### Step 4: Apply Database Migrations
+#### Step 4: Apply Database Migrations
 
 Apply database schemas to both local and production environments:
 
@@ -66,7 +110,7 @@ npm run db:migrate:local
 npm run db:migrate:prod
 ```
 
-### Step 5: Configure Environment Secrets
+#### Step 5: Configure Environment Secrets
 
 Create a `.env` file in the root directory:
 
@@ -76,7 +120,7 @@ API_SECRET=your_secure_hmac_secret
 SECURITY_MODE=full
 NONCE_TTL_SECONDS=300
 
-# Server-only key for provider credentials at rest (openssl rand -hex 32). Never share it with API clients.
+# Server-only key for provider credentials at rest (openssl rand -hex 32). Never share it with API clients. Required before you can save provider credentials.
 ENCRYPTION_KEY=generate_with_openssl_rand_hex_32
 
 # Dashboard login requires these
@@ -98,13 +142,20 @@ SMTP_FROM_NAME=Email Service
 SMTP_THROTTLE_DELAY_MS=1000
 ```
 
+Optional settings, one line each:
+
+- `ALLOWED_ORIGINS`: comma-separated origins allowed to call the SDK and API-key endpoints from a browser. Unset allows any origin.
+- `SEND_RATE_LIMIT_PER_MINUTE`: maximum `POST /api/send` requests per minute across all clients. Unset means unlimited.
+- `ALLOW_LEGACY_CREDENTIAL_KEY`: `true` lets you save provider credentials without `ENCRYPTION_KEY`, using a key derived from `API_SECRET`. Not recommended.
+- `ALLOW_PRIVATE_SMTP_HOST`: `true` allows the `SMTP_HOST` fallback to be a private or loopback address. For local development only.
+
 Deploy secrets to Cloudflare:
 
 ```bash
 npm run secrets:deploy -- --prod
 ```
 
-### Step 6: Deploy to Cloudflare Workers
+#### Step 6: Deploy to Cloudflare Workers
 
 ```bash
 npm run deploy
@@ -115,10 +166,19 @@ npm run deploy
 Once deployed, your live service URL will be displayed in the terminal:
 `https://reportary-email-service.<your-subdomain>.workers.dev`
 
+## Upgrading
+
+Before you upgrade an existing deployment, read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md). The main changes are:
+
+- Set `ENCRYPTION_KEY` before you save provider credentials. Without it, saving fails with `500 server_misconfigured`.
+- Migration `0006_rate_limits.sql` adds the `rate_limits` table. `npm run deploy` applies it. For a manual deploy, run `npm run db:migrate:prod` first.
+- Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
+- An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
+
 ## Critical Security Measures
 
 1. Application-Level AES-256-GCM Envelope Encryption
-Third-party credentials (SMTP passwords, Resend/SendGrid API keys, Postmark tokens) stored in Cloudflare D1 are encrypted using AES-256-GCM with a key derived from `ENCRYPTION_KEY`, a server-only secret that is separate from the `API_SECRET` used by API clients. Records written before `ENCRYPTION_KEY` was set are re-encrypted automatically by the cron trigger. If `ENCRYPTION_KEY` is not set, the key is derived from `API_SECRET` instead and the Worker logs a warning. Each record uses an independent 96-bit initialization vector (`IV`). Database backups and raw database dumps contain only ciphertext, never plaintext secrets. Decryption occurs solely in Worker memory during email dispatch.
+Third-party credentials (SMTP passwords, Resend/SendGrid API keys, Postmark tokens) stored in Cloudflare D1 are encrypted using AES-256-GCM with a key derived from `ENCRYPTION_KEY`, a server-only secret that is separate from the `API_SECRET` used by API clients. Records written before `ENCRYPTION_KEY` was set are re-encrypted automatically by the cron trigger. If `ENCRYPTION_KEY` is not set, saving provider credentials fails, unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set, which derives the key from `API_SECRET` instead. Each record uses an independent 96-bit initialization vector (`IV`). Database backups and raw database dumps contain only ciphertext, never plaintext secrets. Decryption occurs solely in Worker memory during email dispatch.
 
 2. HMAC-SHA256 Request Signing and Anti-Replay Protection
 In `signed` and `full` security modes, API requests require HMAC-SHA256 signatures over a canonical string composed of the Unix timestamp, unique nonce, routing headers, and SHA-256 body hash. Timestamps are strictly verified within a +/- 3-minute window, and nonces are recorded in D1 to prevent replay and capture attacks.
@@ -131,6 +191,11 @@ All outbound network calls validate destination hosts and IP ranges against loop
 
 5. Header and Body Injection Prevention
 Recipient, subject, and sender fields are sanitized against carriage return/newline (`CRLF`) characters to prevent email header injection. Secrets returned to the administration dashboard are masked (`••••••••`) before transmission.
+
+6. Blind Copies Stay Blind
+Blind-copied (`bcc`) recipients are delivered through the SMTP envelope only. The generated message carries no `BCC:` header, so its recipients cannot see the blind-copy list. `npm run test:bcc` verifies both halves of that guarantee: the bcc address is offered in `RCPT TO`, and it appears nowhere in the message. See `src/mailer.ts` for why the SMTP library is wrapped.
+
+For the trust model (who can read what with each key) and how to report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Idempotent Sends
 
@@ -164,6 +229,73 @@ Every error response has the same JSON shape:
 | 413 | `payload_too_large` | Body or attachments exceed the size limits |
 | 500 | `internal_error`, `server_misconfigured` | Server-side failure. Details are written to the Worker log only and are not returned in the response. Safe to retry with the same idempotency key |
 | 502 | `provider_error` | The provider rejected a provider test from the dashboard (`POST /api/providers/test`). The provider's error message is returned |
+
+## Official SDKs
+
+Official clients handle request signing, nonces, idempotency keys, retries and attachments for you. Each implements the same contract ([`sdk/SPEC.md`](sdk/SPEC.md)), so behavior is identical across languages.
+
+| Language | Install | Package |
+|---|---|---|
+| JavaScript / TypeScript | `npm install unsent-sdk` | [![npm](https://img.shields.io/npm/v/unsent-sdk)](https://www.npmjs.com/package/unsent-sdk) |
+| Python | `pip install unsent-sdk` | [![PyPI](https://img.shields.io/pypi/v/unsent-sdk)](https://pypi.org/project/unsent-sdk/) |
+| Ruby | `gem install unsent-sdk` | [![Gem](https://img.shields.io/gem/v/unsent-sdk)](https://rubygems.org/gems/unsent-sdk) |
+| Rust | `cargo add unsent-sdk` | [![crates.io](https://img.shields.io/crates/v/unsent-sdk)](https://crates.io/crates/unsent-sdk) |
+| Go | `go get github.com/Rishi-Bhati/unsent/sdk-go@latest` | [![Go Reference](https://pkg.go.dev/badge/github.com/Rishi-Bhati/unsent/sdk-go.svg)](https://pkg.go.dev/github.com/Rishi-Bhati/unsent/sdk-go) |
+
+Maintainers: see [RELEASING.md](RELEASING.md) for how each SDK is released.
+
+### JavaScript / TypeScript
+
+The [`sdk/`](sdk/README.md) folder contains `unsent-sdk`, with no dependencies, for Node, Bun, Deno, Cloudflare Workers and Next.js:
+
+```ts
+import { Unsent } from 'unsent-sdk';
+
+const unsent = new Unsent(); // reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET
+await unsent.send({ to: 'user@example.com', subject: 'Welcome', html: '<p>Hello!</p>' });
+```
+
+See the [SDK README](sdk/README.md) for the full guide.
+
+### Python
+
+[`sdk-python/`](sdk-python/README.md) — `pip install unsent-sdk`. Standard library only, sync and `asyncio` clients, plus a Django `EMAIL_BACKEND` and FastAPI helpers:
+
+```python
+from unsent import Unsent
+
+unsent = Unsent()  # reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET
+unsent.send(to="user@example.com", subject="Welcome", html="<p>Hello!</p>")
+```
+
+### Go
+
+[`sdk-go/`](sdk-go/README.md) — standard library only, `context.Context` on every call, typed errors for `errors.As`/`errors.Is`:
+
+```go
+client, _ := unsent.NewFromEnv()
+client.Send(ctx, unsent.SendParams{To: []string{"user@example.com"}, Subject: "Welcome", HTML: "<p>Hello!</p>"})
+```
+
+### Ruby
+
+[`sdk-ruby/`](sdk-ruby/README.md) — `gem install unsent-sdk`. No runtime dependencies, with an ActionMailer delivery method for Rails:
+
+```ruby
+client = Unsent::Client.new   # reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET
+client.send_email(to: 'user@example.com', subject: 'Welcome', html: '<p>Hello!</p>')
+```
+
+### Rust
+
+[`sdk-rust/`](sdk-rust/README.md) — `cargo add unsent-sdk`. Async on tokio + reqwest (rustls), no `unsafe` code:
+
+```rust
+let client = unsent::Unsent::from_env()?;
+client.emails().send(
+    unsent::SendEmail::builder().to("user@example.com").subject("Welcome").html("<p>Hello!</p>"),
+).await?;
+```
 
 ## Report Issues
 
