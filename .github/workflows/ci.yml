@@ -151,10 +151,19 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            sdk/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      # The BCC test imports the built SDK from sdk/dist/index.js.
+      - name: Install SDK dependencies
+        run: npm ci
+        working-directory: sdk
+      - name: Build the SDK
+        run: npm run build
+        working-directory: sdk
       - name: BCC regression test
         run: npm run test:bcc
