@@ -39,6 +39,9 @@ logger = logging.getLogger("unsent.django")
 IDEMPOTENCY_HEADER = "X-Unsent-Idempotency-Key"
 PROVIDER_HEADER = "X-Unsent-Provider-Id"
 
+#: Extra headers the Unsent API accepts (U1); matched case-insensitively and validated by the client.
+ALLOWLISTED_HEADERS = frozenset({"list-unsubscribe", "list-unsubscribe-post", "list-id"})
+
 
 def _bare(address: Any) -> str:
     """``"Name <a@b.co>"`` to ``"a@b.co"``: the service takes bare addresses for recipients."""
@@ -113,12 +116,19 @@ def message_to_send_kwargs(message: EmailMessage, *, omit_from: bool = False) ->
     if message.from_email and not omit_from:
         kwargs["from_"] = str(message.from_email)
     headers = getattr(message, "extra_headers", None) or {}
+    allowlisted: Dict[str, str] = {}
     for name, value in headers.items():
         lowered = str(name).lower()
         if lowered == IDEMPOTENCY_HEADER.lower():
             kwargs["idempotency_key"] = str(value)
         elif lowered == PROVIDER_HEADER.lower():
             kwargs["provider_id"] = str(value)
+        elif lowered in ALLOWLISTED_HEADERS:
+            # Pass the name and value through untouched: the client canonicalises the casing and
+            # validates the value (raising UnsentValidationError on bad input, like reply_to).
+            allowlisted[str(name)] = value
+    if allowlisted:
+        kwargs["headers"] = allowlisted
     return kwargs
 
 

@@ -221,6 +221,64 @@ def test_invalid_single_reply_to_raises_validation_error():
     assert m_quiet.calls == []
 
 
+def test_allowlisted_headers_are_sent_with_canonical_names():
+    m, conn = backend()
+    msg = EmailMessage(
+        "S",
+        "b",
+        "me@x.co",
+        ["a@x.co"],
+        headers={
+            "list-unsubscribe": "<https://example.com/u/abc>",
+            "LIST-UNSUBSCRIBE-POST": "List-Unsubscribe=One-Click",
+            "List-ID": "Example News <news.example.com>",
+            "X-Other": "ignored",
+            "Reply-To": "other@x.co",
+            "X-Unsent-Idempotency-Key": "order-7",
+        },
+        connection=conn,
+    )
+    msg.send()
+    assert m.calls[0].json["headers"] == {
+        "List-Unsubscribe": "<https://example.com/u/abc>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        "List-Id": "Example News <news.example.com>",
+    }
+    # A manually set Reply-To is still dropped; the idempotency header still works as before.
+    assert "reply_to" not in m.calls[0].json
+    assert m.calls[0].json["idempotency_key"] == "order-7"
+
+
+def test_message_to_send_kwargs_exposes_allowlisted_headers():
+    kw = message_to_send_kwargs(
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], headers={"List-Unsubscribe": "<mailto:unsub@x.co>"})
+    )
+    assert kw["headers"] == {"List-Unsubscribe": "<mailto:unsub@x.co>"}
+    assert "headers" not in message_to_send_kwargs(EmailMessage("S", "b", "me@x.co", ["a@x.co"], headers={"X-Other": "x"}))
+
+
+def test_invalid_allowlisted_header_raises_validation_error_or_is_silent():
+    m, conn = backend()
+    with pytest.raises(UnsentValidationError) as ei:
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], headers={"List-Unsubscribe": "not-a-uri"}, connection=conn).send()
+    assert ei.value.code == "invalid_header_value"
+    assert ei.value.field == "headers.List-Unsubscribe"
+    assert m.calls == []
+
+    # List-Unsubscribe-Post needs an https List-Unsubscribe entry: the client rejects it before sending.
+    with pytest.raises(UnsentValidationError) as ei2:
+        EmailMessage(
+            "S", "b", "me@x.co", ["a@x.co"], headers={"List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}, connection=conn
+        ).send()
+    assert ei2.value.code == "invalid_header_value"
+    assert ei2.value.field == "headers.List-Unsubscribe-Post"
+    assert m.calls == []
+
+    m_quiet, quiet = backend(fail_silently=True)
+    assert EmailMessage("S", "b", "me@x.co", ["a@x.co"], headers={"List-Id": "no-list-id"}, connection=quiet).send() == 0
+    assert m_quiet.calls == []
+
+
 def test_unsupported_features_log_a_warning(caplog):
     m, conn = backend()
     msg = EmailMultiAlternatives("S", "b", "me@x.co", ["a@x.co"], reply_to=["r1@x.co", "r2@x.co"], connection=conn)
