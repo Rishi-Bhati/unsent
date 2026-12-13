@@ -3,7 +3,8 @@ import { normalizeRecipients, parseAddress } from './address';
 import { randomUuid } from './crypto';
 import { UnsentConfigError, UnsentConnectionError, UnsentError, UnsentTimeoutError, UnsentValidationError } from './errors';
 import { HttpClient, MAX_TIMEOUT_MS, normalizeBaseUrl } from './http';
-import { invalidResponse, isObject, mapEmail, mapEmailDetail, num, status as toStatus, str } from './mapping';
+import { invalidResponse, isObject, mapEmail, mapEmailDetail, mapSenders, num, status as toStatus, str } from './mapping';
+import { metadataFilterQuery, validateHeaders, validateMetadata, validatePriority, validatePriorityFilter, validateReplyTo } from './validate';
 import type {
   Address,
   Email,
@@ -15,6 +16,7 @@ import type {
   RequestOptions,
   SendEmailOptions,
   SendEmailResult,
+  SendersResult,
   UnsentOptions,
   WaitOptions,
 } from './types';
@@ -204,6 +206,10 @@ export class Emails {
       html: options.html as unknown,
       text: options.text as unknown,
       attachments: options.attachments as unknown,
+      replyTo: options.replyTo as unknown,
+      headers: options.headers as unknown,
+      priority: options.priority as unknown,
+      metadata: options.metadata as unknown,
       from: options.from as unknown,
       providerId: options.providerId as unknown,
       idempotencyKey: options.idempotencyKey as unknown,
@@ -246,6 +252,11 @@ export class Emails {
       if (out.length > 0) attachments = out;
     }
 
+    const replyTo = validateReplyTo(o.replyTo);
+    const headers = validateHeaders(o.headers);
+    const priority = validatePriority(o.priority);
+    const metadata = validateMetadata(o.metadata);
+
     const from = o.from === undefined || o.from === null ? this.#defaults.from : parseAddress(o.from as Address, 'from');
     const providerId = o.providerId === undefined || o.providerId === null ? this.#defaults.providerId : checkProviderId(o.providerId);
 
@@ -274,6 +285,10 @@ export class Emails {
       html,
       ...(hasText && { text: textIn }),
       ...(attachments && { attachments }),
+      ...(replyTo && { reply_to: replyTo }),
+      ...(headers && { headers }),
+      ...(priority && { priority }),
+      ...(metadata && { metadata }),
       ...(from && { from }),
       ...(providerId && { provider_id: providerId }),
       ...(idempotencyKey && { idempotency_key: idempotencyKey }),
@@ -335,6 +350,8 @@ export class Emails {
     const fromIn: unknown = options.from;
     const toIn: unknown = options.to;
     const sortIn: unknown = options.sort;
+    const priorityIn: unknown = options.priority;
+    const metadataIn: unknown = options.metadata;
     const request = requestOptions(options);
 
     if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200)) {
@@ -350,6 +367,8 @@ export class Emails {
       throw new UnsentValidationError(`"sort" must be one of ${[...LIST_SORTS].join(', ')}`);
     }
     const search = optionalString(searchIn, 'search');
+    const priority = validatePriorityFilter(priorityIn);
+    const metadataQuery = metadataFilterQuery(metadataIn);
     const query = {
       limit: limit as number | undefined,
       offset: offset as number | undefined,
@@ -358,6 +377,8 @@ export class Emails {
       from: dayParam(fromIn, 'from'),
       to: dayParam(toIn, 'to'),
       sort: sortIn as string | undefined,
+      priority,
+      ...metadataQuery,
     };
     const res = await this.#http.call<unknown>({ method: 'GET', path: '/api/emails', query, retrySafe: true, ...request });
     const d = res.data;
@@ -600,7 +621,24 @@ export class Unsent {
       const res = await this.#http.call<unknown>({ method: 'GET', path: '/api/status', retrySafe: true, ...requestOptions(options) });
       const d = res.data;
       if (!isObject(d)) throw invalidResponse('the status response is not an object');
-      return { queued: num(d.queued), sending: num(d.sending), sent: num(d.sent), failed: num(d.failed) };
+      const out: QueueStatus = { queued: num(d.queued), sending: num(d.sending), sent: num(d.sent), failed: num(d.failed) };
+      if (isObject(d.queued_by_priority)) {
+        const p = d.queued_by_priority;
+        out.queuedByPriority = { high: num(p.high), normal: num(p.normal), bulk: num(p.bulk) };
+      }
+      return out;
+    });
+  }
+
+  /**
+   * The addresses this API key may send from right now (active providers, plus the environment SMTP fallback),
+   * which one is used when `from` is omitted, and which key you are. Needs an Unsent server that has `GET /api/senders`.
+   * Also verifies your credentials. Never contains provider credentials.
+   */
+  senders(options: RequestOptions = {}): Promise<SendersResult> {
+    return guard(async () => {
+      const res = await this.#http.call<unknown>({ method: 'GET', path: '/api/senders', retrySafe: true, ...requestOptions(options) });
+      return mapSenders(res.data);
     });
   }
 

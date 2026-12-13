@@ -21,9 +21,18 @@ export async function sha256Hex(text: string): Promise<string> {
   return bufToHex(await subtle().digest('SHA-256', encoder.encode(text)));
 }
 
-export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+export async function hmacSha256Hex(secret: string, message: string | Uint8Array): Promise<string> {
   const key = await subtle().importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return bufToHex(await subtle().sign('HMAC', key, encoder.encode(message)));
+  const data = typeof message === 'string' ? encoder.encode(message) : message;
+  return bufToHex(await subtle().sign('HMAC', key, data as BufferSource));
+}
+
+/** Compare two strings without returning early at the first difference (the length is not secret). */
+export function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 /** 32 hex chars of CSPRNG output; satisfies the server's `[a-zA-Z0-9_-]{8,128}` nonce rule. */

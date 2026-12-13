@@ -1,5 +1,6 @@
 import { UnsentError } from './errors';
-import type { AttachmentInfo, Email, EmailDetail, EmailStatus, FailoverAttempt } from './types';
+import { setOwn } from './validate';
+import type { AttachmentInfo, Email, EmailDetail, EmailEvent, EmailPriority, EmailStatus, FailoverAttempt, Sender, SenderProvider, SendersResult } from './types';
 
 type Wire = Record<string, unknown>;
 
@@ -42,9 +43,32 @@ export function status(v: unknown): EmailStatus {
   return (typeof v === 'string' && STATUSES.has(v) ? v : 'queued') as EmailStatus;
 }
 
-function toDate(ms: unknown): Date {
+export function toDate(ms: unknown): Date {
   const d = new Date(num(ms));
   return Number.isNaN(d.getTime()) ? new Date(0) : d;
+}
+
+/** A JSON object (or a JSON string holding one) of string values, copied with own-property assignment. */
+export function stringRecord(v: unknown): Record<string, string> {
+  let o: unknown = v;
+  if (typeof v === 'string') {
+    try {
+      o = JSON.parse(v);
+    } catch {
+      return {};
+    }
+  }
+  const out: Record<string, string> = {};
+  if (!isObject(o)) return out;
+  for (const key of Object.keys(o)) {
+    const value = o[key];
+    if (typeof value === 'string') setOwn(out, key, value);
+  }
+  return out;
+}
+
+function priority(v: unknown): EmailPriority {
+  return v === 'high' || v === 'bulk' ? v : 'normal';
 }
 
 function strArray(v: unknown): string[] | null {
@@ -103,7 +127,28 @@ function mapBase(w: Wire): Omit<Email, 'attachments'> {
     error: strOrNull(w.error),
     createdAt: toDate(w.created_at),
     updatedAt: toDate(w.updated_at),
+    replyTo: strOrNull(w.reply_to),
+    headers: stringRecord(w.headers),
+    priority: priority(w.priority),
+    metadata: stringRecord(w.metadata),
+    apiKeyId: strOrNull(w.api_key_id),
+    providerMessageId: strOrNull(w.provider_message_id),
   };
+}
+
+function mapEvents(v: unknown): EmailEvent[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((e: unknown) => {
+    const o = isObject(e) ? e : {};
+    return {
+      type: str(o.type),
+      recipient: strOrNull(o.recipient),
+      reason: strOrNull(o.reason),
+      providerEvent: strOrNull(o.provider_event),
+      occurredAt: toDate(o.occurred_at),
+      receivedAt: toDate(o.received_at),
+    };
+  });
 }
 
 function attachmentList(w: Wire): Wire[] {
@@ -131,5 +176,40 @@ export function mapEmailDetail(w: unknown): EmailDetail {
       content,
     };
   });
-  return { ...mapBase(w), attachments };
+  return { ...mapBase(w), attachments, events: mapEvents(w.events) };
+}
+
+function mapSenderProvider(v: unknown): SenderProvider {
+  const o = isObject(v) ? v : {};
+  return {
+    id: strOrNull(o.id),
+    name: str(o.name),
+    type: str(o.type),
+    routingPolicy: str(o.routing_policy, 'priority'),
+    isDefault: o.is_default === true,
+    priority: typeof o.priority === 'number' && Number.isFinite(o.priority) ? o.priority : null,
+    dailyLimit: num(o.daily_limit),
+    dailySentToday: typeof o.daily_sent_today === 'number' && Number.isFinite(o.daily_sent_today) ? o.daily_sent_today : null,
+  };
+}
+
+function mapSender(v: unknown): Sender {
+  const o = isObject(v) ? v : {};
+  return {
+    email: str(o.email),
+    name: strOrNull(o.name),
+    requiresProviderId: o.requires_provider_id === true,
+    providers: (Array.isArray(o.providers) ? o.providers : []).map(mapSenderProvider),
+  };
+}
+
+export function mapSenders(d: unknown): SendersResult {
+  if (!isObject(d)) throw invalidResponse('the senders response is not an object');
+  if (d.senders !== undefined && d.senders !== null && !Array.isArray(d.senders)) throw invalidResponse('"senders" is not an array');
+  const key = d.api_key;
+  return {
+    senders: ((d.senders as unknown[] | null | undefined) ?? []).map(mapSender),
+    defaultSender: strOrNull(d.default_sender),
+    apiKey: isObject(key) ? { id: str(key.id), label: str(key.label), restricted: key.restricted === true } : null,
+  };
 }

@@ -13,7 +13,9 @@ export {
   UnsentRequestError,
   UnsentRateLimitError,
   UnsentServerError,
+  UnsentWebhookError,
 } from './errors';
+export { verifyWebhook, DEFAULT_WEBHOOK_TOLERANCE_SECONDS } from './webhooks';
 export { VERSION } from './version';
 export type {
   Address,
@@ -21,6 +23,9 @@ export type {
   AttachmentInfo,
   Email,
   EmailDetail,
+  EmailEvent,
+  EmailHeaders,
+  EmailPriority,
   EmailStatus,
   FailoverAttempt,
   Health,
@@ -30,6 +35,25 @@ export type {
   RequestOptions,
   SendEmailOptions,
   SendEmailResult,
+  Sender,
+  SenderProvider,
+  SendersResult,
   UnsentOptions,
   WaitOptions,
 } from './types';
+export type {
+  UnsentWebhookEvent,
+  UnsentWebhookEventType,
+  VerifyWebhookOptions,
+  WebhookBounceDetail,
+  WebhookComplaintDetail,
+  WebhookDeliveredDetail,
+  WebhookEmailBounced,
+  WebhookEmailComplained,
+  WebhookEmailData,
+  WebhookEmailDelivered,
+  WebhookEmailFailed,
+  WebhookEmailSent,
+  WebhookTest,
+  WebhookUnknownEvent,
+} from './webhooks';
