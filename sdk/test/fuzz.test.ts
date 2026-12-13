@@ -9,7 +9,15 @@ import { attachmentFromFile } from '../src/node';
 import { accepted, json, mockFetch } from './helpers';
 
 const BASE = 'https://unsent.test';
-const LIMIT_MS = 250;
+/**
+ * Per-case budget for the ReDoS cases. Everything here is linear: the slowest case ("text-only escape 1M")
+ * takes ~170 ms on a fast desktop and ~280 ms on a GitHub runner. A quadratic regression is far slower: the
+ * old trailing-slash regex /\/+$/ took 5.4 s on the 100k-slash input, and quadratic work on the 1M-char
+ * inputs takes minutes. 1 s leaves headroom for slow, shared CI machines and still keeps that signal.
+ */
+const LIMIT_MS = 1000;
+/** Multi-megabyte cases (base64 encode/validate, signing 2.9 MB) get three budgets. */
+const HEAVY_LIMIT_MS = LIMIT_MS * 3;
 const timings: Array<[string, number]> = [];
 
 function okFetch() {
@@ -77,7 +85,7 @@ describe('ReDoS and algorithmic complexity (pathological 100k-1M char inputs)', 
 
   it.each(cases)('%s finishes quickly', async (name, fn) => {
     const ms = await timed(name, fn);
-    expect(ms).toBeLessThan(name.startsWith('encode') || name.startsWith('sign') || name.startsWith('b64') ? 1000 : LIMIT_MS);
+    expect(ms).toBeLessThan(name.startsWith('encode') || name.startsWith('sign') || name.startsWith('b64') ? HEAVY_LIMIT_MS : LIMIT_MS);
   });
 
   it('response mapping: base64 size of a 1M "=" run and huge failover history', async () => {
