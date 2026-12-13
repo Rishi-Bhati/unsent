@@ -51,6 +51,11 @@ const show = (s: string) => JSON.stringify(s.length > 60 ? `${s.slice(0, 60)}…
 export function validateReplyTo(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== 'string') return fail('"replyTo" must be a single email address string', 'invalid_reply_to', 'reply_to');
+  // The server strips only spaces and tabs before its control-character check, so a leading LF/CR is rejected
+  // there. Check the same way: trimming first would silently drop the control character and accept the value.
+  if (CONTROL_RE.test(v.replace(/^[ \t]+|[ \t]+$/g, ''))) {
+    return fail('"replyTo" must not contain control characters, CR, or LF', 'invalid_reply_to', 'reply_to');
+  }
   const t = v.trim();
   if (!t) return undefined;
   if (t.length > MAX_REPLY_TO_LENGTH) {
@@ -127,13 +132,12 @@ export function validateHeaders(v: unknown): Record<string, string> | undefined 
     }
     const field = `headers.${canonical}`;
     if (typeof raw !== 'string') return fail(`"${field}" must be a string`, 'invalid_header_value', field);
+    // Check the raw value, like the server: trimming first would hide a leading/trailing LF, CR or NUL.
+    if (HEADER_CONTROL_RE.test(raw)) return fail(`"${field}" contains a line break or control character`, 'invalid_header_value', field);
     const value = raw.trim();
     if (!value) return fail(`"${field}" must not be empty`, 'invalid_header_value', field);
     if (value.length > MAX_HEADER_VALUE_LENGTH) {
       return fail(`"${field}" is longer than ${MAX_HEADER_VALUE_LENGTH} characters`, 'invalid_header_value', field);
-    }
-    if (HEADER_CONTROL_RE.test(value)) {
-      return fail(`"${field}" contains a line break or control character`, 'invalid_header_value', field);
     }
     setOwn(out, canonical, value);
   }
