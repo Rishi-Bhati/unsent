@@ -13,7 +13,7 @@ const MAX_RECIPIENT_ARRAY = 1000;
  * `"a@x.com, b@y.com"` would bypass the 100-recipient limit, and `<`/`>` would corrupt `RCPT TO` and the To header.
  * Two disjoint character classes around a single `@`: linear time, no backtracking.
  */
-const MAILBOX_RE = /^[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+@[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+$/;
+export const MAILBOX_RE = /^[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+@[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+$/;
 /** Display names are written into the From header verbatim by the server, quoted but not escaped. */
 const BAD_NAME_RE = /["\\<>\x00-\x1f\x7f\u0085\u2028\u2029]/;
 

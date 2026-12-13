@@ -16,7 +16,7 @@ describe('package', () => {
 // Runs against the built output, exactly as consumers load it. Skipped until `npm run build`.
 describe.skipIf(!built)('built package', () => {
   const run = (args: string[]) => execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }).trim();
-  const names = 'Unsent,Emails,UnsentError,UnsentAPIError,UnsentTimeoutError,UnsentConflictError,VERSION,MAX_DELIVERY_ATTEMPTS';
+  const names = 'Unsent,Emails,UnsentError,UnsentAPIError,UnsentTimeoutError,UnsentConflictError,VERSION,MAX_DELIVERY_ATTEMPTS,verifyWebhook,UnsentWebhookError';
 
   it('loads as ESM through the package exports', () => {
     const out = run(['--input-type=module', '-e', `import * as m from 'unsent-sdk'; for (const n of '${names}'.split(',')) if (!(n in m)) throw new Error('missing '+n); console.log(typeof new m.Unsent({baseUrl:'https://x.test',apiKey:'k'}).send)`]);

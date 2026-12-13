@@ -12,16 +12,19 @@ export class UnsentError extends Error {
   readonly reason?: string;
   /** A short suggestion for fixing the problem, when the SDK knows one. */
   readonly hint?: string;
+  /** The request field the error is about (e.g. `headers.List-Id`), when known. */
+  readonly field?: string;
 
   constructor(
     message: string,
-    options: { code: string; reason?: string; hint?: string; cause?: unknown },
+    options: { code: string; reason?: string; hint?: string; field?: string; cause?: unknown },
   ) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = new.target.name;
     this.code = options.code;
     this.reason = options.reason;
     this.hint = options.hint;
+    this.field = options.field;
   }
 }
 
@@ -34,8 +37,19 @@ export class UnsentConfigError extends UnsentError {
 
 /** A request option failed client-side validation. Nothing was sent. */
 export class UnsentValidationError extends UnsentError {
-  constructor(message: string, code = 'validation_error', cause?: unknown) {
-    super(message, { code, cause });
+  constructor(message: string, code = 'validation_error', cause?: unknown, field?: string) {
+    super(message, { code, cause, field });
+  }
+}
+
+/**
+ * A webhook delivery could not be verified by `verifyWebhook()`: missing or malformed headers, a signature that does
+ * not match, or a timestamp outside the tolerance. Reject the request (HTTP 400) and do not process the payload.
+ * Codes: `invalid_webhook_signature`, `webhook_timestamp_out_of_range`, `invalid_webhook_payload`.
+ */
+export class UnsentWebhookError extends UnsentError {
+  constructor(message: string, code = 'invalid_webhook_signature') {
+    super(message, { code });
   }
 }
 
@@ -73,6 +87,7 @@ export class UnsentAPIError extends UnsentError {
       code: string;
       reason?: string;
       hint?: string;
+      field?: string;
       body?: unknown;
       existingEmailId?: number;
       retryAfterMs?: number;
@@ -115,6 +130,14 @@ const HINTS: Record<string, string> = Object.assign(Object.create(null) as Recor
   unauthorized_sender:
     'The "from" address or providerId is not an active provider. Configure it in the dashboard, or omit "from" to use the default provider.',
   forbidden: 'This endpoint needs an admin dashboard session; API keys cannot call it.',
+  sender_not_allowed: 'This API key may only send from its allowed from addresses; see GET /api/senders.',
+  invalid_reply_to: 'replyTo must be a single bare email address such as support@example.com.',
+  invalid_headers: 'headers must be an object with at most one entry each for List-Unsubscribe, List-Unsubscribe-Post and List-Id.',
+  header_not_allowed: 'Only the List-Unsubscribe, List-Unsubscribe-Post and List-Id headers can be set.',
+  invalid_header_value:
+    'List-Unsubscribe needs <https:...> and/or <mailto:...> entries; List-Unsubscribe-Post must be "List-Unsubscribe=One-Click" and needs an https List-Unsubscribe entry; List-Id must end in <list-id>.',
+  invalid_priority: 'priority must be "high", "normal" or "bulk".',
+  invalid_metadata: 'metadata allows up to 20 string values (256 characters each, 4096 bytes in total); keys use A-Z a-z 0-9 _ . - (up to 40 characters).',
 });
 
 /** Longest server-provided text copied into an error message (the full value stays in `body`). */
@@ -145,6 +168,7 @@ export function apiErrorFromResponse(
         ? clip(body.trim(), 200)
         : clip(ctx.statusText || `HTTP ${status}`, 200);
   const reason = typeof obj?.reason === 'string' ? clip(obj.reason, MAX_REASON_CHARS) : undefined;
+  const field = typeof obj?.field === 'string' ? clip(obj.field, 200) : undefined;
 
   // Own-property lookup: a hostile `code` such as "constructor" must not pick up Object.prototype members.
   let hint: string | undefined = Object.prototype.hasOwnProperty.call(HINTS, code) ? HINTS[code] : undefined;
@@ -160,7 +184,7 @@ export function apiErrorFromResponse(
   if (hint) message += ` (${hint})`;
 
   const existingEmailId = typeof obj?.id === 'number' && Number.isSafeInteger(obj.id) ? obj.id : undefined;
-  const opts = { status, code, reason, hint, body, existingEmailId, retryAfterMs: ctx.retryAfterMs, serverTimeMs: ctx.serverTimeMs };
+  const opts = { status, code, reason, hint, field, body, existingEmailId, retryAfterMs: ctx.retryAfterMs, serverTimeMs: ctx.serverTimeMs };
 
   if (status === 401) return new UnsentAuthenticationError(message, opts);
   if (status === 403) return new UnsentPermissionError(message, opts);
