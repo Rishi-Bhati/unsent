@@ -46,6 +46,14 @@ before(async () => {
   const existing = (await call('/api/providers', { auth: { token } })).json.providers || [];
   assert.equal(existing.length, 0, 'start from a worker with no providers');
 
+  // With no active D1 provider, the env SMTP fallback sender is the one usable from address.
+  const bare = await senders({ key: ROOT_KEY });
+  assert.deepEqual(bare.senders, [{
+    email: ENV_FROM, name: null, requires_provider_id: false,
+    providers: [{ id: null, name: 'Environment SMTP', type: 'smtp', routing_policy: 'priority',
+      is_default: false, priority: null, daily_limit: 0, daily_sent_today: null }],
+  }]);
+
   await addProvider({ id: 'sd_resend_news', name: 'Resend main', type: 'resend', from_email: 'News@Example.com', from_name: 'Example News', priority: 1, is_default: true, daily_limit: 100, credentials: { api_key: SECRETS.resend } });
   await addProvider({ id: 'sd_sendgrid_news', name: 'SendGrid backup', type: 'sendgrid', from_email: 'news@example.com', from_name: 'Other Name', priority: 2, credentials: { api_key: SECRETS.sendgrid } });
   await addProvider({ id: 'sd_postmark_direct', name: 'Postmark direct', type: 'postmark', from_email: 'direct@example.com', routing_policy: 'direct_only', priority: 1, credentials: { server_token: SECRETS.postmark } });
@@ -61,9 +69,9 @@ after(async () => {
 });
 
 describe('GET /api/senders for the root key', () => {
-  test('groups active providers by lowercased address and includes the env fallback sender', async () => {
+  test('groups active providers by lowercased address; env fallback hidden once a provider is active', async () => {
     const body = await senders({ key: ROOT_KEY });
-    assert.deepEqual(emails(body), ['direct@example.com', ENV_FROM, 'mixed@example.com', 'news@example.com', 'smtp@example.com'].sort());
+    assert.deepEqual(emails(body), ['direct@example.com', 'mixed@example.com', 'news@example.com', 'smtp@example.com'].sort());
     assert.ok(!byEmail(body, 'off@example.com'), 'inactive provider is excluded');
 
     const news = byEmail(body, 'news@example.com');
@@ -76,12 +84,7 @@ describe('GET /api/senders for the root key', () => {
     });
     assert.equal(news.providers[1].is_default, false);
 
-    const env = byEmail(body, ENV_FROM);
-    assert.equal(env.requires_provider_id, false);
-    assert.deepEqual(env.providers, [{
-      id: null, name: 'Environment SMTP', type: 'smtp', routing_policy: 'priority',
-      is_default: false, priority: null, daily_limit: 0, daily_sent_today: null,
-    }]);
+    assert.equal(byEmail(body, ENV_FROM), undefined, 'env sender cannot be chosen while providers are active');
 
     const smtp = byEmail(body, 'smtp@example.com');
     assert.equal(smtp.providers[0].routing_policy, 'last_resort');
@@ -149,7 +152,7 @@ describe('GET /api/senders for the root key', () => {
 describe('GET /api/senders for other callers', () => {
   test('dashboard session sees everything and no key identity', async () => {
     const body = await senders({ token });
-    assert.equal(emails(body).length, 5);
+    assert.equal(emails(body).length, 4);
     assert.deepEqual(body.api_key, { id: null, label: 'Dashboard session', restricted: false });
   });
 
@@ -157,7 +160,7 @@ describe('GET /api/senders for other callers', () => {
     const k = await createKey(token, { label: 'open key' });
     keyIds.push(k.id);
     const body = await senders({ key: k.key });
-    assert.equal(emails(body).length, 5);
+    assert.equal(emails(body).length, 4);
     assert.deepEqual(body.api_key, { id: k.id, label: 'open key', restricted: false });
   });
 
@@ -182,12 +185,12 @@ describe('GET /api/senders for other callers', () => {
     assert.deepEqual(b3.senders, []);
     assert.equal(b3.default_sender, null);
 
-    // The env fallback sender is filtered like any other address.
+    // The env fallback sender is not listed while providers are active, for restricted keys either.
     const k4 = await createKey(token, { label: 'env only', allowed_from: [ENV_FROM] });
     keyIds.push(k4.id);
     const b4 = await senders({ key: k4.key });
-    assert.deepEqual(emails(b4), [ENV_FROM]);
-    assert.equal(b4.default_sender, ENV_FROM);
+    assert.deepEqual(emails(b4), []);
+    assert.equal(b4.default_sender, null);
 
     for (const body of [b2, b3, b4]) assert.deepEqual(findLeaks(body, SECRET_VALUES), []);
   });
@@ -198,7 +201,7 @@ describe('GET /api/senders for other callers', () => {
     await call(`/api/api-keys/${k.id}`, { method: 'PATCH', auth: { token }, body: { allowed_from: ['smtp@example.com'] } });
     assert.deepEqual(emails(await senders({ key: k.key })), ['smtp@example.com']);
     await call(`/api/api-keys/${k.id}`, { method: 'PATCH', auth: { token }, body: { allowed_from: null } });
-    assert.equal(emails(await senders({ key: k.key })).length, 5);
+    assert.equal(emails(await senders({ key: k.key })).length, 4);
     await revokeKey(token, k.id);
     const res = await call('/api/senders', { auth: { key: k.key } });
     assert.equal(res.status, 401);

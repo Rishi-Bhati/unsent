@@ -63,7 +63,9 @@ export async function buildSenders(env: Env, identity: CallerIdentity | null): P
       daily_sent_today: p.last_reset_date === today ? p.daily_sent_count : 0,
     });
   }
-  const fallback = envFallbackSender(env);
+  // The env SMTP sender can only be chosen as `from` while no D1 provider is active
+  // (validateSenderAuthorization); after that it is only a silent failover path, so it is not listed.
+  const fallback = providers.length === 0 ? envFallbackSender(env) : null;
   if (fallback) {
     add(fallback.email, fallback.name, {
       id: null,
