@@ -299,7 +299,7 @@ msg.attach("invoice.pdf", pdf_bytes, "application/pdf")
 msg.send()
 ```
 
-Mapped: to/cc/bcc, the HTML and plain-text parts, attachments (tuples, MIME objects and file objects), `from_email`, and `fail_silently`. Per-message `extra_headers` `X-Unsent-Idempotency-Key` and `X-Unsent-Provider-Id` set the idempotency key and provider. After a successful send the `SendEmailResult` is on `message.unsent_result`. Errors propagate as `UnsentError` subclasses; configuration problems as Django's `ImproperlyConfigured`.
+Mapped: to/cc/bcc, the HTML and plain-text parts, attachments (tuples, MIME objects and file objects), `from_email`, and `fail_silently`. A single `reply_to` address is passed through as `reply_to` (several are ignored with a warning, since the API takes one). Per-message `extra_headers` `X-Unsent-Idempotency-Key` and `X-Unsent-Provider-Id` set the idempotency key and provider; the allowlisted `List-Unsubscribe`, `List-Unsubscribe-Post` and `List-Id` headers are forwarded as send `headers` (other `extra_headers` are ignored). After a successful send the `SendEmailResult` is on `message.unsent_result`. Errors propagate as `UnsentError` subclasses; configuration problems as Django's `ImproperlyConfigured`.
 
 Django 6.1+ `MAILERS` work too: `"OPTIONS": {"base_url": ..., "api_key": ..., "api_secret": ...}`.
 
