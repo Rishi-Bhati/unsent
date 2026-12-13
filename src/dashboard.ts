@@ -1858,6 +1858,525 @@ export function renderDashboard(): string {
       color: var(--status-failed);
       font-size: 10px;
     }
+
+    /* ── PRIORITY, METADATA & HEADERS ────────────────────────── */
+    :root, :root[data-theme="light"] { --status-warn: #d97706; }
+    :root[data-theme="dark"] { --status-warn: #f59e0b; }
+
+    .prio-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      letter-spacing: 0.02em;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      background: transparent;
+      vertical-align: middle;
+      white-space: nowrap;
+      line-height: 1.5;
+    }
+    .prio-high {
+      color: var(--status-failed);
+      background: rgba(220, 38, 38, 0.08);
+      border-color: rgba(220, 38, 38, 0.25);
+    }
+    .prio-bulk {
+      color: var(--status-staged);
+      background: rgba(79, 70, 229, 0.08);
+      border-color: rgba(79, 70, 229, 0.22);
+    }
+    .prio-normal { font-weight: 500; }
+
+    .meta-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      max-width: 220px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.5;
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .meta-chip .mk { color: var(--text-muted); }
+    button.meta-chip { cursor: pointer; }
+    button.meta-chip:hover { border-color: var(--border-hover); }
+    .detail-row .meta-chip { background: var(--bg-surface); }
+    .meta-chip-more {
+      font-size: 11px;
+      color: var(--text-muted);
+      align-self: center;
+    }
+
+    .filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 4px 0 8px;
+      border-radius: 13px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hover);
+      color: var(--text-primary);
+      max-width: 260px;
+    }
+    .filter-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .filter-chip button {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      font-size: 11px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .filter-chip button:hover { background: var(--border-subtle); color: var(--text-primary); }
+
+    .meta-filter-input {
+      width: 190px;
+      padding-left: 12px !important;
+      font-family: var(--font-mono) !important;
+      font-size: 12.5px !important;
+    }
+    .logs-filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 0 20px 12px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      margin-top: -1px;
+    }
+    .logs-filter-chips:empty { display: none; }
+
+    .drawer-section-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .kv-list {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .kv-row {
+      display: grid;
+      grid-template-columns: minmax(120px, 200px) 1fr;
+      gap: 12px;
+      padding: 7px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-row .k { color: var(--text-muted); word-break: break-all; }
+    .kv-row .v { color: var(--text-primary); word-break: break-all; }
+    @media (max-width: 640px) {
+      .kv-row { grid-template-columns: 1fr; gap: 2px; }
+    }
+
+    /* ── PROVIDER EVENTS TIMELINE ────────────────────────────── */
+    .event-timeline {
+      list-style: none;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 4px 0;
+    }
+    .event-item {
+      display: grid;
+      grid-template-columns: 14px 1fr auto;
+      gap: 10px;
+      align-items: baseline;
+      padding: 7px 12px;
+      font-size: 12.5px;
+    }
+    .event-item + .event-item { border-top: 1px solid var(--border-subtle); }
+    .event-dot { font-size: 9px; line-height: 1; }
+    .ev-delivered { color: var(--status-delivered); }
+    .ev-bounced { color: var(--status-failed); }
+    .ev-complained { color: var(--status-warn); }
+    .ev-other { color: var(--text-muted); }
+    .event-main { min-width: 0; }
+    .event-type { font-weight: 600; }
+    .event-sub {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+    .event-time {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    /* ── QUEUED BY PRIORITY (STAGED METRIC) ──────────────────── */
+    .prio-split {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .prio-split-bar {
+      display: flex;
+      height: 4px;
+      border-radius: 9999px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+    }
+    .prio-split-bar span { height: 100%; }
+    .prio-split-bar .s-high { background: var(--status-failed); }
+    .prio-split-bar .s-normal { background: var(--text-muted); opacity: 0.55; }
+    .prio-split-bar .s-bulk { background: var(--status-staged); }
+    .prio-split-legend {
+      display: flex;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      flex-wrap: wrap;
+    }
+    .prio-split-legend b { color: var(--text-primary); font-weight: 600; }
+    .prio-split-legend i {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: 1px;
+    }
+
+    /* ── INTEGRATIONS: KEYS & WEBHOOKS ───────────────────────── */
+    .card-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .card-header-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn-primary-sm {
+      background: var(--btn-primary-bg) !important;
+      color: var(--btn-primary-fg) !important;
+      border-color: transparent !important;
+    }
+    .btn-primary-sm:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-xs {
+      height: 28px !important;
+      font-size: 12px !important;
+      padding: 0 10px !important;
+    }
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .int-table td { cursor: default; }
+    .int-table tbody tr { cursor: default; }
+    .int-table .cell-sub {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .int-table .cell-time {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .url-cell {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      word-break: break-all;
+      max-width: 340px;
+    }
+    .root-row td { background: var(--bg-subtle); }
+    .root-row:hover td { background: var(--bg-subtle); }
+    .muted-note { font-size: 12px; color: var(--text-muted); }
+
+    .notice-box {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin: 16px 20px;
+      padding: 14px 16px;
+      background: var(--bg-subtle);
+      border: 1px dashed var(--border-hover);
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+    .notice-box b { color: var(--text-primary); }
+
+    .reveal-warning {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: rgba(217, 119, 6, 0.08);
+      border: 1px solid rgba(217, 119, 6, 0.3);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      line-height: 1.5;
+      margin-bottom: 16px;
+    }
+    .reveal-warning .rw-icon { color: var(--status-warn); font-weight: 700; }
+    .reveal-field { margin-bottom: 12px; }
+    .reveal-field .creds-label { display: block; margin-bottom: 6px; }
+    .reveal-value {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 8px 8px 8px 12px;
+    }
+    .reveal-value code {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-primary);
+      word-break: break-all;
+      user-select: all;
+    }
+
+    .addr-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 38px;
+      padding: 6px 8px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      align-items: center;
+      cursor: text;
+    }
+    .addr-chips:focus-within {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1px var(--border-focus);
+    }
+    .addr-chips input {
+      flex: 1;
+      min-width: 160px;
+      border: none !important;
+      background: transparent !important;
+      height: 26px !important;
+      padding: 0 4px !important;
+      box-shadow: none !important;
+      font-family: var(--font-mono) !important;
+      font-size: 13px !important;
+      outline: none;
+    }
+    .addr-chips .filter-chip { background: var(--bg-surface); }
+    .addr-suggest {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+      align-items: center;
+    }
+    .addr-suggest-btn {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 12px;
+      border: 1px dashed var(--border-hover);
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .addr-suggest-btn:hover { color: var(--text-primary); border-style: solid; }
+
+    .radio-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .radio-opt {
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .radio-opt:has(input:checked) {
+      border-color: var(--border-focus);
+      background: var(--bg-subtle);
+    }
+    .radio-opt input { margin-top: 3px; accent-color: var(--border-focus); }
+    .radio-opt small {
+      display: block;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      margin-top: 1px;
+    }
+    .form-control .radio-opt input { height: auto; padding: 0; }
+
+    .check-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 6px;
+    }
+    .check-opt {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      cursor: pointer;
+      color: var(--text-primary);
+    }
+    .check-opt:has(input:checked) { border-color: var(--border-hover); background: var(--bg-subtle); }
+    .form-control .check-opt input { height: auto; padding: 0; accent-color: var(--border-focus); }
+    .field-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 6px;
+      line-height: 1.45;
+    }
+
+    .result-banner {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      line-height: 1.45;
+    }
+    .result-banner.ok {
+      background: rgba(5, 150, 105, 0.08);
+      border: 1px solid rgba(5, 150, 105, 0.3);
+    }
+    .result-banner.bad {
+      background: rgba(220, 38, 38, 0.08);
+      border: 1px solid rgba(220, 38, 38, 0.28);
+    }
+    .result-banner .rb-mark { font-weight: 700; }
+    .result-banner.ok .rb-mark { color: var(--status-delivered); }
+    .result-banner.bad .rb-mark { color: var(--status-failed); }
+
+    .webhook-sig {
+      border-top: 1px solid var(--border-subtle);
+      padding: 4px 20px 6px;
+    }
+    .webhook-sig .code-panel { margin: 8px 0 14px; }
+
+    .prov-section {
+      margin: 6px 0 16px;
+      padding: 14px 14px 2px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+    }
+    .prov-section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 2px;
+    }
+    .prov-section-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin-bottom: 12px;
+    }
+    .set-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--status-delivered);
+      margin-left: 6px;
+    }
+
+    .method-patch {
+      background: rgba(217, 119, 6, 0.1);
+      color: var(--status-warn);
+      border: 1px solid rgba(217, 119, 6, 0.25);
+    }
+
+    .modal-card.wide { max-width: 760px; }
+
+    /* ── SMALL SCREENS ───────────────────────────────────────── */
+    @media (max-width: 860px) {
+      .nav-inner {
+        height: auto;
+        flex-wrap: wrap;
+        padding: 10px 16px;
+        gap: 10px;
+      }
+      .nav-tabs {
+        order: 3;
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .nav-tabs::-webkit-scrollbar { display: none; }
+      .nav-tab { white-space: nowrap; flex-shrink: 0; }
+      .runtime-badge { display: none; }
+      .dashboard-shell { padding: 20px 12px 60px; }
+      .search-box-wrapper { width: 100%; }
+      .meta-filter-input { width: 100%; }
+      .card-header { flex-wrap: wrap; gap: 10px; }
+      .notice-box { margin: 12px; }
+      .webhook-sig { padding: 4px 14px 6px; }
+    }
+    @media (max-width: 560px) {
+      .form-grid { grid-template-columns: 1fr; gap: 0; }
+      .modal-overlay { padding: 10px; }
+      .modal-body { padding: 16px; }
+      .header-actions .btn-subtle span { display: none; }
+    }
   </style>
 </head>
 <body>
@@ -1907,6 +2426,7 @@ export function renderDashboard(): string {
       <button class="nav-tab active" onclick="switchView('v-dash')" id="tab-dash">Dashboard</button>
       <button class="nav-tab" onclick="switchView('v-prov')" id="tab-prov">Providers</button>
       <button class="nav-tab" onclick="switchView('v-logs')" id="tab-logs">Logs</button>
+      <button class="nav-tab" onclick="switchView('v-int')" id="tab-int">Keys &amp; Webhooks</button>
       <button class="nav-tab" onclick="switchView('v-docs')" id="tab-docs">API Docs</button>
     </nav>
 
@@ -1938,7 +2458,8 @@ export function renderDashboard(): string {
         <div class="metric-card">
           <div class="metric-title">Staged</div>
           <div class="metric-number" id="count-staged">0</div>
-          <div class="metric-caption">Holding (awaiting dispatch)</div>
+          <div class="metric-caption" id="staged-caption">Holding (awaiting dispatch)</div>
+          <div class="prio-split" id="staged-prio" style="display:none" title="Queued emails by priority"></div>
         </div>
         <div class="metric-card">
           <div class="metric-title">In Transit</div>
@@ -2112,10 +2633,20 @@ export function renderDashboard(): string {
                 <option value="failed">Failed</option>
               </select>
             </div>
+            <div style="min-width:140px;">
+              <select id="lf-prio" onchange="applyLogsFilter()">
+                <option value="">All Priorities</option>
+                <option value="high">High</option>
+                <option value="normal">Normal</option>
+                <option value="bulk">Bulk</option>
+              </select>
+            </div>
+            <input class="toolbar-search-input meta-filter-input" type="text" id="lf-meta" placeholder="metadata key=value" title="Filter by metadata: type key=value and press Enter (up to 5, all must match)" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter'){event.preventDefault();addMetaFilterFromInput();}" />
             <button class="btn-subtle" id="btn-lf-apply" onclick="applyLogsFilter(this)">Filter</button>
             <button class="btn-subtle" id="btn-lf-reset" onclick="resetLogsFilter()" style="display:none;">Clear</button>
           </div>
         </div>
+        <div class="logs-filter-chips" id="lf-meta-chips"></div>
         <div class="table-container">
           <table>
             <thead>
@@ -2148,6 +2679,82 @@ export function renderDashboard(): string {
             <button class="btn-subtle" id="btn-next" onclick="nextLogs()" disabled>Next</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- ── VIEW: KEYS & WEBHOOKS ────────────────────────────────── -->
+    <div id="v-int" class="view">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">API Keys</h2>
+            <p class="card-sub">One key per app or instance. A key can be limited to some sender addresses and only sees the emails it sent.</p>
+          </div>
+          <div class="card-header-actions">
+            <button class="btn-subtle" onclick="fetchApiKeys(this)">Refresh</button>
+            <button class="btn-subtle btn-primary-sm" id="btn-new-key" onclick="openKeyModal()">+ New Key</button>
+          </div>
+        </div>
+        <div class="table-container">
+          <table class="int-table">
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Key</th>
+                <th>Allowed Senders</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Last Used</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="keys-body">
+              <tr><td colspan="7"><div class="empty-state">Loading…</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Status Webhooks</h2>
+            <p class="card-sub">Unsent POSTs signed events to these URLs when an email is sent, fails, bounces, gets a complaint or is delivered.</p>
+          </div>
+          <div class="card-header-actions">
+            <button class="btn-subtle" onclick="fetchWebhooks(this)">Refresh</button>
+            <button class="btn-subtle btn-primary-sm" id="btn-new-wh" onclick="openWebhookModal()">+ Add Endpoint</button>
+          </div>
+        </div>
+        <div id="wh-unsupported" class="notice-box" style="display:none">
+          <span style="font-size:18px;line-height:1;">⚠</span>
+          <div><b>Webhooks need a newer server.</b> This Unsent deployment does not offer <code class="mono">/api/webhooks</code> yet. Deploy the latest version and run its database migrations, then refresh.</div>
+        </div>
+        <div class="table-container" id="wh-table-wrap">
+          <table class="int-table">
+            <thead>
+              <tr>
+                <th>Endpoint</th>
+                <th>Events</th>
+                <th>Scope</th>
+                <th>Status</th>
+                <th>Last Delivery</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="wh-body">
+              <tr><td colspan="6"><div class="empty-state">Loading…</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="docs-details webhook-sig" id="wh-sig-help">
+          <summary>How to verify a delivery (Unsent-Signature)</summary>
+          <p class="docs-sub">Every delivery carries <code class="mono">Unsent-Webhook-Id</code>, <code class="mono">Unsent-Webhook-Timestamp</code> (Unix seconds) and <code class="mono">Unsent-Signature: v1=&lt;hex&gt;</code>. The signature is HMAC-SHA256 over <code class="mono">id.timestamp.rawBody</code>, keyed with the whole secret (including <code class="mono">whsec_</code>). During a secret rotation the header holds two signatures separated by a space; accept the request if any of them matches. Reject timestamps more than 5 minutes off and ignore ids you have already processed.</p>
+          <div class="code-panel">
+            <div class="code-panel-header"><span>verify.js (Node.js)</span><div class="code-panel-actions"><button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div></div>
+            <pre><code id="wh-verify-snippet"></code></pre>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -2289,6 +2896,42 @@ export function renderDashboard(): string {
             <label id="pf-apikey-label">API Key *</label>
             <input class="mono" type="password" id="pf-apikey" placeholder="••••••••" autocomplete="new-password">
           </div>
+          <div class="prov-section" id="cfg-events">
+            <div class="prov-section-title">Bounce &amp; complaint events <span style="font-weight:400;color:var(--text-muted)">(optional)</span></div>
+            <div class="prov-section-sub" id="pf-ev-hint">Point this provider's event webhook at Unsent so bounces, complaints and deliveries show up on each email and are forwarded to your status webhooks.</div>
+            <div class="form-control" id="pf-ev-url-group" style="display:none">
+              <label>Inbound URL (paste into the provider)</label>
+              <div class="creds-input-row">
+                <input type="text" class="creds-input mono" id="pf-ev-url" readonly style="padding-right:64px;">
+                <div class="creds-actions"><button type="button" class="creds-btn" onclick="copyCredValue(document.getElementById('pf-ev-url').value, this)">Copy</button></div>
+              </div>
+            </div>
+            <div class="form-control" id="pf-ev-url-pending" style="display:none">
+              <div class="field-hint" style="margin-top:0">Save the provider first; the inbound URL uses its ID.</div>
+            </div>
+            <div class="form-control" data-ev="resend">
+              <label>Signing secret <span class="set-pill" id="pf-ev-set-webhook_secret"></span></label>
+              <input class="mono" type="password" id="pf-ev-webhook_secret" placeholder="whsec_…" autocomplete="new-password" spellcheck="false">
+            </div>
+            <div class="form-control" data-ev="sendgrid">
+              <label>Verification public key <span class="set-pill" id="pf-ev-set-webhook_public_key"></span></label>
+              <input class="mono" type="password" id="pf-ev-webhook_public_key" placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" autocomplete="new-password" spellcheck="false">
+            </div>
+            <div class="form-control" data-ev="mailgun">
+              <label>HTTP webhook signing key <span class="set-pill" id="pf-ev-set-webhook_signing_key"></span></label>
+              <input class="mono" type="password" id="pf-ev-webhook_signing_key" placeholder="••••••••" autocomplete="new-password" spellcheck="false">
+            </div>
+            <div class="form-grid" data-ev="postmark">
+              <div class="form-control">
+                <label>Basic auth username <span class="set-pill" id="pf-ev-set-webhook_username"></span></label>
+                <input class="mono" type="text" id="pf-ev-webhook_username" placeholder="unsent" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="form-control">
+                <label>Basic auth password <span class="set-pill" id="pf-ev-set-webhook_password"></span></label>
+                <input class="mono" type="password" id="pf-ev-webhook_password" placeholder="••••••••" autocomplete="new-password">
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="form-grid">
@@ -2354,6 +2997,119 @@ export function renderDashboard(): string {
           <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="tp-btn">Send Test Email</button>
         </div>
       </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── MODAL: CREATE / EDIT API KEY ───────────────────────────── -->
+<div class="modal-overlay" id="key-modal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 class="modal-title" id="key-modal-title">New API Key</h3>
+      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('key-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form onsubmit="saveApiKey(event)">
+        <input type="hidden" id="kf-id">
+        <div class="form-control">
+          <label>Label *</label>
+          <input type="text" id="kf-label" maxlength="100" placeholder="e.g. Bydel production" required autocomplete="off">
+        </div>
+        <div class="form-control">
+          <label>Allowed sender addresses</label>
+          <div class="radio-row">
+            <label class="radio-opt"><input type="radio" name="kf-scope" value="any" checked onchange="onKeyScopeChange()"><span>Any sender<small>Every active provider address</small></span></label>
+            <label class="radio-opt"><input type="radio" name="kf-scope" value="list" onchange="onKeyScopeChange()"><span>Only these addresses<small>Sends from other addresses get 403</small></span></label>
+          </div>
+          <div id="kf-addr-wrap" style="display:none">
+            <div class="addr-chips" id="kf-addr-chips" onclick="document.getElementById('kf-addr-input').focus()">
+              <input type="text" id="kf-addr-input" list="kf-addr-datalist" placeholder="news@example.com" autocomplete="off" spellcheck="false" onkeydown="onAddrKey(event)" onblur="addAddrFromInput(true)">
+            </div>
+            <datalist id="kf-addr-datalist"></datalist>
+            <div class="addr-suggest" id="kf-addr-suggest"></div>
+            <div class="field-hint">Press Enter or comma to add. The first address is used when a send omits <code class="mono">from</code>.</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-subtle" onclick="closeModal('key-modal')">Cancel</button>
+          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="kf-save-btn">Create Key</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── MODAL: CREATE / EDIT WEBHOOK ───────────────────────────── -->
+<div class="modal-overlay" id="wh-modal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 class="modal-title" id="wh-modal-title">Add Webhook Endpoint</h3>
+      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('wh-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form onsubmit="saveWebhook(event)">
+        <input type="hidden" id="wf-id">
+        <div class="form-control">
+          <label>Endpoint URL *</label>
+          <input class="mono" type="url" id="wf-url" placeholder="https://app.example.com/webhooks/unsent" required autocomplete="off" spellcheck="false">
+          <div class="field-hint">Must be <code class="mono">https://</code> on a public host.</div>
+        </div>
+        <div class="form-control">
+          <label>Events</label>
+          <div class="check-grid" id="wf-events"></div>
+          <div class="field-hint">Leave all checked to receive every event type.</div>
+        </div>
+        <div class="form-control">
+          <label>Scope</label>
+          <select id="wf-scope"></select>
+          <div class="field-hint">Limit events to emails sent with one API key.</div>
+        </div>
+        <div class="form-control">
+          <label>Description</label>
+          <input type="text" id="wf-desc" maxlength="200" placeholder="Optional note" autocomplete="off">
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-subtle" onclick="closeModal('wh-modal')">Cancel</button>
+          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="wf-save-btn">Add Endpoint</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
+<div class="modal-overlay" id="whd-modal">
+  <div class="modal-card wide">
+    <div class="modal-header">
+      <div style="min-width:0;">
+        <h3 class="modal-title">Recent Deliveries</h3>
+        <div class="cell-sub mono" id="whd-url" style="font-size:11.5px;color:var(--text-muted);word-break:break-all;"></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="btn-subtle btn-xs" id="whd-refresh" onclick="loadDeliveries()">Refresh</button>
+        <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('whd-modal')">✕</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div id="whd-result"></div>
+      <div id="whd-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── MODAL: SHOW-ONCE SECRET REVEAL ─────────────────────────── -->
+<div class="modal-overlay" id="reveal-modal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 class="modal-title" id="reveal-title">Copy your secret</h3>
+    </div>
+    <div class="modal-body">
+      <div class="reveal-warning"><span class="rw-icon">!</span><div id="reveal-warning-text">This is the only time the secret is shown. Store it now; Unsent keeps only an encrypted copy and cannot show it again.</div></div>
+      <div id="reveal-fields"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-subtle" id="reveal-copy-all">Copy all</button>
+        <button type="button" class="btn-action-primary" style="width:auto;padding:0 18px;" onclick="closeReveal()">I have saved it</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2444,7 +3200,11 @@ async function api(path, opts = {}) {
     }
   }
   const ct = res.headers.get('content-type') || '';
-  if (ct.includes('application/json')) return res.json();
+  if (ct.includes('application/json')) {
+    const data = await res.json();
+    if (data && typeof data === 'object') Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
+    return data;
+  }
   return { _status: res.status, _text: await res.text() };
 }
 
@@ -2752,6 +3512,7 @@ async function doAuth() {
     fetchDash();
     fetchProviders();
     fetchKeys();
+    fetchApiKeys(null, true);
     fetchLogs();
   } catch (e) {
     errEl.textContent = 'Connection error: ' + e.message;
@@ -2781,6 +3542,7 @@ const VIEW_SLUGS = {
   'v-dash': 'dashboard',
   'v-prov': 'providers',
   'v-logs': 'logs',
+  'v-int': 'integrations',
   'v-docs': 'docs'
 };
 
@@ -2791,6 +3553,10 @@ const SLUG_TO_VIEW = {
   'providers': 'v-prov',
   'logs': 'v-logs',
   'log': 'v-logs',
+  'integrations': 'v-int',
+  'keys': 'v-int',
+  'api-keys': 'v-int',
+  'webhooks': 'v-int',
   'docs': 'v-docs',
   'doc': 'v-docs',
   'api': 'v-docs',
@@ -2866,7 +3632,7 @@ function switchView(id, updateHistory) {
   document.querySelectorAll('.nav-tab').forEach(function(t) { t.classList.remove('active'); });
   document.getElementById(id).classList.add('active');
 
-  const m = { 'v-dash': 'tab-dash', 'v-prov': 'tab-prov', 'v-logs': 'tab-logs', 'v-docs': 'tab-docs' };
+  const m = { 'v-dash': 'tab-dash', 'v-prov': 'tab-prov', 'v-logs': 'tab-logs', 'v-int': 'tab-int', 'v-docs': 'tab-docs' };
   if (m[id] && document.getElementById(m[id])) {
     document.getElementById(m[id]).classList.add('active');
   }
@@ -2898,6 +3664,8 @@ function switchView(id, updateHistory) {
     if (hasAuth) fetchLogs();
   } else if (id === 'v-prov') {
     if (hasAuth) fetchProviders();
+  } else if (id === 'v-int') {
+    if (hasAuth) fetchIntegrations();
   } else if (id === 'v-docs') {
     renderCredentialsCard();
     renderDocCodeSnippets();
@@ -2915,6 +3683,7 @@ async function fetchDash(btn) {
     document.getElementById('count-transit').textContent = st.sending ?? '0';
     document.getElementById('count-sent').textContent = st.sent ?? '0';
     document.getElementById('count-failed').textContent = st.failed ?? '0';
+    renderQueuedByPriority(st.queued_by_priority);
     const tb = document.getElementById('dash-emails');
     const emails = em.emails || [];
     if (!emails.length) {
@@ -3112,6 +3881,7 @@ function onTypeChange() {
   if (label) {
     label.textContent = t === 'postmark' ? 'Server Token *' : 'API Key *';
   }
+  syncProviderEventFields(t);
 }
 
 function openAddProv() {
@@ -3120,6 +3890,7 @@ function openAddProv() {
   document.getElementById('prov-form').reset();
   document.getElementById('pf-id').disabled = false;
   document.getElementById('pf-routing-policy').value = 'priority';
+  resetProviderEventFields(null, null);
   onRoutingPolicyChange();
   onTypeChange();
   initCustomSelect('pf-type');
@@ -3143,6 +3914,7 @@ function openEditProv(id) {
   document.getElementById('pf-routing-policy').value = p.routing_policy || 'priority';
   document.getElementById('pf-prio').value = p.priority || 1;
   document.getElementById('pf-limit').value = p.daily_limit || 0;
+  resetProviderEventFields(p.credentials, p.id);
   onRoutingPolicyChange();
   onTypeChange();
   initCustomSelect('pf-type');
@@ -3203,6 +3975,8 @@ async function saveProv(ev) {
       api_key: document.getElementById('pf-apikey').value.trim() || (isEdit ? '••••••••' : ''),
     };
   }
+
+  if (type !== 'smtp') collectProviderEventFields(type, creds);
 
   const payload = {
     name: document.getElementById('pf-name').value.trim(),
@@ -3294,16 +4068,28 @@ async function fetchLogs(btn) {
   if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
   const rawQ = document.getElementById('lf-q').value.trim();
   const rawSt = document.getElementById('lf-status').value;
+  const rawPrio = document.getElementById('lf-prio').value;
   const q = encodeURIComponent(rawQ);
   const st = encodeURIComponent(rawSt);
 
   const resetBtn = document.getElementById('btn-lf-reset');
-  if (resetBtn) resetBtn.style.display = (rawQ || rawSt) ? '' : 'none';
+  if (resetBtn) resetBtn.style.display = (rawQ || rawSt || rawPrio || logsMetaFilters.length) ? '' : 'none';
 
   const offset = logsPage * logsPerPage;
-  const url = '/api/logs?offset=' + offset + '&limit=' + logsPerPage + (q ? '&q=' + q : '') + (st ? '&status=' + st : '');
+  const url = '/api/logs?offset=' + offset + '&limit=' + logsPerPage + (q ? '&q=' + q : '') + (st ? '&status=' + st : '')
+    + (rawPrio ? '&priority=' + encodeURIComponent(rawPrio) : '')
+    + logsMetaFilters.map(f => '&' + encodeURIComponent('metadata.' + f.key) + '=' + encodeURIComponent(f.value)).join('');
   try {
     const r = await api(url);
+    if (r.error) {
+      toast('Filter rejected: ' + r.error, false);
+      currentLogsCache = [];
+      renderLogs([]);
+      document.getElementById('pag-info').textContent = 'No logs found';
+      document.getElementById('btn-prev').disabled = true;
+      document.getElementById('btn-next').disabled = true;
+      return;
+    }
     const emails = r.emails || [];
     logsTotal = r.total || emails.length;
     currentLogsCache = emails;
@@ -3334,6 +4120,11 @@ function resetLogsFilter() {
   document.getElementById('lf-q').value = '';
   document.getElementById('lf-status').value = '';
   syncCustomSelect('lf-status');
+  document.getElementById('lf-prio').value = '';
+  syncCustomSelect('lf-prio');
+  document.getElementById('lf-meta').value = '';
+  logsMetaFilters = [];
+  renderMetaFilterChips();
   const resetBtn = document.getElementById('btn-lf-reset');
   if (resetBtn) resetBtn.style.display = 'none';
   logsPage = 0;
@@ -3375,6 +4166,7 @@ function renderLogRow(e, pfx, cols) {
   const previewSrcdoc = buildEmailPreviewSrcdoc(rawPayload, hasHtmlBody);
   const attachments = Array.isArray(e.attachments) ? e.attachments : [];
   const attachCount = attachments.length;
+  logEmailCache[String(e.id)] = e;
 
   // Build attachments panel HTML
   let attachHtml = '';
@@ -3407,7 +4199,7 @@ function renderLogRow(e, pfx, cols) {
   return '<tr onclick="toggleDetail(\\'' + esc(e.id) + '\\',\\'' + pfx + '\\')">'
     + '<td style="text-align:center"><span class="caret-btn" id="caret-' + bid + '">▶</span></td>'
     + '<td class="mono" style="font-size:13px;font-weight:500">' + esc(to) + '</td>'
-    + '<td>' + esc(e.subject || '(no subject)') + attBadge + '</td>'
+    + '<td>' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(e.subject || '(no subject)') + attBadge + metaChips(e.metadata, 3, true) + '</td>'
     + '<td>' + sbadge(e.status) + '</td>'
     + '<td>' + tbadge(e.provider_used || 'auto') + '</td>'
     + (cols === 7 ? '<td class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</td>' : '')
@@ -3439,7 +4231,9 @@ function renderLogRow(e, pfx, cols) {
           + '<div class="meta-k">Attempts</div>'
           + '<div class="meta-v">' + (e.attempts || 0) + ' / 5</div>'
         + '</div>'
+        + drawerExtraCards(e)
       + '</div>'
+      + drawerExtraSections(e, bid)
       + (e.error_message || e.error
           ? '<div style="background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.25);border-radius:6px;padding:10px 14px;color:var(--status-failed);font-family:var(--font-mono);font-size:12px;"><b>Error:</b> ' + esc(e.error_message || e.error) + '</div>'
           : '')
@@ -3583,6 +4377,7 @@ function toggleDetail(id, pfx = '') {
   const opening = dr.style.display === 'none';
   dr.style.display = opening ? '' : 'none';
   if (cr) cr.classList.toggle('rotated', opening);
+  if (opening) loadDrawerEvents(id, bid);
 }
 
 // ── Export CSV & JSONL ─────────────────────────────────────
@@ -3596,7 +4391,7 @@ function sanitizeCsvCell(val) {
 
 function exportCsv(emails) {
   if (!emails || !emails.length) { toast('No logs available to export', false); return; }
-  const headers = ['ID', 'Date', 'Status', 'Recipient', 'Subject', 'Provider', 'From', 'Attempts', 'Error'];
+  const headers = ['ID', 'Date', 'Status', 'Recipient', 'Subject', 'Provider', 'From', 'Attempts', 'Error', 'Priority', 'Metadata', 'API Key'];
   const headerRow = headers.map(sanitizeCsvCell).join(',');
   const rows = emails.map(e => {
     const to = Array.isArray(e.to) ? e.to.join(', ') : (e.to || '');
@@ -3609,7 +4404,10 @@ function exportCsv(emails) {
       sanitizeCsvCell(e.provider_used || ''),
       sanitizeCsvCell(e.from_email || ''),
       sanitizeCsvCell(e.attempts || 0),
-      sanitizeCsvCell(e.error_message || e.error || '')
+      sanitizeCsvCell(e.error_message || e.error || ''),
+      sanitizeCsvCell(e.priority || 'normal'),
+      sanitizeCsvCell(e.metadata && Object.keys(e.metadata).length ? e.metadata : ''),
+      sanitizeCsvCell(e.api_key_id || '')
     ].join(',');
   });
   const newline = String.fromCharCode(13, 10);
@@ -5217,8 +6015,27 @@ function renderApiReference() {
         ['from', 'string | {email, name}', opt, 'Shorthand for the two fields above.'],
         ['provider_id', 'string', opt, 'Send through this provider only (no failover). Alias: <code>provider</code>.'],
         ['attachments', 'object[]', opt, 'Up to 20 items of <code>{ filename, content, mimeType? }</code>. <code>content</code> is base64.'],
-        ['idempotency_key', 'string', opt, '1-255 printable ASCII characters, no spaces. Retry-safe: the same key with the same email within 24 hours (the default; the server operator can change it) returns the original email. In signed and full mode, send it in the body, not in a header.']
+        ['idempotency_key', 'string', opt, '1-255 printable ASCII characters, no spaces. Retry-safe: the same key with the same email within 24 hours (the default; the server operator can change it) returns the original email. In signed and full mode, send it in the body, not in a header.'],
+        ['reply_to', 'string', opt, 'One bare address for the Reply-To header.'],
+        ['headers', 'object', opt, 'Extra headers. Allowed names: <code>List-Unsubscribe</code> (one or more <code>&lt;https:…&gt;</code> / <code>&lt;mailto:…&gt;</code>), <code>List-Unsubscribe-Post</code> (exactly <code>List-Unsubscribe=One-Click</code>, needs an https List-Unsubscribe) and <code>List-Id</code> (ends in <code>&lt;list-id&gt;</code>). Other names return <code>header_not_allowed</code>.'],
+        ['priority', 'string', opt, '<code>high</code>, <code>normal</code> (default) or <code>bulk</code>. The queue always sends high first, then normal, then bulk.'],
+        ['metadata', 'object', opt, 'Up to 20 string values, keys <code>A-Z a-z 0-9 _ . -</code> (max 40 chars), values max 256 chars. Returned on the email and in webhooks, and filterable in <code>GET /api/emails</code>.']
       ]) +
+      '<div class="code-panel"><div class="code-panel-header"><span>Example body with the optional fields</span></div><pre><code>' + esc([
+        '{',
+        '  "to": "user@example.org",',
+        '  "subject": "Confirm your subscription",',
+        '  "html": "<p>Click to confirm</p>",',
+        '  "reply_to": "support@example.com",',
+        '  "headers": {',
+        '    "List-Unsubscribe": "<https://example.com/u/abc>, <mailto:unsub@example.com>",',
+        '    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"',
+        '  },',
+        '  "priority": "high",',
+        '  "metadata": { "project": "acme", "category": "confirm" },',
+        '  "idempotency_key": "acme:confirm:42"',
+        '}'
+      ].join(NL)) + '</code></pre></div>' +
 
       '<div class="docs-h">Headers</div>' +
       docTable(['Header', 'api-key-only', 'signed', 'full'], [
@@ -5245,7 +6062,8 @@ function renderApiReference() {
       docTable(['Status', 'Meaning'], [
         ['200', 'Idempotent replay: same key and same email within 24 hours (default). Returns the original <code>id</code> with <code>"idempotent_replay": true</code> and header <code>Idempotent-Replayed: true</code>. No second email is queued.'],
         ['202', 'Queued. Body: <code>{ "success": true, "id": 142, "status": "queued", "idempotency_key": "order-142-receipt", "idempotent_replay": false, "targetProvider": "..." }</code>'],
-        ['400', '<code>validation_error</code>, <code>invalid_json</code>, <code>invalid_idempotency_key</code> (empty or malformed key, or a header-only key in signed or full mode), <code>unauthorized_sender</code>, or <code>bad_request</code>.'],
+        ['400', '<code>validation_error</code>, <code>invalid_json</code>, <code>invalid_idempotency_key</code> (empty or malformed key, or a header-only key in signed or full mode), <code>unauthorized_sender</code>, <code>invalid_reply_to</code>, <code>invalid_headers</code>, <code>header_not_allowed</code>, <code>invalid_header_value</code>, <code>invalid_priority</code>, <code>invalid_metadata</code>, or <code>bad_request</code>. <code>field</code> names the offending field where useful.'],
+        ['403', '<code>sender_not_allowed</code>: the API key is limited to other sender addresses. <code>reason</code> names the address.'],
         ['401', 'Authentication failed. Codes include <code>invalid_api_key</code>, <code>timestamp_skew</code>, <code>invalid_nonce</code>, <code>missing_signature</code>, <code>invalid_signature</code> and <code>nonce_reused</code>. See <code>reason</code>.'],
         ['409', '<code>idempotency_key_conflict</code>: this key was already used with a different email. Use a new key for the new email.'],
         ['413', '<code>payload_too_large</code>. <code>html</code> and <code>text</code> max 900,000 characters each, and the stored email (body + base64 attachments) max about 1.9 MB.'],
@@ -5268,6 +6086,9 @@ function renderApiReference() {
         ['401', '<code>invalid_signature</code>', 'The signature does not match the request.'],
         ['401', '<code>nonce_reused</code>', 'X-Nonce was already used. Generate a new one.'],
         ['401', '<code>unauthorized</code>', 'Authentication failed for another reason.'],
+        ['400', '<code>invalid_reply_to</code>, <code>invalid_headers</code>, <code>header_not_allowed</code>, <code>invalid_header_value</code>', 'Bad <code>reply_to</code> or <code>headers</code>. See <code>field</code>.'],
+        ['400', '<code>invalid_priority</code>, <code>invalid_metadata</code>', 'Bad <code>priority</code> or <code>metadata</code>.'],
+        ['403', '<code>sender_not_allowed</code>', 'This API key may not send from that address or provider.'],
         ['403', '<code>forbidden</code>', 'Requires an admin dashboard session.'],
         ['404', '<code>not_found</code>', 'Unknown route or email.'],
         ['409', '<code>idempotency_key_conflict</code>', 'The key was already used with a different email.'],
@@ -5290,8 +6111,15 @@ function renderApiReference() {
       '<p class="docs-sub">The GET endpoints need only the <code>X-API-Key</code> header. No signing. <code>DELETE</code> requires an admin dashboard session, so an API key alone returns <code>403 forbidden</code>.</p>' +
       docEndpoint('GET', '/api/emails/:id', 'One email, including attachment content and <code>idempotency_key</code>') +
       docEndpoint('DELETE', '/api/emails/:id', 'Delete an email record. Requires an admin dashboard session.') +
-      docEndpoint('GET', '/api/status', 'Counts by status') +
-      '<div class="code-panel"><pre><code>' + ['{ "queued": 0, "sending": 0, "sent": 284, "failed": 2 }'].join(NL) + '</code></pre></div>' +
+      docEndpoint('GET', '/api/status', 'Counts by status, plus the queue by priority. Always global, for every key.') +
+      '<div class="code-panel"><pre><code>' + ['{ "queued": 120, "sending": 1, "sent": 284, "failed": 2,', '  "queued_by_priority": { "high": 0, "normal": 20, "bulk": 100 } }'].join(NL) + '</code></pre></div>' +
+      docEndpoint('GET', '/api/senders', 'The from addresses this key may send from right now, grouped by address, with their providers and <code>default_sender</code>. Never includes credentials.') +
+      '<div class="code-panel"><pre><code>' + esc([
+        '{ "senders": [ { "email": "news@example.com", "name": "Example News", "requires_provider_id": false,',
+        '                 "providers": [ { "id": "prov_abc123", "name": "Resend main", "type": "resend", ... } ] } ],',
+        '  "default_sender": "news@example.com",',
+        '  "api_key": { "id": "key_1a2b3c4d", "label": "Bydel prod", "restricted": true } }'
+      ].join(NL)) + '</code></pre></div>' +
       docEndpoint('GET', '/api/logs', 'List emails. Each item includes <code>idempotency_key</code>. Attachments are listed as <code>{ filename, mimeType, size }</code> without content.') +
       docTable(['Query', 'Default', 'Notes'], [
         ['limit', '100', '1–200'],
@@ -5299,9 +6127,812 @@ function renderApiReference() {
         ['status', '—', '<code>queued</code>, <code>sending</code>, <code>sent</code>, <code>failed</code>'],
         ['q', '—', 'Search in subject, recipients, sender, provider, body and error. Alias: <code>search</code>.'],
         ['from, to', '—', 'Date range, <code>YYYY-MM-DD</code>'],
-        ['sort', 'updated_at_desc', '<code>updated_at_asc</code>, <code>created_at_desc</code>, <code>created_at_asc</code>, <code>attempts_desc</code>']
+        ['sort', 'updated_at_desc', '<code>updated_at_asc</code>, <code>created_at_desc</code>, <code>created_at_asc</code>, <code>attempts_desc</code>'],
+        ['priority', '—', '<code>high</code>, <code>normal</code>, <code>bulk</code>'],
+        ['metadata.&lt;key&gt;', '—', 'Exact, case-sensitive match, e.g. <code>metadata.project=acme</code>. Up to 5, all must match.']
       ]) +
+      '<p class="docs-sub">A managed API key only sees the emails it sent. Each email has <code>priority</code>, <code>metadata</code>, <code>reply_to</code>, <code>headers</code>, <code>api_key_id</code> and, on newer servers, <code>provider_message_id</code>; the detail adds <code>events</code> (bounces, complaints, deliveries reported by the provider).</p>' +
+    '</section>' +
+
+    '<section class="docs-ref-section">' +
+      '<div class="docs-h" style="margin-top:0;">Status webhooks</div>' +
+      '<p class="docs-sub">Add endpoints under <a href="javascript:void(0)" data-view="v-int" onclick="switchView(this.dataset.view)">Keys &amp; Webhooks</a>. Unsent POSTs JSON events to them, retrying failures for about a day (1 min, 5 min, 30 min, 2 h, 6 h, 12 h). Any 2xx counts as delivered; redirects are not followed. Order is not guaranteed, so use <code>created_at</code> and <code>data.status</code>.</p>' +
+      docTable(['Event', 'When'], [
+        ['email.sent', 'A provider accepted the email.'],
+        ['email.failed', 'Final failure, after the last retry or a permanent error. <code>data.error</code> has the summary.'],
+        ['email.bounced', 'The provider reported a bounce. <code>data.event</code> has <code>kind</code> (hard, soft, unknown), <code>recipient</code> and <code>reason</code>.'],
+        ['email.complained', 'The recipient marked it as spam.'],
+        ['email.delivered', 'The provider reported delivery (where available).'],
+        ['webhook.test', 'Sent by the dashboard "Send test" button.']
+      ]) +
+      '<div class="code-panel"><div class="code-panel-header"><span>Payload</span></div><pre><code>' + esc([
+        '{ "id": "evt_9f2c…", "type": "email.bounced", "created_at": 1765700000000,',
+        '  "data": { "email_id": 123, "status": "sent", "idempotency_key": "acme:confirm:42",',
+        '            "metadata": { "project": "acme" }, "api_key_id": "key_1a2b3c4d",',
+        '            "to": ["user@example.org"], "from": "news@example.com", "subject": "…",',
+        '            "priority": "high", "attempts": 1, "provider": { "id": "…", "name": "…", "type": "resend" },',
+        '            "provider_message_id": "4ef9…", "error": null,',
+        '            "event": { "kind": "hard", "recipient": "user@example.org", "reason": "…", "provider_event": "email.bounced", "occurred_at": 1765700000000 } } }'
+      ].join(NL)) + '</code></pre></div>' +
+      '<p class="docs-sub">Headers: <code>Unsent-Webhook-Id</code> (same on every retry), <code>Unsent-Webhook-Timestamp</code> (Unix seconds) and <code>Unsent-Signature: v1=&lt;hex&gt;</code>, the HMAC-SHA256 of <code>id + "." + timestamp + "." + rawBody</code> with the full secret as key. During a rotation two signatures are sent, separated by a space; accept any match. Reject timestamps more than 300 s off and de-duplicate on the id.</p>' +
+      '<div class="code-panel"><div class="code-panel-header"><span>verify.js (Node.js)</span><div class="code-panel-actions"><button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div></div><pre><code>' + esc(WEBHOOK_VERIFY_SNIPPET) + '</code></pre></div>' +
+      '<p class="docs-sub">Provider events: point the event webhook of each provider at <code>' + esc(window.location.origin) + '/api/provider-events/&lt;provider_id&gt;</code> and store its verification secret in the provider settings. Unsent then records bounces, complaints and deliveries on the email and forwards them to your endpoints.</p>' +
     '</section>';
+}
+
+// ── Priority, metadata & email extras ─────────────────────
+let logsMetaFilters = [];
+const logEmailCache = Object.create(null);
+const META_KEY_RE = /^[A-Za-z0-9_.-]{1,40}$/;
+
+function pbadge(p, showNormal) {
+  const v = p || 'normal';
+  if (v === 'normal' && !showNormal) return '';
+  const arrow = v === 'high' ? '▲ ' : v === 'bulk' ? '▼ ' : '';
+  return '<span class="prio-badge prio-' + esc(v) + '" title="Priority: ' + esc(v) + '">' + arrow + esc(v) + '</span>';
+}
+
+function metaChips(meta, max, clickable) {
+  if (!meta || typeof meta !== 'object') return '';
+  const entries = Object.keys(meta).map(k => [k, String(meta[k])]);
+  if (!entries.length) return '';
+  const shown = max ? entries.slice(0, max) : entries;
+  const chips = shown.map(function(kv) {
+    const inner = '<span class="mk">' + esc(kv[0]) + '=</span>' + esc(kv[1]);
+    if (!clickable) return '<span class="meta-chip" title="' + esc(kv[0] + '=' + kv[1]) + '">' + inner + '</span>';
+    return '<button type="button" class="meta-chip" title="Filter logs by ' + esc(kv[0] + '=' + kv[1]) + '" data-k="' + esc(kv[0]) + '" data-v="' + esc(kv[1]) + '" onclick="event.stopPropagation();addMetaFilter(this.dataset.k, this.dataset.v)">' + inner + '</button>';
+  }).join('');
+  const more = entries.length > shown.length ? '<span class="meta-chip-more">+' + (entries.length - shown.length) + '</span>' : '';
+  return '<div class="meta-chips">' + chips + more + '</div>';
+}
+
+function keyLabel(id) {
+  if (id === 'root') return 'Environment key (root)';
+  const k = apiKeysCache.find(x => x.id === id);
+  return k ? k.label : id;
+}
+
+function drawerExtraCards(e) {
+  let out = '<div class="meta-card"><div class="meta-k">Priority</div><div class="meta-v">' + pbadge(e.priority, true) + '</div></div>';
+  if (e.api_key_id !== undefined) {
+    const kid = e.api_key_id;
+    out += '<div class="meta-card"><div class="meta-k">API Key</div><div class="meta-v">'
+      + (kid ? esc(keyLabel(kid)) + (kid !== 'root' ? ' <span style="color:var(--text-muted)">' + esc(kid) + '</span>' : '') : '<span style="color:var(--text-muted)">Dashboard / legacy</span>')
+      + '</div></div>';
+  }
+  if (e.reply_to) {
+    out += '<div class="meta-card"><div class="meta-k">Reply-To</div><div class="meta-v">' + esc(e.reply_to) + '</div></div>';
+  }
+  if (e.provider_message_id) {
+    out += '<div class="meta-card"><div class="meta-k">Provider Message ID</div>'
+      + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>' + esc(e.provider_message_id) + '</span>'
+      + '<button class="btn-subtle" style="height:22px;padding:0 6px;font-size:11px;flex-shrink:0;" data-v="' + esc(e.provider_message_id) + '" onclick="copyVal(this.dataset.v, this)">Copy</button></div></div>';
+  }
+  return out;
+}
+
+function drawerExtraSections(e, bid) {
+  let out = '';
+  const meta = e.metadata && typeof e.metadata === 'object' ? e.metadata : {};
+  const headers = e.headers && typeof e.headers === 'object' ? e.headers : {};
+  const hasMeta = Object.keys(meta).length > 0;
+  const hasHeaders = Object.keys(headers).length > 0;
+  if (hasMeta || hasHeaders) {
+    out += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">';
+    if (hasMeta) {
+      out += '<div><div class="drawer-section-title">Metadata</div>' + metaChips(meta, 0, true).replace('class="meta-chips"', 'class="meta-chips" style="margin-top:0"') + '</div>';
+    }
+    if (hasHeaders) {
+      out += '<div><div class="drawer-section-title">Custom headers</div><div class="kv-list">'
+        + Object.keys(headers).map(k => '<div class="kv-row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(headers[k]) + '</span></div>').join('')
+        + '</div></div>';
+    }
+    out += '</div>';
+  }
+  // Provider events: shown when the server reports them (U4). Older servers have no provider_message_id field.
+  if (Array.isArray(e.events) || Object.prototype.hasOwnProperty.call(e, 'provider_message_id')) {
+    out += '<div><div class="drawer-section-title">Provider events</div><div id="ev-' + bid + '"'
+      + (Array.isArray(e.events) ? ' data-loaded="1">' + renderEventTimeline(e.events) : '><div class="muted-note">Loading events…</div>')
+      + '</div></div>';
+  }
+  return out;
+}
+
+function renderEventTimeline(events) {
+  if (!events || !events.length) {
+    return '<div class="muted-note">No provider events yet. Bounces, complaints and deliveries show up here once the provider reports them.</div>';
+  }
+  const sorted = events.slice().sort((a, b) => (a.occurred_at || a.received_at || 0) - (b.occurred_at || b.received_at || 0));
+  return '<ul class="event-timeline">' + sorted.map(function(ev) {
+    const type = String(ev.type || 'event').replace(/^email[.]/, '');
+    const cls = type === 'delivered' ? 'ev-delivered' : type === 'bounced' ? 'ev-bounced' : type === 'complained' ? 'ev-complained' : 'ev-other';
+    const kind = ev.kind ? ' · ' + esc(ev.kind) : '';
+    const sub = [ev.recipient, ev.reason, ev.provider_event ? 'provider: ' + ev.provider_event : ''].filter(Boolean).map(esc).join(' · ');
+    return '<li class="event-item"><span class="event-dot ' + cls + '">●</span>'
+      + '<div class="event-main"><span class="event-type ' + cls + '">' + esc(type.charAt(0).toUpperCase() + type.slice(1)) + '</span>' + kind
+      + (sub ? '<div class="event-sub">' + sub + '</div>' : '') + '</div>'
+      + '<span class="event-time" title="Received ' + esc(fmt(ev.received_at)) + '">' + fmt(ev.occurred_at || ev.received_at) + '</span></li>';
+  }).join('') + '</ul>';
+}
+
+async function loadDrawerEvents(id, bid) {
+  const el = document.getElementById('ev-' + bid);
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  try {
+    const r = await api('/api/emails/' + encodeURIComponent(id));
+    const events = r && r.email && Array.isArray(r.email.events) ? r.email.events : [];
+    el.innerHTML = renderEventTimeline(events);
+  } catch (err) {
+    el.dataset.loaded = '';
+    el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
+  }
+}
+
+function renderQueuedByPriority(q) {
+  const box = document.getElementById('staged-prio');
+  const cap = document.getElementById('staged-caption');
+  if (!box || !cap) return;
+  if (!q || typeof q !== 'object') { box.style.display = 'none'; cap.style.display = ''; return; }
+  const h = Number(q.high) || 0, n = Number(q.normal) || 0, b = Number(q.bulk) || 0, tot = h + n + b;
+  const seg = (cls, v) => v ? '<span class="' + cls + '" style="width:' + (v / tot * 100).toFixed(2) + '%"></span>' : '';
+  const item = (color, label, v) => '<span><i style="background:' + color + '"></i>' + label + ' <b>' + v + '</b></span>';
+  box.innerHTML = '<div class="prio-split-bar">' + seg('s-high', h) + seg('s-normal', n) + seg('s-bulk', b) + '</div>'
+    + '<div class="prio-split-legend">' + item('var(--status-failed)', 'high', h) + item('var(--text-muted)', 'normal', n) + item('var(--status-staged)', 'bulk', b) + '</div>';
+  box.style.display = '';
+  cap.style.display = 'none';
+}
+
+// ── Logs: metadata filters ────────────────────────────────
+function addMetaFilterFromInput() {
+  const inp = document.getElementById('lf-meta');
+  const raw = inp.value.trim();
+  if (!raw) { applyLogsFilter(); return; }
+  const i = raw.indexOf('=');
+  if (i < 1) { toast('Use key=value, e.g. project=acme', false); return; }
+  if (addMetaFilter(raw.slice(0, i).trim(), raw.slice(i + 1).trim())) inp.value = '';
+}
+
+function addMetaFilter(key, value) {
+  if (!META_KEY_RE.test(key)) { toast('Metadata keys are 1-40 letters, digits, _ . or -', false); return false; }
+  const idx = logsMetaFilters.findIndex(f => f.key === key);
+  if (idx !== -1) {
+    logsMetaFilters[idx].value = value;
+  } else {
+    if (logsMetaFilters.length >= 5) { toast('Up to 5 metadata filters', false); return false; }
+    logsMetaFilters.push({ key: key, value: value });
+  }
+  renderMetaFilterChips();
+  logsPage = 0;
+  if (document.getElementById('v-logs').classList.contains('active')) fetchLogs();
+  else switchView('v-logs');
+  return true;
+}
+
+function removeMetaFilter(i) {
+  logsMetaFilters.splice(i, 1);
+  renderMetaFilterChips();
+  applyLogsFilter();
+}
+
+function renderMetaFilterChips() {
+  const el = document.getElementById('lf-meta-chips');
+  if (!el) return;
+  el.innerHTML = logsMetaFilters.map((f, i) =>
+    '<span class="filter-chip" title="metadata.' + esc(f.key) + ' = ' + esc(f.value) + '"><span><span style="color:var(--text-muted)">' + esc(f.key) + '=</span>' + esc(f.value) + '</span>'
+    + '<button type="button" aria-label="Remove filter" onclick="removeMetaFilter(' + i + ')">✕</button></span>'
+  ).join('');
+}
+
+// ── Generic modal helpers ─────────────────────────────────
+function openModal(id) { document.getElementById(id).classList.add('show'); }
+function closeModal(id) { closeAllCustomSelects(); document.getElementById(id).classList.remove('show'); }
+
+function setBtnBusy(btn, busy, label) {
+  if (!btn) return;
+  if (busy) { btn.dataset.label = btn.textContent; btn.textContent = label || 'Loading…'; btn.disabled = true; }
+  else { btn.textContent = btn.dataset.label || btn.textContent; btn.disabled = false; }
+}
+
+function errText(r) {
+  if (!r) return 'Unknown error';
+  return (r.error || 'Request failed') + (r.reason ? ' (' + r.reason + ')' : '');
+}
+
+// Show-once secrets: values live only in this array and the modal DOM, both cleared on close.
+let revealValues = [];
+function showReveal(title, warning, fields) {
+  revealValues = fields.map(f => f.value);
+  document.getElementById('reveal-title').textContent = title;
+  document.getElementById('reveal-warning-text').textContent = warning;
+  document.getElementById('reveal-fields').innerHTML = fields.map((f, i) =>
+    '<div class="reveal-field"><span class="creds-label">' + esc(f.label) + '</span>'
+    + '<div class="reveal-value"><code>' + esc(f.value) + '</code>'
+    + '<button type="button" class="creds-btn" onclick="copyCredValue(revealValues[' + i + '], this)">Copy</button></div>'
+    + (f.hint ? '<div class="field-hint">' + f.hint + '</div>' : '') + '</div>'
+  ).join('');
+  const all = document.getElementById('reveal-copy-all');
+  all.onclick = function() {
+    const nl = String.fromCharCode(10);
+    copyCredValue(fields.map(f => (f.env || f.label) + '=' + f.value).join(nl), this);
+  };
+  openModal('reveal-modal');
+}
+function closeReveal() {
+  revealValues = [];
+  document.getElementById('reveal-fields').innerHTML = '';
+  closeModal('reveal-modal');
+}
+
+function fmtTimeCell(ms, empty) {
+  return ms ? '<span class="cell-time">' + fmt(ms) + '</span>' : '<span class="cell-time">' + (empty || '—') + '</span>';
+}
+
+function activeTag(on) {
+  return on
+    ? '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Active</span>'
+    : '<span class="status-tag" style="color:var(--text-muted)"><span class="tag-dot">○</span>Disabled</span>';
+}
+
+// ── Keys & Webhooks view ──────────────────────────────────
+let apiKeysCache = [];
+let webhooksCache = [];
+let sendersCache = null;
+const WEBHOOK_EVENTS = ['email.sent', 'email.failed', 'email.bounced', 'email.complained', 'email.delivered'];
+
+function fetchIntegrations() {
+  fetchApiKeys();
+  fetchWebhooks();
+}
+
+async function fetchApiKeys(btn, quiet) {
+  setBtnBusy(btn, true);
+  try {
+    const r = await api('/api/api-keys');
+    if (r._status === 404) {
+      apiKeysCache = [];
+      renderApiKeys(false);
+      return;
+    }
+    if (r.error) { if (!quiet) toast('Error loading API keys: ' + errText(r), false); return; }
+    apiKeysCache = r.api_keys || [];
+    renderApiKeys(true);
+  } catch (e) {
+    if (!quiet) toast('Error loading API keys: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+function addrChipsCell(list) {
+  if (!list) return '<span class="muted-note">Any sender</span>';
+  const shown = list.slice(0, 3).map(a => '<span class="meta-chip" title="' + esc(a) + '">' + esc(a) + '</span>').join('');
+  const more = list.length > 3 ? '<span class="meta-chip-more" title="' + esc(list.slice(3).join(', ')) + '">+' + (list.length - 3) + '</span>' : '';
+  return '<div class="meta-chips" style="margin-top:0">' + shown + more + '</div>';
+}
+
+function renderApiKeys(supported) {
+  const tb = document.getElementById('keys-body');
+  if (!tb) return;
+  const newBtn = document.getElementById('btn-new-key');
+  if (newBtn) newBtn.disabled = !supported;
+  const rootPrefix = serverApiKey ? esc(serverApiKey.slice(0, 8)) + '…' : 'API_KEY';
+  let html = '<tr class="root-row">'
+    + '<td><b>Environment key (root)</b><div class="cell-sub">root · API_KEY / API_SECRET</div></td>'
+    + '<td class="mono" style="font-size:12.5px">' + rootPrefix + '</td>'
+    + '<td>' + addrChipsCell(null) + '</td>'
+    + '<td>' + activeTag(true) + '</td>'
+    + '<td><span class="cell-time">—</span></td>'
+    + '<td><span class="cell-time">—</span></td>'
+    + '<td><span class="muted-note">Read-only (set in the environment)</span></td>'
+  + '</tr>';
+  if (!supported) {
+    html += '<tr><td colspan="7"><div class="muted-note" style="padding:6px 0">Managed API keys need a newer server.</div></td></tr>';
+  } else if (!apiKeysCache.length) {
+    html += '<tr><td colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No managed keys yet</div><div style="font-size:12.5px;">Create one key per app or instance, optionally limited to its sender addresses.</div></div></td></tr>';
+  } else {
+    html += apiKeysCache.map(k => '<tr>'
+      + '<td><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></td>'
+      + '<td class="mono" style="font-size:12.5px">' + esc(k.key_prefix) + '…</td>'
+      + '<td>' + addrChipsCell(k.allowed_from) + '</td>'
+      + '<td>' + activeTag(k.is_active) + '</td>'
+      + '<td>' + fmtTimeCell(k.created_at) + '</td>'
+      + '<td>' + fmtTimeCell(k.last_used_at, 'Never') + '</td>'
+      + '<td><div class="row-actions">'
+        + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="openKeyModal(this.dataset.id)">Edit</button>'
+        + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="toggleApiKey(this.dataset.id, this)">' + (k.is_active ? 'Disable' : 'Enable') + '</button>'
+        + '<button class="btn-subtle btn-subtle-danger btn-xs" data-id="' + esc(k.id) + '" onclick="revokeApiKey(this.dataset.id)">Revoke</button>'
+      + '</div></td>'
+    + '</tr>').join('');
+  }
+  tb.innerHTML = html;
+}
+
+let kfAddrs = [];
+
+async function loadSenders() {
+  try {
+    const r = await api('/api/senders');
+    if (r && Array.isArray(r.senders)) sendersCache = r.senders;
+  } catch (e) {}
+  renderAddrSuggestions();
+}
+
+function openKeyModal(id) {
+  const k = id ? apiKeysCache.find(x => x.id === id) : null;
+  if (id && !k) return;
+  document.getElementById('kf-id').value = k ? k.id : '';
+  document.getElementById('kf-label').value = k ? k.label : '';
+  document.getElementById('key-modal-title').textContent = k ? 'Edit API Key' : 'New API Key';
+  document.getElementById('kf-save-btn').textContent = k ? 'Save Changes' : 'Create Key';
+  kfAddrs = k && k.allowed_from ? k.allowed_from.slice() : [];
+  document.querySelectorAll('input[name="kf-scope"]').forEach(r => { r.checked = r.value === (kfAddrs.length ? 'list' : 'any'); });
+  document.getElementById('kf-addr-input').value = '';
+  onKeyScopeChange();
+  renderAddrChips();
+  openModal('key-modal');
+  loadSenders();
+  setTimeout(() => document.getElementById('kf-label').focus(), 30);
+}
+
+function keyScope() {
+  const el = document.querySelector('input[name="kf-scope"]:checked');
+  return el ? el.value : 'any';
+}
+
+function onKeyScopeChange() {
+  document.getElementById('kf-addr-wrap').style.display = keyScope() === 'list' ? '' : 'none';
+}
+
+function onAddrKey(ev) {
+  const inp = ev.target;
+  if (ev.key === 'Enter' || ev.key === ',' || ev.key === ' ') {
+    ev.preventDefault();
+    addAddrFromInput(false);
+  } else if (ev.key === 'Backspace' && !inp.value && kfAddrs.length) {
+    kfAddrs.pop();
+    renderAddrChips();
+  }
+}
+
+function addAddrFromInput(fromBlur) {
+  const inp = document.getElementById('kf-addr-input');
+  const parts = inp.value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  if (!parts.length) return true;
+  const bad = parts.filter(a => !/^[^@ <>",]+@[^@ <>",]+[.][^@ <>",]+$/.test(a));
+  if (bad.length) {
+    if (!fromBlur) toast('Not a valid address: ' + bad[0], false);
+    return false;
+  }
+  parts.forEach(a => { if (kfAddrs.indexOf(a) === -1) kfAddrs.push(a); });
+  inp.value = '';
+  renderAddrChips();
+  return true;
+}
+
+function addAddr(a) {
+  if (kfAddrs.indexOf(a) === -1) kfAddrs.push(a);
+  renderAddrChips();
+}
+
+function removeAddr(i) {
+  kfAddrs.splice(i, 1);
+  renderAddrChips();
+}
+
+function renderAddrChips() {
+  const box = document.getElementById('kf-addr-chips');
+  const inp = document.getElementById('kf-addr-input');
+  box.querySelectorAll('.filter-chip').forEach(c => c.remove());
+  kfAddrs.forEach(function(a, i) {
+    const chip = document.createElement('span');
+    chip.className = 'filter-chip';
+    chip.innerHTML = '<span>' + esc(a) + '</span><button type="button" aria-label="Remove" onclick="event.stopPropagation();removeAddr(' + i + ')">✕</button>';
+    box.insertBefore(chip, inp);
+  });
+  inp.placeholder = kfAddrs.length ? 'Add another…' : 'news@example.com';
+  renderAddrSuggestions();
+}
+
+function renderAddrSuggestions() {
+  const box = document.getElementById('kf-addr-suggest');
+  const dl = document.getElementById('kf-addr-datalist');
+  if (!box || !dl) return;
+  const list = (sendersCache || []).map(s => String(s.email || '').toLowerCase()).filter(Boolean);
+  dl.innerHTML = list.map(a => '<option value="' + esc(a) + '"></option>').join('');
+  const rest = list.filter(a => kfAddrs.indexOf(a) === -1);
+  if (!sendersCache) { box.innerHTML = ''; return; }
+  if (!list.length) { box.innerHTML = '<span class="muted-note">No active sender addresses yet. Add a provider first, or type an address.</span>'; return; }
+  box.innerHTML = rest.length
+    ? '<span class="muted-note">Active senders:</span>' + rest.map(a => '<button type="button" class="addr-suggest-btn" data-a="' + esc(a) + '" onclick="addAddr(this.dataset.a)">+ ' + esc(a) + '</button>').join('')
+    : '<span class="muted-note">All active senders added.</span>';
+}
+
+async function saveApiKey(ev) {
+  ev.preventDefault();
+  const id = document.getElementById('kf-id').value;
+  const label = document.getElementById('kf-label').value.trim();
+  const scope = keyScope();
+  if (!label) { toast('Label is required', false); return; }
+  if (scope === 'list') {
+    if (!addAddrFromInput(false)) return;
+    if (!kfAddrs.length) { toast('Add at least one sender address, or choose Any sender', false); return; }
+  }
+  const body = { label: label, allowed_from: scope === 'list' ? kfAddrs.slice() : null };
+  const btn = document.getElementById('kf-save-btn');
+  setBtnBusy(btn, true, 'Saving…');
+  try {
+    const r = id
+      ? await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: body })
+      : await api('/api/api-keys', { method: 'POST', body: body });
+    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    closeModal('key-modal');
+    await fetchApiKeys();
+    if (id) {
+      toast('API key updated');
+    } else {
+      showReveal('API key created: ' + (r.api_key ? r.api_key.label : label),
+        'This is the only time the key and secret are shown. Store them now: Unsent keeps a hash of the key and an encrypted copy of the secret, and cannot show either again.',
+        [
+          { label: 'API key (X-API-Key)', env: 'UNSENT_API_KEY', value: r.key },
+          { label: 'Signing secret', env: 'UNSENT_API_SECRET', value: r.secret, hint: 'Signs requests in signed/full mode, the same way as the environment secret.' }
+        ]);
+    }
+  } catch (e) {
+    toast('Save error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function toggleApiKey(id, btn) {
+  const k = apiKeysCache.find(x => x.id === id);
+  if (!k) return;
+  if (k.is_active && !confirm('Disable "' + k.label + '"? Requests with this key get 401 until you enable it again.')) return;
+  setBtnBusy(btn, true, '…');
+  try {
+    const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !k.is_active } });
+    if (r.error) toast('Error: ' + errText(r), false);
+    else { toast(k.is_active ? 'Key disabled' : 'Key enabled'); fetchApiKeys(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function revokeApiKey(id) {
+  const k = apiKeysCache.find(x => x.id === id);
+  if (!k) return;
+  if (!confirm('Revoke "' + k.label + '" (' + k.key_prefix + '…)? Apps using it get 401 immediately. This cannot be undone; its emails stay in the logs.')) return;
+  try {
+    const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (r.error) toast('Error: ' + errText(r), false);
+    else { toast('API key revoked'); fetchApiKeys(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  }
+}
+
+// ── Webhooks ──────────────────────────────────────────────
+function setWebhooksSupported(ok) {
+  document.getElementById('wh-unsupported').style.display = ok ? 'none' : '';
+  document.getElementById('wh-table-wrap').style.display = ok ? '' : 'none';
+  document.getElementById('btn-new-wh').disabled = !ok;
+}
+
+async function fetchWebhooks(btn) {
+  setBtnBusy(btn, true);
+  try {
+    const r = await api('/api/webhooks');
+    if (r._status === 404) { setWebhooksSupported(false); return; }
+    setWebhooksSupported(true);
+    if (r.error) { toast('Error loading webhooks: ' + errText(r), false); return; }
+    webhooksCache = r.webhooks || [];
+    renderWebhooks();
+  } catch (e) {
+    toast('Error loading webhooks: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+function whScopeLabel(id) {
+  if (!id) return '<span class="muted-note">All emails</span>';
+  return esc(keyLabel(id)) + (id !== 'root' ? '<div class="cell-sub">' + esc(id) + '</div>' : '');
+}
+
+function whEventsCell(events) {
+  const list = Array.isArray(events) ? events : [];
+  if (!list.length || WEBHOOK_EVENTS.every(e => list.indexOf(e) !== -1)) return '<span class="muted-note">All events</span>';
+  return '<div class="meta-chips" style="margin-top:0">' + list.map(e => '<span class="meta-chip">' + esc(String(e).replace(/^email[.]/, '')) + '</span>').join('') + '</div>';
+}
+
+function whLastCell(w) {
+  const s = w.last_success_at || 0, f = w.last_failure_at || 0;
+  if (!s && !f) return '<span class="cell-time">Never</span>';
+  if (s >= f) return '<span class="status-tag tag-dispatched" style="font-size:12px"><span class="tag-dot">●</span>' + fmt(s) + '</span>';
+  return '<span class="status-tag tag-failed" style="font-size:12px" title="Last attempt failed"><span class="tag-dot">✕</span>' + fmt(f) + '</span>';
+}
+
+function renderWebhooks() {
+  const tb = document.getElementById('wh-body');
+  if (!webhooksCache.length) {
+    tb.innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No webhook endpoints</div><div style="font-size:12.5px;">Add an endpoint to receive email.sent, email.failed, bounces and complaints.</div></div></td></tr>';
+    return;
+  }
+  tb.innerHTML = webhooksCache.map(w => '<tr>'
+    + '<td><div class="url-cell">' + esc(w.url) + '</div><div class="cell-sub">' + (w.description ? esc(w.description) + ' · ' : '') + esc(w.id) + '</div></td>'
+    + '<td>' + whEventsCell(w.events) + '</td>'
+    + '<td>' + whScopeLabel(w.api_key_id) + '</td>'
+    + '<td>' + activeTag(w.is_active) + '</td>'
+    + '<td>' + whLastCell(w) + '</td>'
+    + '<td><div class="row-actions">'
+      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="testWebhook(this.dataset.id)">Send test</button>'
+      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openDeliveries(this.dataset.id)">Deliveries</button>'
+      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openWebhookModal(this.dataset.id)">Edit</button>'
+      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="toggleWebhook(this.dataset.id, this)">' + (w.is_active ? 'Disable' : 'Enable') + '</button>'
+      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="rotateWebhookSecret(this.dataset.id)">Rotate secret</button>'
+      + '<button class="btn-subtle btn-subtle-danger btn-xs" data-id="' + esc(w.id) + '" onclick="deleteWebhook(this.dataset.id)">Delete</button>'
+    + '</div></td>'
+  + '</tr>').join('');
+}
+
+function openWebhookModal(id) {
+  const w = id ? webhooksCache.find(x => x.id === id) : null;
+  if (id && !w) return;
+  document.getElementById('wf-id').value = w ? w.id : '';
+  document.getElementById('wf-url').value = w ? w.url : '';
+  document.getElementById('wf-desc').value = w && w.description ? w.description : '';
+  document.getElementById('wh-modal-title').textContent = w ? 'Edit Webhook Endpoint' : 'Add Webhook Endpoint';
+  document.getElementById('wf-save-btn').textContent = w ? 'Save Changes' : 'Add Endpoint';
+  const evs = w && Array.isArray(w.events) && w.events.length ? w.events : WEBHOOK_EVENTS;
+  document.getElementById('wf-events').innerHTML = WEBHOOK_EVENTS.map(e =>
+    '<label class="check-opt"><input type="checkbox" value="' + esc(e) + '"' + (evs.indexOf(e) !== -1 ? ' checked' : '') + '>' + esc(e) + '</label>'
+  ).join('');
+  const sel = document.getElementById('wf-scope');
+  const cur = w && w.api_key_id ? w.api_key_id : '';
+  const opts = [['', 'All emails'], ['root', 'Environment key (root)']].concat(apiKeysCache.map(k => [k.id, k.label + ' (' + k.key_prefix + '…)']));
+  if (cur && !opts.some(o => o[0] === cur)) opts.push([cur, cur + ' (revoked)']);
+  sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
+  sel.value = cur;
+  initCustomSelect('wf-scope');
+  syncCustomSelect('wf-scope');
+  openModal('wh-modal');
+  setTimeout(() => document.getElementById('wf-url').focus(), 30);
+}
+
+async function saveWebhook(ev) {
+  ev.preventDefault();
+  const id = document.getElementById('wf-id').value;
+  const url = document.getElementById('wf-url').value.trim();
+  const events = Array.from(document.querySelectorAll('#wf-events input:checked')).map(x => x.value);
+  if (!events.length) { toast('Pick at least one event', false); return; }
+  const desc = document.getElementById('wf-desc').value.trim();
+  const body = { url: url, events: events, api_key_id: document.getElementById('wf-scope').value || null, description: desc || null };
+  const btn = document.getElementById('wf-save-btn');
+  setBtnBusy(btn, true, 'Saving…');
+  try {
+    const r = id
+      ? await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: body })
+      : await api('/api/webhooks', { method: 'POST', body: body });
+    if (r._status === 404 && !id) { setWebhooksSupported(false); closeModal('wh-modal'); return; }
+    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    closeModal('wh-modal');
+    await fetchWebhooks();
+    if (id) toast('Webhook updated');
+    else revealWebhookSecret('Webhook endpoint added', r.secret);
+  } catch (e) {
+    toast('Save error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+function revealWebhookSecret(title, secret) {
+  showReveal(title,
+    'This is the only time the signing secret is shown. Store it in your receiver now; Unsent keeps only an encrypted copy.',
+    [{ label: 'Signing secret', env: 'UNSENT_WEBHOOK_SECRET', value: secret, hint: 'Verify the <code class="mono">Unsent-Signature</code> header with it. See "How to verify a delivery" below the webhooks table.' }]);
+}
+
+async function toggleWebhook(id, btn) {
+  const w = webhooksCache.find(x => x.id === id);
+  if (!w) return;
+  setBtnBusy(btn, true, '…');
+  try {
+    const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !w.is_active } });
+    if (r.error) toast('Error: ' + errText(r), false);
+    else { toast(w.is_active ? 'Webhook disabled' : 'Webhook enabled'); fetchWebhooks(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function rotateWebhookSecret(id) {
+  const w = webhooksCache.find(x => x.id === id);
+  if (!w) return;
+  if (!confirm('Rotate the signing secret for ' + w.url + '? For 24 hours deliveries are signed with both the new and the old secret.')) return;
+  try {
+    const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/rotate-secret', { method: 'POST', body: {} });
+    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    fetchWebhooks();
+    revealWebhookSecret('New signing secret', r.secret);
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  }
+}
+
+async function deleteWebhook(id) {
+  const w = webhooksCache.find(x => x.id === id);
+  if (!w) return;
+  if (!confirm('Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped.')) return;
+  try {
+    const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (r.error) toast('Error: ' + errText(r), false);
+    else { toast('Webhook deleted'); fetchWebhooks(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  }
+}
+
+let deliveriesWebhookId = '';
+
+function openDeliveries(id, keepResult) {
+  const w = webhooksCache.find(x => x.id === id);
+  deliveriesWebhookId = id;
+  document.getElementById('whd-url').textContent = w ? w.url : id;
+  if (!keepResult) document.getElementById('whd-result').innerHTML = '';
+  document.getElementById('whd-body').innerHTML = '<div class="muted-note">Loading…</div>';
+  openModal('whd-modal');
+  loadDeliveries();
+}
+
+async function testWebhook(id) {
+  openDeliveries(id, true);
+  const res = document.getElementById('whd-result');
+  res.innerHTML = '<div class="result-banner"><span class="muted-note">Sending a webhook.test event…</span></div>';
+  try {
+    const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/test', { method: 'POST', body: {} });
+    if (r.error && r.delivered === undefined) {
+      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + esc(errText(r)) + '</div></div>';
+    } else if (r.delivered) {
+      res.innerHTML = '<div class="result-banner ok"><span class="rb-mark">✓</span><div><b>Test event delivered.</b> The endpoint answered HTTP ' + esc(r.status) + '.</div></div>';
+    } else {
+      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div><b>Test event not delivered.</b> '
+        + (r.status ? 'The endpoint answered HTTP ' + esc(r.status) + '. ' : '')
+        + (r.error ? '<span class="mono" style="font-size:12px">' + esc(r.error) + '</span>' : '') + '</div></div>';
+    }
+  } catch (e) {
+    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + esc(e.message) + '</div></div>';
+  }
+  loadDeliveries();
+  fetchWebhooks();
+}
+
+function deliveryStatusTag(d) {
+  const st = String(d.status || (d.delivered === true ? 'delivered' : d.delivered === false ? 'failed' : 'pending'));
+  if (st === 'delivered' || st === 'success' || st === 'sent') return '<span class="status-tag tag-dispatched" style="font-size:12px"><span class="tag-dot">●</span>Delivered</span>';
+  if (st === 'failed') return '<span class="status-tag tag-failed" style="font-size:12px"><span class="tag-dot">✕</span>Failed</span>';
+  return '<span class="status-tag tag-staged" style="font-size:12px"><span class="tag-dot">○</span>' + esc(st.charAt(0).toUpperCase() + st.slice(1)) + '</span>';
+}
+
+async function loadDeliveries() {
+  const id = deliveriesWebhookId;
+  const box = document.getElementById('whd-body');
+  if (!id || !box) return;
+  try {
+    const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/deliveries?limit=50');
+    if (r.error) { box.innerHTML = '<div class="muted-note">' + esc(errText(r)) + '</div>'; return; }
+    const list = r.deliveries || [];
+    if (!list.length) { box.innerHTML = '<div class="empty-state" style="padding:32px 12px"><div style="font-size:12.5px;">No deliveries yet. Send a test event or an email to see attempts here.</div></div>'; return; }
+    box.innerHTML = '<div class="table-container docs-table"><table class="int-table"><thead><tr><th>Time</th><th>Event</th><th>Result</th><th>HTTP</th><th>Attempts</th><th>Error / next retry</th></tr></thead><tbody>'
+      + list.map(function(d) {
+          const t = d.attempted_at || d.last_attempt_at || d.updated_at || d.created_at;
+          const evType = d.event_type || d.type || (d.event && d.event.type) || '—';
+          const http = d.response_status !== undefined ? d.response_status : d.http_status !== undefined ? d.http_status : d.status_code;
+          const attempts = d.attempts !== undefined ? d.attempts : d.attempt;
+          const err = d.error || d.last_error || '';
+          const next = d.next_attempt_at ? 'retry ' + fmt(d.next_attempt_at) : '';
+          return '<tr><td>' + fmtTimeCell(t) + '</td>'
+            + '<td class="mono" style="font-size:12px">' + esc(evType) + (d.event_id ? '<div class="cell-sub">' + esc(d.event_id) + '</div>' : '') + '</td>'
+            + '<td>' + deliveryStatusTag(d) + '</td>'
+            + '<td class="mono" style="font-size:12px">' + (http === null || http === undefined ? '—' : esc(http)) + '</td>'
+            + '<td class="mono" style="font-size:12px">' + (attempts === undefined || attempts === null ? '—' : esc(attempts)) + '</td>'
+            + '<td class="mono" style="font-size:11.5px;color:var(--text-muted);word-break:break-word;max-width:240px">' + esc([err, next].filter(Boolean).join(' · ') || '—') + '</td></tr>';
+        }).join('')
+      + '</tbody></table></div>';
+  } catch (e) {
+    box.innerHTML = '<div class="muted-note">Could not load deliveries: ' + esc(e.message) + '</div>';
+  }
+}
+
+const WEBHOOK_VERIFY_SNIPPET = [
+  "import crypto from 'node:crypto';",
+  "",
+  "// rawBody: the request body exactly as received, before JSON parsing",
+  "export function verifyUnsent(headers, rawBody, secret) {",
+  "  const id = headers['unsent-webhook-id'];",
+  "  const ts = headers['unsent-webhook-timestamp'];",
+  "  const sigHeader = headers['unsent-signature'] || '';",
+  "  if (!id || !ts) return false;",
+  "  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;",
+  "  const expected = crypto.createHmac('sha256', secret) // full secret, incl. whsec_",
+  "    .update(id + '.' + ts + '.' + rawBody)",
+  "    .digest('hex');",
+  "  // During a rotation the header holds two signatures: 'v1=<new> v1=<old>'",
+  "  return sigHeader.split(' ').some((part) => {",
+  "    const sig = part.startsWith('v1=') ? part.slice(3) : '';",
+  "    return sig.length === expected.length &&",
+  "      crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));",
+  "  });",
+  "}",
+  "// Then de-duplicate on headers['unsent-webhook-id'] and respond 2xx quickly."
+].join(String.fromCharCode(10));
+
+(function initWebhookSnippet() {
+  const el = document.getElementById('wh-verify-snippet');
+  if (el) el.textContent = WEBHOOK_VERIFY_SNIPPET;
+})();
+
+// ── Provider inbound-event verification fields ────────────
+const PROVIDER_EVENT_FIELDS = {
+  resend: ['webhook_secret'],
+  sendgrid: ['webhook_public_key'],
+  mailgun: ['webhook_signing_key'],
+  postmark: ['webhook_username', 'webhook_password']
+};
+const ALL_EVENT_FIELDS = ['webhook_secret', 'webhook_public_key', 'webhook_signing_key', 'webhook_username', 'webhook_password'];
+const PROVIDER_EVENT_HINTS = {
+  resend: 'In Resend, open Webhooks, add the inbound URL below for email.bounced, email.complained and email.delivered, and paste the signing secret here.',
+  sendgrid: 'In SendGrid, open Mail Settings → Event Webhook, set the inbound URL below, turn on the Signed Event Webhook and paste its verification key here.',
+  mailgun: 'In Mailgun, open Sending → Webhooks, add the inbound URL below for bounces, complaints and deliveries, and paste the HTTP webhook signing key here.',
+  postmark: 'In Postmark, add a webhook with the inbound URL below and Basic auth credentials, then enter the same username and password here.'
+};
+
+function resetProviderEventFields(creds, providerId) {
+  const c = creds || {};
+  ALL_EVENT_FIELDS.forEach(function(f) {
+    const inp = document.getElementById('pf-ev-' + f);
+    const pill = document.getElementById('pf-ev-set-' + f);
+    const isSet = c[f] !== undefined && c[f] !== null && c[f] !== '';
+    if (inp) {
+      const plainUser = f === 'webhook_username' && isSet && String(c[f]).indexOf('•') === -1;
+      inp.value = plainUser ? String(c[f]) : '';
+      inp.placeholder = isSet && !plainUser ? '•••••••• (leave blank to keep)' : (inp.dataset.ph || inp.placeholder);
+      if (!inp.dataset.ph) inp.dataset.ph = inp.placeholder;
+    }
+    if (pill) pill.textContent = isSet ? '● Set' : '';
+  });
+  const urlGroup = document.getElementById('pf-ev-url-group');
+  const pending = document.getElementById('pf-ev-url-pending');
+  if (providerId) {
+    document.getElementById('pf-ev-url').value = window.location.origin + '/api/provider-events/' + encodeURIComponent(providerId);
+    urlGroup.style.display = '';
+    pending.style.display = 'none';
+  } else {
+    urlGroup.style.display = 'none';
+    pending.style.display = '';
+  }
+}
+
+function syncProviderEventFields(type) {
+  const fields = PROVIDER_EVENT_FIELDS[type];
+  document.getElementById('cfg-events').style.display = fields ? '' : 'none';
+  document.querySelectorAll('#cfg-events [data-ev]').forEach(el => { el.style.display = el.getAttribute('data-ev') === type ? '' : 'none'; });
+  const hint = document.getElementById('pf-ev-hint');
+  if (hint && PROVIDER_EVENT_HINTS[type]) hint.textContent = PROVIDER_EVENT_HINTS[type];
+}
+
+// Only send fields the admin typed; a blank field keeps the stored value.
+function collectProviderEventFields(type, creds) {
+  (PROVIDER_EVENT_FIELDS[type] || []).forEach(function(f) {
+    const inp = document.getElementById('pf-ev-' + f);
+    const v = inp ? inp.value.trim() : '';
+    if (v) creds[f] = v;
+  });
+  return creds;
 }
 
 ['login-username', 'login-password'].forEach(id => {
@@ -5309,7 +6940,7 @@ function renderApiReference() {
   if (el) el.addEventListener('keydown', ev => { if (ev.key === 'Enter') doAuth(); });
 });
 
-['pf-type', 'pf-routing-policy', 'te-prov', 'lf-status'].forEach(id => {
+['pf-type', 'pf-routing-policy', 'te-prov', 'lf-status', 'lf-prio'].forEach(id => {
   initCustomSelect(id);
 });
 
@@ -5345,6 +6976,7 @@ if (savedSession) {
   fetchDash();
   fetchProviders();
   fetchKeys();
+  fetchApiKeys(null, true);
   fetchLogs();
 } else {
   if (initialRoute.viewId === 'v-docs') {
