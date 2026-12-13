@@ -75,13 +75,14 @@ fi
 
 cd "$dir/server"
 npx wrangler d1 migrations apply reportary-email-db --local --persist-to "$dir/state" > "$dir/migrate.log" 2>&1
-nohup npx wrangler dev --port "$port" --persist-to "$dir/state" \
+nohup npx wrangler dev --port "$port" --persist-to "$dir/state" --test-scheduled \
   --var "API_KEY:$API_KEY" --var "API_SECRET:$API_SECRET" --var "SECURITY_MODE:$mode" \
   --var ENCRYPTION_KEY:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
   --var ADMIN_USERNAME:admin --var ADMIN_PASSWORD:e2e-admin-password \
   --var SMTP_HOST:127.0.0.1 --var "SMTP_PORT:$sink_port" --var SMTP_SECURE:false --var SMTP_STARTTLS:false \
   --var SMTP_USERNAME:u --var SMTP_PASSWORD:p --var SMTP_FROM_EMAIL:noreply@e2e.test --var SMTP_THROTTLE_DELAY_MS:0 \
   --var ALLOW_PRIVATE_SMTP_HOST:true \
+  --var ALLOW_PRIVATE_WEBHOOK_URLS:true --var WEBHOOK_RETRY_DELAY_MS:300 \
   --var "TEST_PROVIDER_BASE_URL:http://127.0.0.1:$fake_port" --var ALLOW_TEST_PROVIDER_BASE_URL:true \
   "${extra_args[@]}" \
   > "$dir/worker.log" 2>&1 &

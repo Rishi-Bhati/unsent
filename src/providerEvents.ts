@@ -1,0 +1,642 @@
+/**
+ * Inbound provider bounce / complaint / delivery events (contract U4 §4.5).
+ *
+ * Route: POST /api/provider-events/{provider_id}
+ * Authenticated by each provider's own signature scheme (no API key).
+ */
+import type { Env, EmailRow } from './queue';
+import {
+  credentialKeys,
+  decryptCredentials,
+  hmacSha256Hex,
+  timingSafeEqual,
+} from './crypto';
+import { getProviderById, type ProviderRecord } from './providers';
+import {
+  emitEmailWebhook,
+  dispatchDueWebhookDeliveries,
+  type WebhookEventType,
+  type WebhookEmailEventDetail,
+} from './webhooks';
+
+const MAX_INBOUND_BODY_BYTES = 1024 * 1024; // 1 MB
+const MAX_RAW_EVENT_BYTES = 4096;
+const TIMESTAMP_TOLERANCE_SEC = 300; // 5 minutes
+
+interface NormalizedProviderEvent {
+  type: 'bounced' | 'complained' | 'delivered';
+  kind?: 'hard' | 'soft' | 'unknown';
+  recipient: string | null;
+  reason: string | null;
+  providerEvent: string;
+  occurredAt: number;
+  providerMessageId: string | null;
+  unsentEmailId: number | null;
+  rawJson: string;
+}
+
+type RouteResult = { status: number; body: Record<string, unknown> };
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const clean = b64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function parsePositiveInt(val: unknown): number | null {
+  if (val === undefined || val === null) return null;
+  const str = String(val).trim();
+  if (!/^\d+$/.test(str)) return null;
+  const n = Number(str);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function trimToMaxBytes(str: string, maxBytes: number): string {
+  const enc = new TextEncoder();
+  if (enc.encode(str).byteLength <= maxBytes) return str;
+  // Slice conservatively by code units until within byte limit
+  let out = str.slice(0, maxBytes);
+  while (enc.encode(out).byteLength > maxBytes && out.length > 0) {
+    out = out.slice(0, Math.max(0, out.length - 64));
+  }
+  return out;
+}
+
+function parseTimestampSec(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const ts = Number(trimmed);
+  if (!Number.isSafeInteger(ts)) return null;
+  return ts;
+}
+
+function isWithinTolerance(tsSec: number): boolean {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return Math.abs(nowSec - tsSec) <= TIMESTAMP_TOLERANCE_SEC;
+}
+
+// ── Per-provider signature verification ────────────────────────────────────
+
+/** Resend (Svix): HMAC-SHA256 with base64-decoded secret (after stripping `whsec_`). */
+async function verifyResendSvix(request: Request, rawBody: string, creds: Record<string, any>): Promise<boolean> {
+  const secretRaw = typeof creds.webhook_secret === 'string' ? creds.webhook_secret.trim() : '';
+  if (!secretRaw) return false;
+
+  const svixId = request.headers.get('svix-id') || '';
+  const svixTimestamp = request.headers.get('svix-timestamp') || '';
+  const svixSignature = request.headers.get('svix-signature') || '';
+  if (!svixId || !svixTimestamp || !svixSignature) return false;
+
+  const tsSec = parseTimestampSec(svixTimestamp);
+  if (tsSec === null || !isWithinTolerance(tsSec)) return false;
+
+  const b64Key = secretRaw.startsWith('whsec_') ? secretRaw.slice(6) : secretRaw;
+  let keyBytes: Uint8Array<ArrayBuffer>;
+  try {
+    keyBytes = base64ToBytes(b64Key);
+  } catch {
+    return false;
+  }
+  if (keyBytes.length === 0) return false;
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signed = `${svixId}.${svixTimestamp}.${rawBody}`;
+  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signed));
+  const expectedB64 = bytesToBase64(new Uint8Array(sigBuf));
+
+  const tokens = svixSignature.trim().split(/\s+/);
+  for (const token of tokens) {
+    const comma = token.indexOf(',');
+    if (comma === -1) continue;
+    const version = token.slice(0, comma);
+    const sig = token.slice(comma + 1);
+    if (version === 'v1' && timingSafeEqual(sig, expectedB64)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Convert an ASN.1 DER-encoded ECDSA signature `(SEQUENCE { INTEGER r, INTEGER s })`
+ * to a 64-byte IEEE P1363 raw `r || s` signature for WebCrypto P-256 verification.
+ * Returns null if not valid DER.
+ */
+function derToP1363P256(der: Uint8Array): Uint8Array<ArrayBuffer> | null {
+  if (der.length < 8 || der[0] !== 0x30) return null;
+  let offset = 1;
+  let seqLen = der[offset++];
+  if (seqLen & 0x80) {
+    const lenBytes = seqLen & 0x7f;
+    if (lenBytes === 0 || lenBytes > 2 || offset + lenBytes > der.length) return null;
+    seqLen = 0;
+    for (let i = 0; i < lenBytes; i++) seqLen = (seqLen << 8) | der[offset++];
+  }
+  if (offset + seqLen !== der.length) return null;
+
+  function readInt(): Uint8Array | null {
+    if (offset + 2 > der.length || der[offset++] !== 0x02) return null;
+    const len = der[offset++];
+    if (len === 0 || offset + len > der.length) return null;
+    let slice = der.subarray(offset, offset + len);
+    offset += len;
+    while (slice.length > 1 && slice[0] === 0x00) slice = slice.subarray(1);
+    if (slice.length > 32) return null;
+    const out = new Uint8Array(32);
+    out.set(slice, 32 - slice.length);
+    return out;
+  }
+
+  const r = readInt();
+  const s = readInt();
+  if (!r || !s || offset !== der.length) return null;
+  const raw = new Uint8Array(new ArrayBuffer(64));
+  raw.set(r, 0);
+  raw.set(s, 32);
+  return raw;
+}
+
+/** SendGrid: ECDSA P-256 SHA-256 over `timestamp + rawBody`. */
+async function verifySendGridEcdsa(request: Request, rawBody: string, creds: Record<string, any>): Promise<boolean> {
+  const pubKeyRaw = typeof creds.webhook_public_key === 'string' ? creds.webhook_public_key.trim() : '';
+  if (!pubKeyRaw) return false;
+
+  const sigHeader = request.headers.get('X-Twilio-Email-Event-Webhook-Signature') || '';
+  const tsHeader = request.headers.get('X-Twilio-Email-Event-Webhook-Timestamp') || '';
+  if (!sigHeader || !tsHeader) return false;
+
+  const tsSec = parseTimestampSec(tsHeader);
+  if (tsSec === null || !isWithinTolerance(tsSec)) return false;
+
+  const strippedPem = pubKeyRaw
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
+    .replace(/-----END [A-Z0-9 ]+-----/g, '')
+    .replace(/\s+/g, '');
+
+  let spkiBytes: Uint8Array<ArrayBuffer>;
+  let sigBytes: Uint8Array<ArrayBuffer>;
+  try {
+    spkiBytes = base64ToBytes(strippedPem);
+    sigBytes = base64ToBytes(sigHeader);
+  } catch {
+    return false;
+  }
+
+  // SendGrid sends ASN.1 DER; WebCrypto expects 64-byte IEEE P1363. Accept either.
+  const p1363 = sigBytes.length === 64 ? sigBytes : derToP1363P256(sigBytes);
+  if (!p1363) return false;
+
+  try {
+    const pubKey = await crypto.subtle.importKey(
+      'spki',
+      spkiBytes,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify']
+    );
+    const data = new TextEncoder().encode(`${tsHeader}${rawBody}`);
+    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKey, p1363, data);
+  } catch {
+    return false;
+  }
+}
+
+/** Mailgun: HMAC-SHA256 hex of `signature.timestamp + signature.token`. */
+async function verifyMailgunHmac(parsedBody: any, creds: Record<string, any>): Promise<boolean> {
+  const signingKey = typeof creds.webhook_signing_key === 'string' ? creds.webhook_signing_key.trim() : '';
+  if (!signingKey) return false;
+
+  const sigObj = parsedBody?.signature;
+  if (!sigObj || typeof sigObj !== 'object') return false;
+
+  const timestamp = typeof sigObj.timestamp === 'string' || typeof sigObj.timestamp === 'number'
+    ? String(sigObj.timestamp)
+    : '';
+  const token = typeof sigObj.token === 'string' ? sigObj.token : '';
+  const signature = typeof sigObj.signature === 'string' ? sigObj.signature.trim().toLowerCase() : '';
+  if (!timestamp || !token || !/^[a-f0-9]{64}$/.test(signature)) return false;
+
+  const tsSec = parseTimestampSec(timestamp);
+  if (tsSec === null || !isWithinTolerance(tsSec)) return false;
+
+  const expected = await hmacSha256Hex(signingKey, `${timestamp}${token}`);
+  return timingSafeEqual(signature, expected.toLowerCase());
+}
+
+/** Postmark: HTTP Basic auth with constant-time compare. */
+function verifyPostmarkBasic(request: Request, creds: Record<string, any>): boolean {
+  const expectedUser = typeof creds.webhook_username === 'string' ? creds.webhook_username : '';
+  const expectedPass = typeof creds.webhook_password === 'string' ? creds.webhook_password : '';
+  if (!expectedUser || !expectedPass) return false;
+
+  const auth = request.headers.get('Authorization') || '';
+  if (!auth.toLowerCase().startsWith('basic ')) return false;
+  let decoded: string;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(base64ToBytes(auth.slice(6).trim()));
+  } catch {
+    return false;
+  }
+  const colon = decoded.indexOf(':');
+  if (colon === -1) return false;
+  const user = decoded.slice(0, colon);
+  const pass = decoded.slice(colon + 1);
+  // Always compare both so timing does not leak which half failed.
+  const userOk = timingSafeEqual(user, expectedUser);
+  const passOk = timingSafeEqual(pass, expectedPass);
+  return userOk && passOk;
+}
+
+// ── Per-provider payload parsing ───────────────────────────────────────────
+
+function parseResendEvents(payload: any): { received: number; events: NormalizedProviderEvent[] } {
+  if (!payload || typeof payload !== 'object') return { received: 0, events: [] };
+  const rawType = String(payload.type || '');
+  const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+
+  let type: NormalizedProviderEvent['type'] | null = null;
+  let kind: NormalizedProviderEvent['kind'] | undefined;
+  if (rawType === 'email.bounced') {
+    type = 'bounced';
+    const bType = String(data.bounce?.type || data.bounce_type || '').toLowerCase();
+    kind = bType.includes('permanent') || bType.includes('hard')
+      ? 'hard'
+      : bType.includes('transient') || bType.includes('soft')
+      ? 'soft'
+      : 'unknown';
+  } else if (rawType === 'email.complained') {
+    type = 'complained';
+  } else if (rawType === 'email.delivered') {
+    type = 'delivered';
+  }
+
+  if (!type) return { received: 1, events: [] };
+
+  let unsentId: number | null = null;
+  if (Array.isArray(data.tags)) {
+    const tag = data.tags.find((t: any) => t && t.name === 'unsent_email_id');
+    unsentId = parsePositiveInt(tag?.value);
+  } else if (data.tags && typeof data.tags === 'object') {
+    unsentId = parsePositiveInt(data.tags.unsent_email_id);
+  }
+
+  const recipient = Array.isArray(data.to)
+    ? (typeof data.to[0] === 'string' ? data.to[0] : null)
+    : (typeof data.to === 'string' ? data.to : (typeof data.recipient === 'string' ? data.recipient : null));
+  const reason = typeof data.bounce?.message === 'string'
+    ? data.bounce.message
+    : (typeof data.reason === 'string' ? data.reason : null);
+  const occurredMs = Date.parse(payload.created_at || data.created_at || '');
+  const providerMessageId = typeof data.email_id === 'string' && data.email_id.trim() ? data.email_id.trim() : null;
+
+  return {
+    received: 1,
+    events: [{
+      type,
+      kind,
+      recipient,
+      reason,
+      providerEvent: rawType,
+      occurredAt: Number.isFinite(occurredMs) ? occurredMs : Date.now(),
+      providerMessageId,
+      unsentEmailId: unsentId,
+      rawJson: trimToMaxBytes(JSON.stringify(payload), MAX_RAW_EVENT_BYTES),
+    }],
+  };
+}
+
+function parseSendGridEvents(payload: any): { received: number; events: NormalizedProviderEvent[] } {
+  const list = Array.isArray(payload) ? payload : (payload && typeof payload === 'object' ? [payload] : []);
+  const events: NormalizedProviderEvent[] = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rawType = String(item.event || '').toLowerCase();
+    let type: NormalizedProviderEvent['type'] | null = null;
+    let kind: NormalizedProviderEvent['kind'] | undefined;
+
+    if (rawType === 'bounce' || rawType === 'dropped') {
+      type = 'bounced';
+      const sub = String(item.type || '').toLowerCase();
+      kind = rawType === 'dropped' || sub === 'bounce' || sub === 'hard'
+        ? 'hard'
+        : sub === 'blocked' || sub === 'soft'
+        ? 'soft'
+        : 'unknown';
+    } else if (rawType === 'spamreport') {
+      type = 'complained';
+    } else if (rawType === 'delivered') {
+      type = 'delivered';
+    }
+    if (!type) continue;
+
+    const providerMessageId = typeof item.sg_message_id === 'string' && item.sg_message_id.trim()
+      ? item.sg_message_id.trim()
+      : null;
+    const unsentEmailId = parsePositiveInt(item.unsent_email_id ?? item.custom_args?.unsent_email_id);
+    const occurredAt = typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
+      ? Math.round(item.timestamp * 1000)
+      : Date.now();
+
+    events.push({
+      type,
+      kind,
+      recipient: typeof item.email === 'string' ? item.email : null,
+      reason: typeof item.reason === 'string' ? item.reason : (typeof item.response === 'string' ? item.response : null),
+      providerEvent: String(item.event || rawType),
+      occurredAt,
+      providerMessageId,
+      unsentEmailId,
+      rawJson: trimToMaxBytes(JSON.stringify(item), MAX_RAW_EVENT_BYTES),
+    });
+  }
+  return { received: list.length, events };
+}
+
+function parseMailgunEvents(payload: any): { received: number; events: NormalizedProviderEvent[] } {
+  const ev = payload?.['event-data'];
+  if (!ev || typeof ev !== 'object') return { received: 0, events: [] };
+
+  const rawType = String(ev.event || '').toLowerCase();
+  let type: NormalizedProviderEvent['type'] | null = null;
+  let kind: NormalizedProviderEvent['kind'] | undefined;
+
+  if (rawType === 'failed' || rawType === 'bounced') {
+    type = 'bounced';
+    const sev = String(ev.severity || '').toLowerCase();
+    kind = sev === 'permanent' ? 'hard' : sev === 'temporary' ? 'soft' : 'unknown';
+  } else if (rawType === 'complained') {
+    type = 'complained';
+  } else if (rawType === 'delivered') {
+    type = 'delivered';
+  }
+
+  if (!type) return { received: 1, events: [] };
+
+  const msgId = ev.message?.headers?.['message-id'];
+  const providerMessageId = typeof msgId === 'string' && msgId.trim() ? msgId.trim() : null;
+  const unsentEmailId = parsePositiveInt(ev['user-variables']?.unsent_email_id);
+  const deliveryStatus = ev['delivery-status'] && typeof ev['delivery-status'] === 'object' ? ev['delivery-status'] : {};
+  const reason = typeof deliveryStatus.description === 'string' && deliveryStatus.description
+    ? deliveryStatus.description
+    : (typeof deliveryStatus.message === 'string' && deliveryStatus.message
+      ? deliveryStatus.message
+      : (typeof ev.reason === 'string' ? ev.reason : null));
+  const occurredAt = typeof ev.timestamp === 'number' && Number.isFinite(ev.timestamp)
+    ? Math.round(ev.timestamp * 1000)
+    : Date.now();
+
+  return {
+    received: 1,
+    events: [{
+      type,
+      kind,
+      recipient: typeof ev.recipient === 'string' ? ev.recipient : null,
+      reason,
+      providerEvent: String(ev.event || rawType),
+      occurredAt,
+      providerMessageId,
+      unsentEmailId,
+      rawJson: trimToMaxBytes(JSON.stringify(ev), MAX_RAW_EVENT_BYTES),
+    }],
+  };
+}
+
+function parsePostmarkEvents(payload: any): { received: number; events: NormalizedProviderEvent[] } {
+  if (!payload || typeof payload !== 'object') return { received: 0, events: [] };
+  const recordType = String(payload.RecordType || '');
+
+  let type: NormalizedProviderEvent['type'] | null = null;
+  let kind: NormalizedProviderEvent['kind'] | undefined;
+  if (recordType === 'Bounce') {
+    type = 'bounced';
+    const bType = String(payload.Type || '').toLowerCase();
+    kind = bType.includes('hard') ? 'hard' : (bType.includes('soft') || bType.includes('transient') ? 'soft' : 'unknown');
+  } else if (recordType === 'SpamComplaint') {
+    type = 'complained';
+  } else if (recordType === 'Delivery') {
+    type = 'delivered';
+  }
+
+  if (!type) return { received: 1, events: [] };
+
+  const providerMessageId = typeof payload.MessageID === 'string' && payload.MessageID.trim()
+    ? payload.MessageID.trim()
+    : null;
+  const unsentEmailId = parsePositiveInt(payload.Metadata?.unsent_email_id);
+  const recipient = typeof payload.Email === 'string'
+    ? payload.Email
+    : (typeof payload.Recipient === 'string' ? payload.Recipient : null);
+  const reason = typeof payload.Description === 'string' && payload.Description
+    ? payload.Description
+    : (typeof payload.Details === 'string' && payload.Details ? payload.Details : null);
+  const occurredMs = Date.parse(payload.BouncedAt || payload.DeliveredAt || payload.ReceivedAt || '');
+
+  return {
+    received: 1,
+    events: [{
+      type,
+      kind,
+      recipient,
+      reason,
+      providerEvent: recordType,
+      occurredAt: Number.isFinite(occurredMs) ? occurredMs : Date.now(),
+      providerMessageId,
+      unsentEmailId,
+      rawJson: trimToMaxBytes(JSON.stringify(payload), MAX_RAW_EVENT_BYTES),
+    }],
+  };
+}
+
+// ── Matching & persistence ─────────────────────────────────────────────────
+
+async function findMatchingEmail(
+  db: D1Database,
+  providerType: ProviderRecord['type'],
+  ev: NormalizedProviderEvent
+): Promise<EmailRow | null> {
+  if (ev.providerMessageId) {
+    const candidates = new Set<string>([ev.providerMessageId]);
+    if (providerType === 'sendgrid') {
+      const dotIdx = ev.providerMessageId.indexOf('.');
+      if (dotIdx > 0) candidates.add(ev.providerMessageId.slice(0, dotIdx));
+    } else if (providerType === 'mailgun') {
+      const stripped = ev.providerMessageId.replace(/^<|>$/g, '');
+      candidates.add(stripped);
+      candidates.add(`<${stripped}>`);
+    }
+    for (const candidate of candidates) {
+      const row = await db.prepare('SELECT * FROM emails WHERE provider_message_id = ?1 LIMIT 1')
+        .bind(candidate)
+        .first<EmailRow>();
+      if (row) return row;
+    }
+  }
+
+  if (ev.unsentEmailId !== null) {
+    const row = await db.prepare('SELECT * FROM emails WHERE id = ?1')
+      .bind(ev.unsentEmailId)
+      .first<EmailRow>();
+    if (row) return row;
+  }
+
+  return null;
+}
+
+/**
+ * Handle POST /api/provider-events/{provider_id}.
+ * Returns null if the path does not match.
+ */
+export async function handleProviderEventsRoute(
+  request: Request,
+  pathname: string,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<RouteResult | null> {
+  const match = pathname.match(/^\/api\/provider-events\/([^/]+)$/);
+  if (!match || request.method !== 'POST') return null;
+
+  const providerId = decodeURIComponent(match[1]);
+
+  const declaredLength = Number(request.headers.get('content-length') || '');
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_INBOUND_BODY_BYTES) {
+    return { status: 413, body: { error: 'Request body is too large', code: 'payload_too_large' } };
+  }
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_INBOUND_BODY_BYTES) {
+    return { status: 413, body: { error: 'Request body is too large', code: 'payload_too_large' } };
+  }
+
+  const provider = await getProviderById(env.DB, providerId);
+  if (!provider || provider.type === 'smtp') {
+    return { status: 404, body: { error: 'Provider not found', code: 'not_found' } };
+  }
+
+  let creds: Record<string, any> = {};
+  try {
+    creds = await decryptCredentials(provider.credentials_json || '{}', credentialKeys(env));
+  } catch {
+    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+  }
+
+  let parsedBody: any = null;
+  if (provider.type === 'mailgun') {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+    }
+  }
+
+  let verified = false;
+  if (provider.type === 'resend') {
+    verified = await verifyResendSvix(request, rawBody, creds);
+  } else if (provider.type === 'sendgrid') {
+    verified = await verifySendGridEcdsa(request, rawBody, creds);
+  } else if (provider.type === 'mailgun') {
+    verified = await verifyMailgunHmac(parsedBody, creds);
+  } else if (provider.type === 'postmark') {
+    verified = verifyPostmarkBasic(request, creds);
+  }
+
+  if (!verified) {
+    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+  }
+
+  if (parsedBody === null) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return { status: 400, body: { error: 'Invalid JSON body', code: 'invalid_json' } };
+    }
+  }
+
+  const parsed =
+    provider.type === 'resend' ? parseResendEvents(parsedBody)
+    : provider.type === 'sendgrid' ? parseSendGridEvents(parsedBody)
+    : provider.type === 'mailgun' ? parseMailgunEvents(parsedBody)
+    : parsePostmarkEvents(parsedBody);
+
+  const now = Date.now();
+  let enqueuedTotal = 0;
+
+  for (const ev of parsed.events) {
+    const email = await findMatchingEmail(env.DB, provider.type, ev);
+    if (!email) continue;
+
+    await env.DB.prepare(`
+      INSERT INTO email_events (
+        email_id, type, recipient, reason, provider_event,
+        occurred_at, received_at, provider_id, raw_json
+      )
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    `).bind(
+      email.id,
+      ev.type,
+      ev.recipient,
+      ev.reason,
+      ev.providerEvent,
+      ev.occurredAt,
+      now,
+      provider.id,
+      ev.rawJson
+    ).run();
+
+    const webhookType = `email.${ev.type}` as WebhookEventType;
+    const eventDetail: WebhookEmailEventDetail =
+      ev.type === 'bounced'
+        ? {
+            kind: ev.kind || 'unknown',
+            recipient: ev.recipient,
+            reason: ev.reason,
+            provider_event: ev.providerEvent,
+            occurred_at: ev.occurredAt,
+          }
+        : ev.type === 'complained'
+        ? {
+            recipient: ev.recipient,
+            reason: ev.reason,
+            provider_event: ev.providerEvent,
+            occurred_at: ev.occurredAt,
+          }
+        : {
+            recipient: ev.recipient,
+            provider_event: ev.providerEvent,
+            occurred_at: ev.occurredAt,
+          };
+
+    enqueuedTotal += await emitEmailWebhook(env, {
+      type: webhookType,
+      email,
+      status: email.status,
+      attempts: Math.max(1, email.attempts || 0),
+      fromEmail: email.from_email || provider.from_email,
+      provider: { id: provider.id, name: provider.name, type: provider.type },
+      providerMessageId: email.provider_message_id || ev.providerMessageId,
+      error: email.error ?? null,
+      event: eventDetail,
+    });
+  }
+
+  if (enqueuedTotal > 0) {
+    ctx.waitUntil(dispatchDueWebhookDeliveries(env));
+  }
+
+  return { status: 200, body: { received: parsed.received } };
+}
