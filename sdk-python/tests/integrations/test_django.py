@@ -31,7 +31,7 @@ from django.test import override_settings  # noqa: E402
 
 from helpers import MockTransport, accepted, api_error, verify_signed  # noqa: E402
 from servers import RawServer, http_response  # noqa: E402
-from unsent import Unsent, UnsentError  # noqa: E402
+from unsent import Unsent, UnsentError, UnsentValidationError  # noqa: E402
 from unsent.django import UnsentEmailBackend, message_to_send_kwargs  # noqa: E402
 
 
@@ -177,14 +177,60 @@ def test_idempotency_and_provider_headers_and_omit_from():
         assert "from" not in m2.calls[0].json
 
 
+def test_single_reply_to_is_sent_without_warning(caplog):
+    m, conn = backend()
+    with caplog.at_level(logging.WARNING, logger="unsent.django"):
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["r@x.co"], connection=conn).send()
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["Support <support@x.co>"], connection=conn).send()
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["", "  ", "only@x.co"], connection=conn).send()
+    assert m.calls[0].json["reply_to"] == "r@x.co"
+    assert m.calls[1].json["reply_to"] == "support@x.co"
+    assert m.calls[2].json["reply_to"] == "only@x.co"
+    assert caplog.text == ""
+
+
+def test_empty_or_blank_reply_to_is_omitted_without_warning(caplog):
+    m, conn = backend()
+    with caplog.at_level(logging.WARNING, logger="unsent.django"):
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=[], connection=conn).send()
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["", "   "], connection=conn).send()
+        msg_none = EmailMessage("S", "b", "me@x.co", ["a@x.co"], connection=conn)
+        msg_none.reply_to = None  # type: ignore[assignment]
+        msg_none.send()
+    for call in m.calls:
+        assert "reply_to" not in call.json
+    assert caplog.text == ""
+
+
+def test_invalid_single_reply_to_raises_validation_error():
+    m, conn = backend()
+    with pytest.raises(UnsentValidationError) as ei:
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["not-an-email"], connection=conn).send()
+    assert ei.value.code == "invalid_reply_to"
+    assert ei.value.field == "reply_to"
+    assert m.calls == []
+
+    m2, conn2 = backend()
+    with pytest.raises(UnsentValidationError) as ei2:
+        EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["a@x.co, b@x.co"], connection=conn2).send()
+    assert ei2.value.code == "invalid_reply_to"
+    assert m2.calls == []
+
+    m_quiet, quiet = backend(fail_silently=True)
+    assert EmailMessage("S", "b", "me@x.co", ["a@x.co"], reply_to=["not-an-email"], connection=quiet).send() == 0
+    assert m_quiet.calls == []
+
+
 def test_unsupported_features_log_a_warning(caplog):
     m, conn = backend()
-    msg = EmailMultiAlternatives("S", "b", "me@x.co", ["a@x.co"], reply_to=["r@x.co"], connection=conn)
+    msg = EmailMultiAlternatives("S", "b", "me@x.co", ["a@x.co"], reply_to=["r1@x.co", "r2@x.co"], connection=conn)
     msg.attach_alternative("BEGIN:VCALENDAR", "text/calendar")
     with caplog.at_level(logging.WARNING, logger="unsent.django"):
         msg.send()
     text = caplog.text
-    assert "text/calendar" in text and "reply_to" in text
+    assert "text/calendar" in text
+    assert "reply_to" in text and "one" in text
+    assert "reply_to" not in m.calls[0].json
 
 
 def test_lazy_translation_strings_are_accepted():

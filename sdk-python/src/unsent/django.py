@@ -64,6 +64,24 @@ def _attachment(att: Any) -> Dict[str, Any]:
     }
 
 
+def _extract_reply_to(message: EmailMessage) -> Optional[str]:
+    """Return a single bare ``reply_to`` address, or ``None`` (warning when multiple are given)."""
+    raw = getattr(message, "reply_to", None)
+    if not raw:
+        return None
+    items: Sequence[Any] = [raw] if isinstance(raw, (str, bytes)) else list(raw)
+    non_empty = [a for a in items if a is not None and str(a).strip()]
+    if not non_empty:
+        return None
+    if len(non_empty) == 1:
+        return _bare(non_empty[0])
+    logger.warning(
+        "Multiple reply_to addresses (%d) were ignored: the Unsent API only supports one reply_to address",
+        len(non_empty),
+    )
+    return None
+
+
 def message_to_send_kwargs(message: EmailMessage, *, omit_from: bool = False) -> Dict[str, Any]:
     """Translate a Django ``EmailMessage`` into keyword arguments for :meth:`unsent.Unsent.send`."""
     html: Optional[str] = None
@@ -78,8 +96,7 @@ def message_to_send_kwargs(message: EmailMessage, *, omit_from: bool = False) ->
             html = str(content)
         elif mimetype != "text/html":
             logger.warning("Dropping %r alternative: the Unsent API only supports text and HTML bodies", mimetype)
-    if getattr(message, "reply_to", None):
-        logger.warning("reply_to is not supported by the Unsent API and was ignored")
+    reply_to = _extract_reply_to(message)
 
     kwargs: Dict[str, Any] = {
         "to": [_bare(a) for a in message.to],
@@ -89,6 +106,8 @@ def message_to_send_kwargs(message: EmailMessage, *, omit_from: bool = False) ->
         "html": html,
         "text": text,
     }
+    if reply_to is not None:
+        kwargs["reply_to"] = reply_to
     if message.attachments:
         kwargs["attachments"] = [_attachment(a) for a in message.attachments]
     if message.from_email and not omit_from:
