@@ -223,6 +223,26 @@ describe('status and health', () => {
     expect(m.calls[0]!.headers.has('X-API-Key')).toBe(false);
   });
 
+  it('health() maps the optional version and features, ignoring junk', async () => {
+    const { unsent } = setup(() =>
+      json({ status: 'ok', runtime: 'cf_worker', d1: 'bound', timestamp: 1780000000000, version: '1.2.1', features: { u1: true, u2: false, u3: 'yes' } }),
+    );
+    expect(await unsent.health()).toEqual({
+      status: 'ok',
+      runtime: 'cf_worker',
+      d1: 'bound',
+      timestamp: new Date(1780000000000),
+      version: '1.2.1',
+      features: { u1: true, u2: false },
+    });
+    for (const v of [{ version: 5, features: 'x' }, { version: '', features: [true] }, { version: null, features: null }, { version: 5, features: { u1: 'yes' } }]) {
+      const { unsent: u } = setup(() => json({ status: 'ok', runtime: 'cf_worker', d1: 'bound', timestamp: 1780000000000, ...v }));
+      const h = await u.health();
+      expect('version' in h).toBe(false);
+      expect('features' in h).toBe(false);
+    }
+  });
+
   it('status() rejects bad credentials with a hint', async () => {
     const { unsent } = setup(() => apiError(401, 'invalid_api_key', 'Unauthorized: Invalid credentials or expired session'));
     await expect(unsent.status()).rejects.toMatchObject({ status: 401, code: 'invalid_api_key', hint: expect.stringMatching(/API_KEY/) });
