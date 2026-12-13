@@ -206,7 +206,7 @@ def test_wrong_credentials_give_actionable_errors():
     e2 = pytest.raises(UnsentAuthenticationError, bad_key.send, to="a@example.com", subject="s", text="t").value
     assert e2.code == "invalid_api_key" and "api_key" in e2.hint
     e4 = pytest.raises(UnsentAuthenticationError, bad_key.status).value
-    assert e4.status == 401 and "api_key" in e4.hint and e4.code == "unauthorized"
+    assert e4.status == 401 and "api_key" in e4.hint and e4.code == "invalid_api_key"
     assert API_SECRET not in str(e1 if MODE != "api-key-only" else e4)
 
 

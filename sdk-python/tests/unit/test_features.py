@@ -285,6 +285,32 @@ class TestSendValidationAndHints:
         err = flavor.raises(lambda: c.send(**BASE_MSG))
         assert err.code == code and err.hint is not None and needle in err.hint
 
+    def test_409_conflict_with_null_id_leaves_existing_email_id_none(self, flavor):
+        from unsent import UnsentConflictError
+
+        m, c = setup(
+            flavor,
+            lambda r, n: resp({"error": "Idempotency key was already used for a different email", "code": "idempotency_key_conflict", "id": None}, 409),
+        )
+        err = flavor.raises(lambda: c.send(**BASE_MSG, idempotency_key="shared-key"))
+        assert isinstance(err, UnsentConflictError)
+        assert err.code == "idempotency_key_conflict"
+        assert err.existing_email_id is None
+
+    def test_forbidden_and_server_misconfigured_error_mapping(self, flavor):
+        from unsent import UnsentServerError
+
+        _, c403 = setup(flavor, lambda r, n: api_error(403, "forbidden", "Forbidden"))
+        err403 = flavor.raises(lambda: c403.status())
+        assert isinstance(err403, UnsentPermissionError)
+        assert err403.code == "forbidden" and "admin dashboard session" in err403.hint
+
+        m500, c500 = setup(flavor, lambda r, n: api_error(500, "server_misconfigured", "Server misconfiguration"), max_retries=3)
+        err500 = flavor.raises(lambda: c500.send(**BASE_MSG))
+        assert isinstance(err500, UnsentServerError)
+        assert err500.code == "server_misconfigured" and "missing configuration" in err500.hint
+        assert len(m500.calls) == 1  # never retried
+
 
 class TestListAndIterateFilters:
     def test_sends_priority_and_metadata_query_params(self, flavor):
@@ -354,6 +380,33 @@ class TestListAndIterateFilters:
             with pytest.raises(UnsentValidationError):
                 c.emails.iterate(**opts)
         assert m.calls == []
+
+    def test_combines_priority_and_metadata_with_all_existing_list_filters(self, flavor):
+        m, c = setup(flavor, lambda r, n: resp({"emails": [], "total": 0, "limit": 25, "offset": 5}))
+        flavor.run(
+            c.emails.list(
+                limit=25,
+                offset=5,
+                status="queued",
+                search="welcome",
+                from_="2026-01-01",
+                to="2026-01-31",
+                sort="created_at_asc",
+                priority="high",
+                metadata={"project": "acme"},
+            )
+        )
+        assert m.calls[0].query == {
+            "limit": "25",
+            "offset": "5",
+            "status": "queued",
+            "q": "welcome",
+            "from": "2026-01-01",
+            "to": "2026-01-31",
+            "sort": "created_at_asc",
+            "priority": "high",
+            "metadata.project": "acme",
+        }
 
 
 class TestNewEmailMapping:
@@ -618,6 +671,9 @@ class TestSenders:
 
         _, c404 = setup(flavor, lambda r, n: api_error(404, "not_found"))
         assert isinstance(flavor.raises(lambda: c404.senders()), UnsentNotFoundError)
+
+        _, c_empty = setup(flavor, lambda r, n: resp({}))
+        assert flavor.run(c_empty.senders()) == SendersResult(senders=[], default_sender=None, api_key=None)
 
         _, c_ok = setup(flavor, lambda r, n: resp(self.WIRE))
         assert isinstance(flavor.raises(lambda: c_ok.senders(timeout=-1)), UnsentValidationError)
