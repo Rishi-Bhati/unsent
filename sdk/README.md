@@ -166,7 +166,7 @@ for await (const email of unsent.emails.iterate({ status: 'failed', priority: 'h
 
 const { queued, queuedByPriority } = await unsent.status(); // { queued, sending, sent, failed, queuedByPriority?: { high, normal, bulk } }
 const { senders, defaultSender, apiKey } = await unsent.senders(); // active senders allowed for this API key (also verifies credentials)
-await unsent.health();   // public liveness probe (does not verify credentials)
+const health = await unsent.health(); // public liveness probe (no credentials): status/runtime/d1/timestamp, plus version/features when reported
 ```
 
 Dates come back as `Date` objects and fields are camelCase (`htmlBody`, `providerUsed`, `replyTo`, `providerMessageId`, `createdAt`, ...).
