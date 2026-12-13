@@ -375,7 +375,7 @@ except UnsentAPIError as err:      # err.status, err.code, err.reason, err.hint,
 | `UnsentTimeoutError` | A request or `wait` timed out | `timeout` |
 | `UnsentConnectionError` | No HTTP response (DNS, TLS, reset); also `aborted` | `connection_error`, `aborted` |
 
-All of them expose `code`, `reason`, `hint`, `field` and `cause`; `UnsentAPIError` adds `status`, `body` and `existing_email_id`. Messages include a fix hint where the SDK knows one, for example "Check that api_secret matches the API_SECRET secret of your Unsent deployment".
+All of them expose `code`, `reason`, `hint`, `field` and `__cause__`; `UnsentAPIError` adds `status`, `body`, `existing_email_id`, `retry_after` and `server_time`. Messages include a fix hint where the SDK knows one, for example "Check that api_secret matches the API_SECRET secret of your Unsent deployment".
 
 ## Client options
 

@@ -267,6 +267,25 @@ class TestRejecting:
             verify_webhook(b, {**h, "Unsent-Signature": hdr}, SECRET, now=NOW)
         assert ei.value.code == "invalid_webhook_signature"
 
+    def test_caps_signature_candidates_at_10(self):
+        b, h = make_delivery()
+        good = h["Unsent-Signature"]
+        ten_bad = " ".join(f"v1={i:064x}" for i in range(10))
+        with pytest.raises(UnsentWebhookError) as ei:
+            verify_webhook(b, {**h, "Unsent-Signature": f"{ten_bad} {good}"}, SECRET, now=NOW)
+        assert ei.value.code == "invalid_webhook_signature"
+
+    def test_rejects_duplicate_webhook_id_headers_and_empty_signed_body(self):
+        b, h = make_delivery()
+        with pytest.raises(UnsentWebhookError) as e_dup:
+            verify_webhook(b, {**h, "Unsent-Webhook-Id": ["evt_1", "evt_2"]}, SECRET, now=NOW)
+        assert e_dup.value.code == "invalid_webhook_signature"
+
+        b_empty, h_empty = make_delivery(body="")
+        with pytest.raises(UnsentWebhookError) as e_empty:
+            verify_webhook(b_empty, h_empty, SECRET, now=NOW)
+        assert e_empty.value.code == "invalid_webhook_payload"
+
     @pytest.mark.parametrize(
         "mutator",
         [
