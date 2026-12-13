@@ -1,8 +1,11 @@
-# Serverless Email Queue Service
+# Unsent
 
+[![npm](https://img.shields.io/npm/v/unsent-sdk?label=npm)](https://www.npmjs.com/package/unsent-sdk)
+[![PyPI](https://img.shields.io/pypi/v/unsent-sdk?label=PyPI)](https://pypi.org/project/unsent-sdk/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Report Issues Here](https://img.shields.io/badge/Report-Issues%20Here-orange?style=for-the-badge)](https://reportary.onrender.com/p/ux9b2b8F4pikYYwWBtPU5aCaB-4yT1ywXLPdU9k2EnQepHVsdO5EoSaUcehcwCEt/)
 
-A serverless email queuing and delivery service built on Cloudflare Workers and Cloudflare D1 (SQLite).
+A self-hosted email API that runs on Cloudflare Workers and Cloudflare D1 (SQLite). You deploy it to your own Cloudflare account, connect one or more email providers, and send email from your apps through it with the `unsent-sdk` client for JavaScript, Python, Go, Ruby or Rust.
 
 ## What Is It
 
@@ -18,6 +21,23 @@ It includes an embedded, authenticated single-page administration dashboard for 
 - Resilient Background Processing: Utilizes atomic database locks (`UPDATE ... RETURNING`) and self-healing cron fallbacks to ensure emails are never lost, duplicated, or permanently stuck in transit.
 
 ## How to Install
+
+### Let your AI agent set it up
+
+Copy this prompt into your coding agent (Claude Code, Cursor, Codex and similar) from inside the project that should send email. The agent deploys Unsent to your Cloudflare account and connects your project to it. It asks you for the Cloudflare login and a few names along the way.
+
+```text
+Set up Unsent (https://github.com/Rishi-Bhati/unsent), a self-hosted email API on Cloudflare Workers, and connect this project to it.
+
+1. Check that Node.js 18 or later and git are installed. Clone the repo into a folder outside this project and read its README.md before running anything.
+2. Ask me to run `npx wrangler login` myself, and wait until `npx wrangler whoami` shows I am logged in.
+3. Ask me for a Worker name (default "unsent"), an optional custom domain that is already on my Cloudflare account, and a dashboard username (default "admin"). Then run the installer from the clone without prompts:
+   ./install.sh --yes --worker-name <name> --admin-user <user> [--domain <host>]
+4. The installer saves the generated credentials in the clone's .env file. Never print API_SECRET, ENCRYPTION_KEY or ADMIN_PASSWORD in the chat. Tell me where the file is instead.
+5. Check the deployment: GET https://<worker-url>/api/health must return JSON.
+6. In this project, install the Unsent SDK for its language (npm install unsent-sdk or pip install unsent-sdk; see the Official SDKs section of the Unsent README for others). Add UNSENT_BASE_URL (the Worker URL), UNSENT_API_KEY (API_KEY from the clone's .env) and UNSENT_API_SECRET (API_SECRET from the same file) to this project's environment file, and make sure that file is git-ignored. Then add a minimal example of sending an email where this project needs it.
+7. Tell me to open the dashboard at the Worker URL, sign in with ADMIN_USERNAME and ADMIN_PASSWORD from the clone's .env, add an email provider (SMTP, Resend, SendGrid, Mailgun or Postmark) and send a test email.
+```
 
 ### Quick install (one command)
 
@@ -164,7 +184,7 @@ npm run deploy
 `npm run deploy` applies any pending D1 migrations to the production database before deploying, so the schema is always updated before the new code goes live.
 
 Once deployed, your live service URL will be displayed in the terminal:
-`https://reportary-email-service.<your-subdomain>.workers.dev`
+`https://<name in wrangler.toml>.<your-subdomain>.workers.dev`
 
 ## Upgrading
 
@@ -181,7 +201,7 @@ Before you upgrade an existing deployment, read the Upgrade notes for the releas
 Third-party credentials (SMTP passwords, Resend/SendGrid API keys, Postmark tokens) stored in Cloudflare D1 are encrypted using AES-256-GCM with a key derived from `ENCRYPTION_KEY`, a server-only secret that is separate from the `API_SECRET` used by API clients. Records written before `ENCRYPTION_KEY` was set are re-encrypted automatically by the cron trigger. If `ENCRYPTION_KEY` is not set, saving provider credentials fails, unless `ALLOW_LEGACY_CREDENTIAL_KEY=true` is set, which derives the key from `API_SECRET` instead. Each record uses an independent 96-bit initialization vector (`IV`). Database backups and raw database dumps contain only ciphertext, never plaintext secrets. Decryption occurs solely in Worker memory during email dispatch.
 
 2. HMAC-SHA256 Request Signing and Anti-Replay Protection
-In `signed` and `full` security modes, API requests require HMAC-SHA256 signatures over a canonical string composed of the Unix timestamp, unique nonce, routing headers, and SHA-256 body hash. Timestamps are strictly verified within a +/- 3-minute window, and nonces are recorded in D1 to prevent replay and capture attacks.
+In `signed` and `full` security modes, API requests require HMAC-SHA256 signatures over a canonical string composed of the Unix timestamp, unique nonce and SHA-256 body hash. The method and path are not part of the signature. Timestamps are strictly verified within a +/- 3-minute window, and nonces are recorded in D1 to prevent replay and capture attacks.
 
 3. Constant-Time Cryptographic Verification
 All API key checks and signature comparisons utilize constant-time equality checks (`timingSafeEqual`) to prevent timing side-channel attacks.
@@ -238,9 +258,11 @@ Official clients handle request signing, nonces, idempotency keys, retries and a
 |---|---|---|
 | JavaScript / TypeScript | `npm install unsent-sdk` | [![npm](https://img.shields.io/npm/v/unsent-sdk)](https://www.npmjs.com/package/unsent-sdk) |
 | Python | `pip install unsent-sdk` | [![PyPI](https://img.shields.io/pypi/v/unsent-sdk)](https://pypi.org/project/unsent-sdk/) |
-| Ruby | `gem install unsent-sdk` | [![Gem](https://img.shields.io/gem/v/unsent-sdk)](https://rubygems.org/gems/unsent-sdk) |
-| Rust | `cargo add unsent-sdk` | [![crates.io](https://img.shields.io/crates/v/unsent-sdk)](https://crates.io/crates/unsent-sdk) |
-| Go | `go get github.com/Rishi-Bhati/unsent/sdk-go@latest` | [![Go Reference](https://pkg.go.dev/badge/github.com/Rishi-Bhati/unsent/sdk-go.svg)](https://pkg.go.dev/github.com/Rishi-Bhati/unsent/sdk-go) |
+| Go | `go get github.com/Rishi-Bhati/unsent/sdk-go@main` | Not tagged yet; installs from GitHub |
+| Ruby | `gem 'unsent-sdk', git: 'https://github.com/Rishi-Bhati/unsent', glob: 'sdk-ruby/*.gemspec'` in your Gemfile | Not on RubyGems yet; installs from GitHub |
+| Rust | `cargo add unsent-sdk --git https://github.com/Rishi-Bhati/unsent` | Not on crates.io yet; installs from GitHub |
+
+All five SDKs read the same three environment variables: `UNSENT_BASE_URL` (your Worker URL), `UNSENT_API_KEY` and `UNSENT_API_SECRET` (the `API_KEY` and `API_SECRET` values from your `.env`).
 
 Maintainers: see [RELEASING.md](RELEASING.md) for how each SDK is released.
 
@@ -279,7 +301,7 @@ client.Send(ctx, unsent.SendParams{To: []string{"user@example.com"}, Subject: "W
 
 ### Ruby
 
-[`sdk-ruby/`](sdk-ruby/README.md) — `gem install unsent-sdk`. No runtime dependencies, with an ActionMailer delivery method for Rails:
+[`sdk-ruby/`](sdk-ruby/README.md) — install from GitHub with the Gemfile line above. No runtime dependencies, with an ActionMailer delivery method for Rails:
 
 ```ruby
 client = Unsent::Client.new   # reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET
@@ -288,7 +310,7 @@ client.send_email(to: 'user@example.com', subject: 'Welcome', html: '<p>Hello!</
 
 ### Rust
 
-[`sdk-rust/`](sdk-rust/README.md) — `cargo add unsent-sdk`. Async on tokio + reqwest (rustls), no `unsafe` code:
+[`sdk-rust/`](sdk-rust/README.md) — `cargo add unsent-sdk --git https://github.com/Rishi-Bhati/unsent`. Async on tokio + reqwest (rustls), no `unsafe` code:
 
 ```rust
 let client = unsent::Unsent::from_env()?;
