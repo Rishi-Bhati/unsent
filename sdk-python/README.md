@@ -199,6 +199,8 @@ page = unsent.emails.list(
 status = unsent.status()    # QueueStatus (with queued_by_priority when supported); also verifies credentials
 senders = unsent.senders()  # SendersResult: active senders allowed for this API key (and default_sender)
 health = unsent.health()    # public liveness probe (does not verify credentials)
+
+`health` also reports the server `version` and the contract `features` it supports (`u1`…`u6`); both are `None` on older servers or when the server sends junk.
 ```
 
 `list` filters: `limit` 1-200, `offset` ≥ 0, `status` one of `queued | sending | sent | failed`, `priority` one of `high | normal | bulk`, `metadata` (mapping of up to 5 exact key/value string filters), `search` (matches subject, recipients, sender, provider, body and error text), `from_` / `to` (a `date`/`datetime` or `YYYY-MM-DD`, UTC day bounds) and `sort` one of `updated_at_desc | updated_at_asc | created_at_desc | created_at_asc | attempts_desc`. The status, sort, priority and metadata filters are validated client-side.

@@ -255,6 +255,10 @@ class Health:
     runtime: str
     d1: str
     timestamp: _dt.datetime
+    #: Server release, e.g. ``"1.2.1"``. ``None`` on servers that predate the field.
+    version: Optional[str] = None
+    #: Contract features the server supports (``u1``…``u6``). ``None`` when not reported.
+    features: Optional[Dict[str, bool]] = None
 
 
 _SENSITIVE_HEADERS = {"x-api-key", "x-signature"}

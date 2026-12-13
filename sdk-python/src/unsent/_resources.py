@@ -399,7 +399,18 @@ def map_health(res: _core.CallResult) -> Health:
 
     ts = as_number(d.get("timestamp"))
     when = to_date(ts) if ts and math.isfinite(ts) else _dt.datetime.now(_dt.timezone.utc)
-    return Health(status=s("status"), runtime=s("runtime"), d1=s("d1"), timestamp=when)
+
+    version = as_str(d.get("version")) or None
+    features: Optional[Dict[str, bool]] = None
+    raw_features = d.get("features")
+    if isinstance(raw_features, dict):
+        mapped: Dict[str, bool] = {}
+        for key, value in raw_features.items():
+            name = as_str(key)
+            if name is not None and isinstance(value, bool):
+                mapped[name] = value
+        features = mapped or None
+    return Health(status=s("status"), runtime=s("runtime"), d1=s("d1"), timestamp=when, version=version, features=features)
 
 
 @guarded
