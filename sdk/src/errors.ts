@@ -122,7 +122,7 @@ const HINTS: Record<string, string> = Object.assign(Object.create(null) as Recor
   invalid_api_key: 'Check that apiKey matches the API_KEY secret of your Unsent deployment.',
   unauthorized: 'Check that apiKey matches the API_KEY secret of your Unsent deployment.',
   invalid_signature:
-    'Check that apiSecret matches the API_SECRET secret of your Unsent deployment (no extra whitespace).',
+    "Check that apiSecret matches the API_SECRET secret of your Unsent deployment (no extra whitespace). For a managed key, use that key's own secret.",
   missing_signature:
     'The server requires signed requests. Pass apiSecret (UNSENT_API_SECRET) to the client.',
   nonce_reused: 'A nonce was replayed. This should not happen with the SDK; check for proxies that duplicate requests.',

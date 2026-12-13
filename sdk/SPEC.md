@@ -10,7 +10,7 @@ reference implementation; when this document and the server (`src/index.ts`, `sr
 |---|---|---|
 | `base_url` | `UNSENT_BASE_URL` | Required. Normalized: trimmed, query/fragment dropped, trailing `/` removed, path prefix kept. |
 | `api_key` | `UNSENT_API_KEY` | Required. Trimmed. Must be printable ASCII (0x20-0x7e); otherwise a config error (never put it in a header unchecked). |
-| `api_secret` | `UNSENT_API_SECRET` | Optional (needed unless server is `api-key-only`). Trimmed. |
+| `api_secret` | `UNSENT_API_SECRET` | Optional (needed unless server is `api-key-only`). Trimmed. For a managed key (U6), this is that key's own secret, not the deployment `API_SECRET`. |
 | `default_from`, `default_provider_id` | | Used when a send omits them. |
 | `timeout` | | Per attempt. Default 30 s. Must be > 0 and finite. |
 | `max_retries` | | Default 3, integer 0-10. |
@@ -32,7 +32,8 @@ Base: `{base_url}` + path. All bodies JSON, UTF-8.
 Headers: `X-API-Key: <api_key>`, `Content-Type: application/json`, `Accept: application/json`,
 `User-Agent: unsent-sdk-<lang>/<version>`.
 
-If `api_secret` is set, **always sign** (works in every server mode):
+If `api_secret` is set, **always sign** (works in every server mode). Use the deployment `API_SECRET` for the root
+key, or the managed key's own secret for a managed key:
 
 ```
 timestamp = floor((now_ms + clock_offset_ms) / 1000)            # decimal string
@@ -72,7 +73,7 @@ Responses: `202` new email, `200` idempotent replay (`idempotent_replay: true`, 
 - `GET /api/emails?limit&offset&status&q&from&to&sort&priority&metadata.<key>=<value>` → `{ emails, total, limit, offset }`
 - `GET /api/status` → `{ queued, sending, sent, failed, queued_by_priority?: { high, normal, bulk } }`
 - `GET /api/senders` → `{ senders: [{ email, name, requires_provider_id, providers: [{ id, name, type, routing_policy, is_default, priority, daily_limit, daily_sent_today }] }], default_sender, api_key: { id, label, restricted } | null }` (active providers grouped by lowercased address; env SMTP fallback included only when no D1 provider is active; filtered to `allowed_from` for restricted managed keys; never contains credentials)
-- `GET /api/health` (no credentials) → `{ status, runtime, d1, timestamp }`
+- `GET /api/health` (no credentials) → `{ status, runtime, d1, timestamp, version?, features? }` (`version` is the server release; `features` maps contract ids `u1`…`u6` to booleans; both are absent on older servers)
 
 Query params with empty/absent values are omitted. `from`/`to` are `YYYY-MM-DD` (UTC).
 `status` ∈ queued|sending|sent|failed; `sort` ∈ updated_at_desc|updated_at_asc|created_at_desc|created_at_asc|attempts_desc;
@@ -163,7 +164,7 @@ Error body: `{ error, code, reason?, field? }`; `code` falls back to `internal_e
 | code | hint |
 |---|---|
 | invalid_api_key, unauthorized | Check that apiKey matches the API_KEY secret of your Unsent deployment. |
-| invalid_signature | Check that apiSecret matches the API_SECRET secret of your Unsent deployment (no extra whitespace). |
+| invalid_signature | Check that apiSecret matches the API_SECRET secret of your Unsent deployment (no extra whitespace). For a managed key, use that key's own secret. |
 | missing_signature | The server requires signed requests. Pass apiSecret (UNSENT_API_SECRET) to the client. |
 | timestamp_skew (with secret) | Your system clock differs from the server by more than 3 minutes. Sync it (NTP). |
 | timestamp_skew / invalid_nonce (no secret) | The server requires signed requests. Pass apiSecret (UNSENT_API_SECRET) to the client. |

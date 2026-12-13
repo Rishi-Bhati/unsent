@@ -4,7 +4,7 @@ import { randomUuid } from './crypto';
 import { UnsentConfigError, UnsentConnectionError, UnsentError, UnsentTimeoutError, UnsentValidationError } from './errors';
 import { HttpClient, MAX_TIMEOUT_MS, normalizeBaseUrl } from './http';
 import { invalidResponse, isObject, mapEmail, mapEmailDetail, mapSenders, num, status as toStatus, str } from './mapping';
-import { metadataFilterQuery, validateHeaders, validateMetadata, validatePriority, validatePriorityFilter, validateReplyTo } from './validate';
+import { metadataFilterQuery, setOwn, validateHeaders, validateMetadata, validatePriority, validatePriorityFilter, validateReplyTo } from './validate';
 import type {
   Address,
   Email,
@@ -47,6 +47,17 @@ function abortedError(signal?: AbortSignal): UnsentConnectionError {
 
 function isFinal(email: Pick<Email, 'status' | 'attempts'>): boolean {
   return email.status === 'sent' || (email.status === 'failed' && email.attempts >= MAX_DELIVERY_ATTEMPTS);
+}
+
+/** Boolean entries of a health `features` map; anything else in the response is ignored. */
+function mapFeatures(v: unknown): Record<string, boolean> | undefined {
+  if (!isObject(v)) return undefined;
+  const out: Record<string, boolean> = {};
+  for (const key of Object.keys(v)) {
+    const enabled = v[key];
+    if (typeof enabled === 'boolean') setOwn(out, key, enabled);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function safeMessage(err: unknown): string {
@@ -649,11 +660,15 @@ export class Unsent {
       const d = res.data;
       if (!isObject(d)) throw invalidResponse('the health response is not an object');
       const ts = new Date(num(d.timestamp) || Date.now());
+      const version = typeof d.version === 'string' && d.version ? d.version : undefined;
+      const features = mapFeatures(d.features);
       return {
         status: str(d.status),
         runtime: str(d.runtime),
         d1: str(d.d1),
         timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
+        ...(version && { version }),
+        ...(features && { features }),
       };
     });
   }

@@ -255,6 +255,10 @@ export interface Health {
   runtime: string;
   d1: string;
   timestamp: Date;
+  /** Server release, e.g. `1.2.1`. Absent on servers that predate the field. */
+  version?: string;
+  /** Contract features the server supports (`u1`…`u6`). Absent on servers that predate the field. */
+  features?: Record<string, boolean>;
 }
 
 export interface UnsentOptions {

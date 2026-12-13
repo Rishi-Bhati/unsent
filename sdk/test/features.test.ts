@@ -144,6 +144,9 @@ describe('send(): client-side validation (nothing is sent)', () => {
     ['replyTo: space inside', { replyTo: 'a b@c.co' }, 'invalid_reply_to'],
     ['replyTo: quotes', { replyTo: '"a"@b.co' }, 'invalid_reply_to'],
     ['replyTo: LF', { replyTo: 'a@b.co\nBcc: x@y.co' }, 'invalid_reply_to'],
+    ['replyTo: leading LF is not trimmed away', { replyTo: '\nok@x.co' }, 'invalid_reply_to'],
+    ['replyTo: trailing LF is not trimmed away', { replyTo: 'ok@x.co\n' }, 'invalid_reply_to'],
+    ['replyTo: internal tab (control char)', { replyTo: 'ok\t@x.co' }, 'invalid_reply_to'],
     ['replyTo: CR', { replyTo: 'a@b.co\r' + 'x' }, 'invalid_reply_to'],
     ['replyTo: NUL', { replyTo: 'a@b.co\0' + 'x' }, 'invalid_reply_to'],
     ['replyTo: control char', { replyTo: 'a\x07@b.co' }, 'invalid_reply_to'],
@@ -163,6 +166,9 @@ describe('send(): client-side validation (nothing is sent)', () => {
     ['headers: null value', { headers: { 'List-Id': null } }, 'invalid_header_value', 'headers.List-Id'],
     ['headers: blank value', { headers: { 'List-Id': '   ' } }, 'invalid_header_value', 'headers.List-Id'],
     ['headers: LF in value', { headers: { 'List-Id': 'a <b.c>\nBcc: x@y.co' } }, 'invalid_header_value', 'headers.List-Id'],
+    ['headers: leading LF is not trimmed away', { headers: { 'List-Id': '\nNews <a.b>' } }, 'invalid_header_value', 'headers.List-Id'],
+    ['headers: trailing LF is not trimmed away', { headers: { 'List-Id': 'News <a.b>\n' } }, 'invalid_header_value', 'headers.List-Id'],
+    ['headers: NUL after a valid value', { headers: { 'List-Id': 'News <a.b>\0' } }, 'invalid_header_value', 'headers.List-Id'],
     ['headers: CR in value', { headers: { 'List-Id': 'a <b.c>\r' + 'x' } }, 'invalid_header_value'],
     ['headers: NUL in value', { headers: { 'List-Id': 'a <b.c>\0' + 'x' } }, 'invalid_header_value'],
     ['headers: DEL in value', { headers: { 'List-Id': 'a <b.c>\x7f' + 'x' } }, 'invalid_header_value'],
@@ -232,6 +238,13 @@ describe('send(): client-side validation (nothing is sent)', () => {
     await unsent.send({ ...base, headers: { 'List-Id': 'News\tletter <a.b>' }, metadata: { name: 'Grüße 日本語 🎉' } });
     expect(m.calls[0]!.json.headers['List-Id']).toBe('News\tletter <a.b>');
     expect(m.calls[0]!.json.metadata.name).toBe('Grüße 日本語 🎉');
+  });
+
+  it('trims spaces and tabs at the edges of replyTo and header values, like the server', async () => {
+    const { m, unsent } = client();
+    await unsent.send({ ...base, replyTo: '\tsupport@example.com\t', headers: { 'List-Id': '\t News <news.example.com> \t' } });
+    expect(m.calls[0]!.json.reply_to).toBe('support@example.com');
+    expect(m.calls[0]!.json.headers['List-Id']).toBe('News <news.example.com>');
   });
 
   it('surfaces server-side field errors with their field and hint', async () => {
