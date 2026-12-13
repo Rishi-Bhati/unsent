@@ -4,7 +4,7 @@
  * an unhandled rejection and never touches Object.prototype.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Emails, Unsent, UnsentError } from '../src';
+import { Emails, Unsent, UnsentError, verifyWebhook } from '../src';
 import { attachmentFromFile } from '../src/node';
 import { accepted, json, mockFetch } from './helpers';
 
@@ -25,7 +25,8 @@ function okFetch() {
     if (req.url.pathname === '/api/send') return accepted(7);
     if (req.url.pathname === '/api/emails') return json({ emails: [{ id: 1, status: 'sent', attachments: [{ content: '='.repeat(10) }] }], total: 1, limit: 1, offset: 0 });
     if (req.url.pathname.startsWith('/api/emails/')) return json({ email: { id: 1, status: 'sent', attempts: 1 } });
-    if (req.url.pathname === '/api/status') return json({ queued: 1, sending: 0, sent: 0, failed: 0 });
+    if (req.url.pathname === '/api/status') return json({ queued: 1, sending: 0, sent: 0, failed: 0, queued_by_priority: { high: 0, normal: 1, bulk: 0 } });
+    if (req.url.pathname === '/api/senders') return json({ senders: [{ email: 'a@b.co', providers: [{ id: 'p' }] }], default_sender: 'a@b.co', api_key: { id: 'root' } });
     return json({ status: 'ok', timestamp: Date.now() });
   }).fetch;
 }
@@ -75,6 +76,25 @@ describe('ReDoS and algorithmic complexity (pathological 100k-1M char inputs)', 
     ['subject 1M', () => u.send({ ...msg, subject: 's'.repeat(1_000_000) })],
     ['text-only escape 1M', () => u.send({ ...msg, text: '<&>"\''.repeat(200_000) })],
     ['sign 2.9MB html', () => u.send({ ...msg, html: '€'.repeat(950_000) })],
+    // reply-to, headers, priority, metadata (all validated with linear scans; the length checks run first)
+    ['replyTo: 1M chars', () => u.send({ ...msg, replyTo: 'a'.repeat(1_000_000) + '@b.co' })],
+    ['replyTo: 100k @', () => u.send({ ...msg, replyTo: '@'.repeat(N) })],
+    ['replyTo: 1M spaces', () => u.send({ ...msg, replyTo: ' '.repeat(1_000_000) + 'a@b.co' })],
+    ['headers: List-Unsubscribe 1M <', () => u.send({ ...msg, headers: { 'List-Unsubscribe': '<'.repeat(1_000_000) } })],
+    ['headers: List-Unsubscribe 997 x "<a>,"', () => u.send({ ...msg, headers: { 'List-Unsubscribe': '<https://a>,'.repeat(83) + '<' } })],
+    ['headers: List-Unsubscribe 100k spaces', () => u.send({ ...msg, headers: { 'List-Unsubscribe': ' '.repeat(N) + '<https://a>' } })],
+    ['headers: List-Id 1M >', () => u.send({ ...msg, headers: { 'List-Id': '>'.repeat(1_000_000) } })],
+    ['headers: List-Id 990 x "<<"', () => u.send({ ...msg, headers: { 'List-Id': '<'.repeat(240) + 'x>' } })],
+    ['headers: 100k distinct names', () => u.send({ ...msg, headers: Object.fromEntries(Array.from({ length: N }, (_, i) => [`H${i}`, 'v'])) })],
+    ['headers: name 1M chars', () => u.send({ ...msg, headers: { ['a'.repeat(1_000_000)]: 'v' } })],
+    ['metadata: value 1M chars', () => u.send({ ...msg, metadata: { a: 'x'.repeat(1_000_000) } })],
+    ['metadata: 100k keys', () => u.send({ ...msg, metadata: Object.fromEntries(Array.from({ length: N }, (_, i) => [`k${i}`, 'v'])) })],
+    ['metadata: key 1M chars', () => u.send({ ...msg, metadata: { ['k'.repeat(1_000_000)]: 'v' } })],
+    ['list: metadata filter 1M value', () => u.emails.list({ metadata: { a: 'x'.repeat(1_000_000) } })],
+    ['list: metadata filter 100k keys', () => u.emails.list({ metadata: Object.fromEntries(Array.from({ length: N }, (_, i) => [`k${i}`, 'v'])) })],
+    ['verifyWebhook: 1M signature header', () => verifyWebhook({ payload: '{}', headers: { 'Unsent-Webhook-Id': 'evt_1', 'Unsent-Webhook-Timestamp': String(Math.floor(Date.now() / 1000)), 'Unsent-Signature': 'v1=' + 'a'.repeat(1_000_000) }, secret: 's' })],
+    ['verifyWebhook: 10k signatures', () => verifyWebhook({ payload: '{}', headers: { 'Unsent-Webhook-Id': 'evt_1', 'Unsent-Webhook-Timestamp': String(Math.floor(Date.now() / 1000)), 'Unsent-Signature': ('v1=' + 'a'.repeat(64) + ' ').repeat(10_000) }, secret: 's' })],
+    ['verifyWebhook: 2.9MB body', () => verifyWebhook({ payload: 'x'.repeat(2_900_000), headers: { 'Unsent-Webhook-Id': 'evt_1', 'Unsent-Webhook-Timestamp': String(Math.floor(Date.now() / 1000)), 'Unsent-Signature': 'v1=' + 'a'.repeat(64) }, secret: 's' })],
     ['list: date junk', () => u.emails.list({ from: '2024-01-01' + 'T'.repeat(N) })],
     ['list: search 1M', () => u.emails.list({ search: '%'.repeat(1_000_000) })],
     // URL normalisation (previously /\/+$/: quadratic)
@@ -162,7 +182,7 @@ function hostileObject(r: Rng): unknown {
 }
 
 function junk(r: Rng, depth = 0): unknown {
-  const k = Math.floor(r() * 30);
+  const k = Math.floor(r() * 34);
   switch (k) {
     case 0: return undefined;
     case 1: return null;
@@ -196,13 +216,17 @@ function junk(r: Rng, depth = 0): unknown {
     case 25: return { filename: junk(r, depth + 1), content: junk(r, depth + 1), contentType: junk(r, depth + 1) };
     case 26: return new String('a@b.co');
     case 27: return Promise.resolve('a@b.co');
+    case 28: return pick(r, [{ 'List-Id': 'x <a.b>' }, { 'list-unsubscribe': '<https://a.co/u>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }, { 'List-Unsubscribe': '<https://a.co/u>, <mailto:a@b.co>' }, { Bcc: 'a@b.co' }, { 'List-Id': 'x\r\nBcc: a@b.co' }, JSON.parse('{"__proto__":"x"}')]);
+    case 29: return pick(r, [{ project: 'acme' }, { a: 1 }, { 'a b': 'c' }, { k: 'x'.repeat(300) }, JSON.parse('{"__proto__":"x"}'), Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, 'v']))]);
+    case 30: return pick(r, ['high', 'normal', 'bulk', 'HIGH', 'urgent', '']);
+    case 31: return depth < 3 ? Object.fromEntries(Array.from({ length: Math.floor(r() * 4) }, () => [pick(r, ['List-Id', 'a', 'x y', '__proto__', 'List-Unsubscribe', 'constructor']), junk(r, depth + 1)])) : {};
     default: return hostileObject(r);
   }
 }
 
 function sendOptions(r: Rng): unknown {
   const base: Record<string, unknown> = { to: 'a@b.co', subject: 's', text: 't' };
-  const keys = ['to', 'cc', 'bcc', 'subject', 'html', 'text', 'attachments', 'from', 'providerId', 'idempotencyKey', 'signal', 'timeoutMs', 'maxRetries', 'path', '__proto__'];
+  const keys = ['to', 'cc', 'bcc', 'subject', 'html', 'text', 'attachments', 'from', 'providerId', 'idempotencyKey', 'signal', 'timeoutMs', 'maxRetries', 'path', '__proto__', 'replyTo', 'headers', 'priority', 'metadata', 'replyTo', 'headers', 'priority', 'metadata'];
   const n = 1 + Math.floor(r() * 3);
   for (let i = 0; i < n; i++) {
     const key = pick(r, keys);
@@ -216,7 +240,7 @@ function sendOptions(r: Rng): unknown {
 
 function listOptions(r: Rng): unknown {
   const o: Record<string, unknown> = {};
-  for (const key of ['limit', 'offset', 'status', 'search', 'from', 'to', 'sort', 'signal', 'timeoutMs', 'maxRetries', 'path', 'query']) {
+  for (const key of ['limit', 'offset', 'status', 'search', 'from', 'to', 'sort', 'signal', 'timeoutMs', 'maxRetries', 'path', 'query', 'priority', 'metadata']) {
     if (r() < 0.3) o[key] = junk(r);
   }
   return r() < 0.1 ? junk(r) : o;
@@ -264,6 +288,18 @@ describe('seeded fuzzing of every public method', () => {
     ],
     ['emails.wait', (u, r) => u.emails.wait((r() < 0.5 ? 1 : junk(r)) as never, { timeoutMs: junk(r), intervalMs: junk(r), signal: junk(r) } as never)],
     ['status', (u, r) => u.status(listOptions(r) as never)],
+    ['senders', (u, r) => u.senders(listOptions(r) as never)],
+    [
+      'verifyWebhook',
+      (_u, r) =>
+        verifyWebhook({
+          payload: r() < 0.5 ? (junk(r) as never) : '{}',
+          headers: r() < 0.5 ? (junk(r) as never) : ({ 'Unsent-Webhook-Id': junk(r), 'Unsent-Webhook-Timestamp': junk(r), 'Unsent-Signature': junk(r) } as never),
+          secret: r() < 0.5 ? (junk(r) as never) : 's',
+          toleranceSeconds: r() < 0.3 ? (junk(r) as never) : undefined,
+          now: r() < 0.3 ? (junk(r) as never) : undefined,
+        }),
+    ],
     ['health', (u, r) => u.health(listOptions(r) as never)],
     ['attachmentFromFile', (_u, r) => attachmentFromFile(junk(r) as never, junk(r) as never)],
   ];
@@ -364,6 +400,7 @@ describe('seeded fuzzing of every public method', () => {
         () => u.emails.get(1),
         () => u.emails.list(),
         () => u.status(),
+        () => u.senders(),
         () => u.health(),
         () => u.emails.wait(1, { timeoutMs: 50 }),
       ];

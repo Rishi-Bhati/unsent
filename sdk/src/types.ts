@@ -26,6 +26,16 @@ export interface RequestOptions {
   maxRetries?: number;
 }
 
+/** Queue priority: `high` is sent before `normal`, which is sent before `bulk`. Default `normal`. */
+export type EmailPriority = 'high' | 'normal' | 'bulk';
+
+/**
+ * Extra message headers. Only `List-Unsubscribe`, `List-Unsubscribe-Post` and `List-Id` are allowed
+ * (names are case-insensitive). Anything else is rejected before a request is made.
+ */
+export type EmailHeaders = Partial<Record<'List-Unsubscribe' | 'List-Unsubscribe-Post' | 'List-Id', string>> &
+  Record<string, string | undefined>;
+
 export interface SendEmailOptions extends RequestOptions {
   /**
    * Sender. Must match a provider configured in your Unsent dashboard. Omit it to use the default provider.
@@ -42,6 +52,21 @@ export interface SendEmailOptions extends RequestOptions {
   /** Plain-text body. If `html` is omitted, the SDK derives an HTML body from it. */
   text?: string;
   attachments?: Attachment[];
+  /** One bare address that replies go to, e.g. `support@example.com`. No names, no lists. */
+  replyTo?: string;
+  /**
+   * One-click unsubscribe and list headers: `List-Unsubscribe` (`<https://...>, <mailto:...>`),
+   * `List-Unsubscribe-Post` (exactly `List-Unsubscribe=One-Click`, needs an https `List-Unsubscribe` entry) and
+   * `List-Id` (text ending in `<list.example.com>`).
+   */
+  headers?: EmailHeaders;
+  /** Queue order: `high` before `normal` before `bulk`. Default `normal`. */
+  priority?: EmailPriority;
+  /**
+   * Up to 20 string labels stored with the email, returned on reads, filterable with `list({ metadata })` and included
+   * in webhook payloads. Keys: 1-40 of `A-Za-z0-9_.-`. Values: up to 256 characters. At most 4096 bytes in total.
+   */
+  metadata?: Record<string, string>;
   /** Force a specific provider by its ID (see the dashboard). Falls back to the client's `defaultProviderId`. */
   providerId?: string;
   /**
@@ -109,11 +134,37 @@ export interface Email {
   createdAt: Date;
   updatedAt: Date;
   attachments: AttachmentInfo[];
+  /** Reply-To address, or `null`. */
+  replyTo: string | null;
+  /** The extra headers that were sent (canonical names). `{}` when none. */
+  headers: Record<string, string>;
+  /** `normal` for emails queued without a priority and by servers that predate priorities. */
+  priority: EmailPriority;
+  /** Labels set at send time. `{}` when none. */
+  metadata: Record<string, string>;
+  /** The API key that queued the email: `root` (the environment key), `key_...`, or `null` (older or dashboard emails). */
+  apiKeyId: string | null;
+  /** The message id the provider returned when it accepted the email, once sent. */
+  providerMessageId: string | null;
+}
+
+/** A delivery event the provider reported for an email (bounce, complaint, delivery). */
+export interface EmailEvent {
+  /** What happened, as stored by the service (for example `bounced`, `complained` or `delivered`). */
+  type: string;
+  recipient: string | null;
+  reason: string | null;
+  /** The provider's own event name. */
+  providerEvent: string | null;
+  occurredAt: Date;
+  receivedAt: Date;
 }
 
 /** Full email, from `emails.get(id)`. Attachments include their base64 content. */
 export interface EmailDetail extends Omit<Email, 'attachments'> {
   attachments: Array<AttachmentInfo & { content: string }>;
+  /** Provider events matched to this email, oldest first as the server returns them. `[]` on servers without event tracking. */
+  events: EmailEvent[];
 }
 
 export interface ListEmailsOptions extends RequestOptions {
@@ -128,6 +179,13 @@ export interface ListEmailsOptions extends RequestOptions {
   /** Created on/before this day (UTC). `Date` or `YYYY-MM-DD`. */
   to?: Date | string;
   sort?: 'updated_at_desc' | 'updated_at_asc' | 'created_at_desc' | 'created_at_asc' | 'attempts_desc';
+  /** Only emails with this priority. */
+  priority?: EmailPriority;
+  /**
+   * Only emails whose metadata has all of these exact (case-sensitive) values, e.g. `{ project: 'acme' }`.
+   * At most 5 keys; values must be non-empty strings.
+   */
+  metadata?: Record<string, string>;
 }
 
 export interface ListEmailsResult {
@@ -152,6 +210,44 @@ export interface QueueStatus {
   sending: number;
   sent: number;
   failed: number;
+  /** Queue depth per priority. Missing when the server predates priorities. */
+  queuedByPriority?: { high: number; normal: number; bulk: number };
+}
+
+/** A provider that can send from a given address. */
+export interface SenderProvider {
+  /** `null` for the environment SMTP fallback. */
+  id: string | null;
+  name: string;
+  /** `smtp`, `resend`, `sendgrid`, `mailgun`, `postmark`... */
+  type: string;
+  routingPolicy: string;
+  isDefault: boolean;
+  /** Failover order (1 first); `null` for the environment SMTP fallback. */
+  priority: number | null;
+  /** `0` means unlimited. */
+  dailyLimit: number;
+  /** Emails sent today (UTC); `null` when the service does not count them (environment SMTP fallback). */
+  dailySentToday: number | null;
+}
+
+/** An address the API key may send from right now. */
+export interface Sender {
+  /** Lowercase address. */
+  email: string;
+  name: string | null;
+  /** `true` when every provider for this address is direct-only, so a send must pass `providerId`. */
+  requiresProviderId: boolean;
+  providers: SenderProvider[];
+}
+
+/** Result of `unsent.senders()`. */
+export interface SendersResult {
+  senders: Sender[];
+  /** The address used when `from` is omitted, or `null`. */
+  defaultSender: string | null;
+  /** The key that made the call. `null` on servers that do not report it. */
+  apiKey: { id: string; label: string; restricted: boolean } | null;
 }
 
 export interface Health {
