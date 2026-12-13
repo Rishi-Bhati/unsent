@@ -61,7 +61,9 @@ jobs:
 
   sdk-python:
     name: SDK (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # Pinned: actions/setup-python has no Python 3.9 build for Ubuntu 26.04 (ubuntu-latest), and the
+    # package still supports 3.9 (requires-python >= 3.9). ubuntu-24.04 has it.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
