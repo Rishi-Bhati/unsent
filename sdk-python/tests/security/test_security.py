@@ -21,7 +21,7 @@ import pytest
 
 from helpers import API_KEY, API_SECRET, BASE, Flavor, MockTransport, accepted, api_error, raw, resp
 from servers import RawServer, respond
-from unsent import AsyncUnsent, Unsent, UnsentConfigError, UnsentError, UnsentValidationError
+from unsent import AsyncUnsent, Unsent, UnsentConfigError, UnsentError, UnsentValidationError, verify_webhook
 from unsent._crypto import random_nonce, random_uuid
 
 SECRET = "ZZ-secret-9f8e7d6c5b4a"
@@ -194,13 +194,13 @@ class TestHeaderInjection:
         m = MockTransport(lambda r, n: accepted())
         c = Unsent(base_url=BASE, api_key=API_KEY, api_secret=API_SECRET, transport=m)
         errors = 0
-        for field in ("to", "cc", "bcc", "from_", "provider_id", "idempotency_key", "subject", "html", "text"):
+        for field in ("to", "cc", "bcc", "from_", "reply_to", "provider_id", "idempotency_key", "subject", "html", "text"):
             for evil in self.EVIL:
                 kwargs = dict(MSG)
                 kwargs[field] = evil if field != "to" else evil + "@x.co"
                 if field in ("to", "cc", "bcc"):
                     kwargs[field] = evil + "@x.co"
-                if field == "from_":
+                if field in ("from_", "reply_to"):
                     kwargs[field] = evil + "@x.co"
                 try:
                     c.send(**{**kwargs, **extra})
@@ -427,6 +427,47 @@ class TestRedosAndResourceExhaustion:
         self.timed(lambda: Unsent(base_url=BASE, api_key="k" * 100_000))
         self.timed(lambda: Unsent(base_url=" " * 100_000 + BASE))
         self.timed(lambda: c.send(to=["a@b.co"] * 100_000, subject="s", html="h"))
+
+    def test_new_fields_and_webhook_redos_are_linear(self):
+        c = self.client()
+        n = 100_000
+        self.timed(lambda: c.send(**MSG, reply_to="a" * 1_000_000 + "@b.co"))
+        self.timed(lambda: c.send(**MSG, reply_to="@" * n))
+        self.timed(lambda: c.send(**MSG, reply_to=" " * 1_000_000 + "a@b.co"))
+        self.timed(lambda: c.send(**MSG, headers={"List-Unsubscribe": "<" * 1_000_000}))
+        self.timed(lambda: c.send(**MSG, headers={"List-Unsubscribe": "<https://a>," * 83 + "<"}))
+        self.timed(lambda: c.send(**MSG, headers={"List-Unsubscribe": " " * n + "<https://a>"}))
+        self.timed(lambda: c.send(**MSG, headers={"List-Id": ">" * 1_000_000}))
+        self.timed(lambda: c.send(**MSG, headers={"List-Id": "<" * 240 + "x>"}))
+        self.timed(lambda: c.send(**MSG, headers={f"H{i}": "v" for i in range(n)}))
+        self.timed(lambda: c.send(**MSG, headers={"a" * 1_000_000: "v"}))
+        self.timed(lambda: c.send(**MSG, metadata={"a": "x" * 1_000_000}))
+        self.timed(lambda: c.send(**MSG, metadata={f"k{i}": "v" for i in range(n)}))
+        self.timed(lambda: c.send(**MSG, metadata={"k" * 1_000_000: "v"}))
+        self.timed(lambda: c.emails.list(metadata={"a": "x" * 1_000_000}))
+        self.timed(lambda: c.emails.list(metadata={f"k{i}": "v" for i in range(n)}))
+        now = int(time.time())
+        self.timed(
+            lambda: verify_webhook(
+                "{}",
+                {"Unsent-Webhook-Id": "evt_1", "Unsent-Webhook-Timestamp": str(now), "Unsent-Signature": "v1=" + "a" * 1_000_000},
+                "whsec_s",
+            )
+        )
+        self.timed(
+            lambda: verify_webhook(
+                "{}",
+                {"Unsent-Webhook-Id": "evt_1", "Unsent-Webhook-Timestamp": str(now), "Unsent-Signature": ("v1=" + "a" * 64 + " ") * 10_000},
+                "whsec_s",
+            )
+        )
+        self.timed(
+            lambda: verify_webhook(
+                "x" * 2_900_000,
+                {"Unsent-Webhook-Id": "evt_1", "Unsent-Webhook-Timestamp": str(now), "Unsent-Signature": "v1=" + "a" * 64},
+                "whsec_s",
+            )
+        )
 
     def test_hostile_response_parsing_is_fast(self):
         for body in (b"[" * 200_000, b'{"a":' * 100_000, b'"' + b"\\" * 200_000, b"9" * 1_000_000, b"1" + b"0" * 5_000_000 + b"e1"):

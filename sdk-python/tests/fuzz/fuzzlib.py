@@ -112,7 +112,11 @@ def junk(rng: random.Random, hostile: bool = True, depth: int = 0) -> Any:
         kinds += [
             lambda: [junk(rng, hostile, depth + 1) for _ in range(rng.randint(0, 5))],
             lambda: tuple(junk(rng, hostile, depth + 1) for _ in range(rng.randint(0, 5))),
-            lambda: {rng.choice(["email", "name", "filename", "content", "content_type", "mimeType", "x", 1, None, "__proto__"]): junk(rng, hostile, depth + 1) for _ in range(rng.randint(0, 5))},
+            lambda: {rng.choice(["email", "name", "filename", "content", "content_type", "mimeType", "List-Id", "List-Unsubscribe", "List-Unsubscribe-Post", "Bcc", "project", "a b", "x", 1, None, "__proto__"]): junk(rng, hostile, depth + 1) for _ in range(rng.randint(0, 5))},
+        lambda: {"List-Id": "x <a.b>"},
+        lambda: {"list-unsubscribe": "<https://a.co/u>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
+        lambda: {"project": "acme"},
+        lambda: rng.choice(["high", "normal", "bulk", "HIGH", "urgent"]),
             lambda: [rng.choice(["a@b.co", "c@d.co"]) for _ in range(rng.choice([1, 99, 100, 101, 150]))],
             lambda: [{"filename": rng.choice(["a.txt", "", 5, None]), "content": junk(rng, hostile, depth + 1)} for _ in range(rng.choice([1, 2, 20, 21]))],
         ]
@@ -129,15 +133,18 @@ VALID_ROW: Dict[str, Any] = {
     "provider_id": None, "provider_used": "SES", "failover_history": '[{"provider":"SMTP","type":"smtp","error":"t","timestamp":1780000000000}]',
     "idempotency_key": "k-1", "status": "sent", "attempts": 1, "error": None, "created_at": 1780000000000, "updated_at": 1780000005000,
     "to": ["a@b.co"], "cc": ["c@d.co"], "bcc": None, "attachments": [{"filename": "a.pdf", "mimeType": "application/pdf", "size": 12, "content": "aGVsbG8="}],
+    "reply_to": "r@x.co", "headers": {"List-Id": "N <n.co>"}, "priority": "high", "metadata": {"project": "acme"},
+    "api_key_id": "root", "provider_message_id": "pm_1", "events": [{"type": "delivered", "recipient": "a@b.co", "occurred_at": 1780000001000, "received_at": 1780000002000}],
 }  # fmt: skip
 
 VALID_BODIES: List[Any] = [
     {"success": True, "id": 1, "status": "queued", "idempotency_key": "k", "idempotent_replay": False, "message": "m", "targetProvider": "p"},
     {"email": VALID_ROW},
     {"emails": [VALID_ROW, dict(VALID_ROW, id=4)], "total": 5, "limit": 2, "offset": 0},
-    {"queued": 1, "sending": 2, "sent": 3, "failed": 4},
+    {"queued": 1, "sending": 2, "sent": 3, "failed": 4, "queued_by_priority": {"high": 1, "normal": 0, "bulk": 0}},
+    {"senders": [{"email": "a@b.co", "name": "A", "requires_provider_id": False, "providers": [{"id": "p1", "name": "P", "type": "resend", "routing_policy": "priority", "is_default": True, "priority": 1, "daily_limit": 0, "daily_sent_today": 5}]}], "default_sender": "a@b.co", "api_key": {"id": "root", "label": "Root", "restricted": False}},
     {"status": "ok", "runtime": "cf_worker", "d1": "bound", "timestamp": 1780000000000},
-    {"error": "Unauthorized", "code": "invalid_signature", "reason": "bad", "id": 7},
+    {"error": "Unauthorized", "code": "invalid_signature", "reason": "bad", "field": "headers.List-Id", "id": 7},
 ]
 
 
