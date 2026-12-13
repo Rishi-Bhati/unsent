@@ -67,6 +67,10 @@ class _Runner:
         except StopIteration as stop:
             result: _core.CallResult = stop.value
             return result
+        except UnsentError as err:
+            child.cancel()
+            value = None  # the last raw response, which may echo a credential
+            raise _core.without_internal_frames(err)
         except BaseException:
             child.cancel()
             raise

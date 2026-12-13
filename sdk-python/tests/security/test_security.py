@@ -38,7 +38,8 @@ def blob_of_error(err):
         seen.add(id(e))
         parts += [str(e), repr(e), repr(vars(e)), repr(e.args)]
         e = e.__cause__ or e.__context__
-    parts += traceback.format_exception(err, capture_locals=True) if sys.version_info >= (3, 13) else ["".join(traceback.TracebackException.from_exception(err, capture_locals=True).format())]
+    # Not traceback.format_exception(err, capture_locals=True): on 3.10+ it accepts but ignores capture_locals.
+    parts += traceback.TracebackException.from_exception(err, capture_locals=True).format()
     return "\n".join(parts)
 
 

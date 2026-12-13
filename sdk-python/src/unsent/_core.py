@@ -364,6 +364,20 @@ def scrub_traceback(exc: Optional[BaseException]) -> None:
         seen += 1
 
 
+def without_internal_frames(err: UnsentError) -> UnsentError:
+    """Drop the SDK-internal traceback frames from an error (and its chain) before it reaches the caller.
+
+    Those frames hold what the server sent back, unredacted, in their locals: the response and its headers
+    in ``interpret``/``_attempt``, the parsed error body, a finished transport task (whose repr includes the
+    transport exception's message). A hostile server or proxy can echo the API key or secret into any of
+    them, and tools that capture locals on error (Sentry, pytest ``--showlocals``,
+    ``traceback.TracebackException(capture_locals=True)``) would log them. The error's own fields are
+    already redacted. Re-raising the returned error starts a fresh traceback at the public call site.
+    """
+    scrub_traceback(err)
+    return err
+
+
 def map_transport_error(
     exc: BaseException,
     *,
