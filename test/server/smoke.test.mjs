@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   adminLogin,
   apiRequest,
@@ -19,6 +20,9 @@ test('GET /api/health responds ok', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.data.status, 'ok');
   assert.equal(res.data.d1, 'bound');
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(res.data.version, pkg.version, 'src/version.ts SERVER_VERSION matches package.json');
+  assert.deepEqual(res.data.features, { u1: true, u2: true, u3: true, u4: true, u5: true, u6: true });
 });
 
 test('basic send via env SMTP reaches the local SMTP sink', async () => {

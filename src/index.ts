@@ -43,6 +43,7 @@ import {
 } from './sendOptions';
 import { handleWebhookAdminRoute, dispatchDueWebhookDeliveries } from './webhooks';
 import { handleProviderEventsRoute } from './providerEvents';
+import { SERVER_VERSION, SERVER_FEATURES } from './version';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
@@ -333,6 +334,8 @@ const handlers = {
         runtime: 'cf_worker',
         d1: 'bound',
         timestamp: Date.now(),
+        version: SERVER_VERSION,
+        features: SERVER_FEATURES,
       });
     }
 
