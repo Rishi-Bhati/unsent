@@ -1,5 +1,6 @@
 import type { Env } from './queue';
 import { getActiveProviders, type ProviderRecord } from './providers';
+import { authenticateApiKey, managedKeySecret, type CallerIdentity } from './apiKeys';
 
 import {
   bufToHex,
@@ -56,6 +57,8 @@ export interface AuthResult {
   matchedProvider?: ProviderRecord | null;
   /** True when the request passed HMAC signature verification (signed/full mode). */
   signed?: boolean;
+  /** The API key that authenticated the request (root or managed); undefined for dashboard sessions. */
+  identity?: CallerIdentity;
 }
 
 /**
@@ -189,8 +192,8 @@ export async function verifyRequest(
   if (!env.API_KEY) {
     return { ok: false, code: 'server_misconfigured', reason: 'Server misconfiguration: API_KEY not set' };
   }
-  const apiKey = request.headers.get('X-API-Key');
-  if (!apiKey || !timingSafeEqual(apiKey, env.API_KEY)) {
+  const identity = await authenticateApiKey(request, env);
+  if (!identity) {
     return { ok: false, code: 'invalid_api_key', reason: 'Invalid API key' };
   }
 
@@ -199,6 +202,7 @@ export async function verifyRequest(
       ok: true,
       explicitSenderEmail: headerSender || undefined,
       explicitProviderId: headerProviderId || undefined,
+      identity,
     };
   }
 
@@ -224,7 +228,17 @@ export async function verifyRequest(
   const nonce = rawNonce.trim();
 
   // ── Step 4: HMAC-SHA256 signature ────────────────────────────────────────
-  if (!env.API_SECRET) {
+  // The root key signs with API_SECRET; a managed key signs with its own secret.
+  let signingSecret = env.API_SECRET;
+  if (identity.managed) {
+    try {
+      signingSecret = await managedKeySecret(identity, env);
+    } catch (e) {
+      console.error('Managed API key secret unavailable:', e);
+      return { ok: false, code: 'server_misconfigured', reason: 'Server misconfiguration: API key secret cannot be read' };
+    }
+  }
+  if (!signingSecret) {
     return { ok: false, code: 'server_misconfigured', reason: 'Server misconfiguration: API_SECRET not set' };
   }
   const signature = request.headers.get('X-Signature');
@@ -255,7 +269,7 @@ export async function verifyRequest(
     if (headerSender) qualifiers.push(`email:${headerSender}`);
     const senderQualifier = qualifiers.join('&');
     const headerBoundMsg = timestampStr.trim() + '\n' + nonce + '\n' + senderQualifier + '\n' + bodyHash;
-    const expectedSigHeader = await hmacSha256Hex(env.API_SECRET, headerBoundMsg);
+    const expectedSigHeader = await hmacSha256Hex(signingSecret, headerBoundMsg);
     isValidSig = timingSafeEqual(normalizedSig, expectedSigHeader);
 
     // Legacy raw qualifiers are safe only with exactly one routing header.
@@ -263,13 +277,13 @@ export async function verifyRequest(
     if (!isValidSig && !(headerSender && headerProviderId)) {
       const legacyQualifier = headerSender || headerProviderId;
       const legacyMsg = timestampStr.trim() + '\n' + nonce + '\n' + legacyQualifier + '\n' + bodyHash;
-      const expectedSigLegacy = await hmacSha256Hex(env.API_SECRET, legacyMsg);
+      const expectedSigLegacy = await hmacSha256Hex(signingSecret, legacyMsg);
       isValidSig = timingSafeEqual(normalizedSig, expectedSigLegacy);
     }
   } else {
     // Standard canonical: timestamp + "\n" + nonce + "\n" + bodyHash
     const standardMsg = timestampStr.trim() + '\n' + nonce + '\n' + bodyHash;
-    const expectedSigStandard = await hmacSha256Hex(env.API_SECRET, standardMsg);
+    const expectedSigStandard = await hmacSha256Hex(signingSecret, standardMsg);
     isValidSig = timingSafeEqual(normalizedSig, expectedSigStandard);
   }
 
@@ -284,6 +298,7 @@ export async function verifyRequest(
       explicitSenderEmail: headerSender || undefined,
       explicitProviderId: headerProviderId || undefined,
       signed: true,
+      identity,
     };
   }
 
@@ -325,6 +340,7 @@ export async function verifyRequest(
     explicitSenderEmail: headerSender || undefined,
     explicitProviderId: headerProviderId || undefined,
     signed: true,
+    identity,
   };
 }
 

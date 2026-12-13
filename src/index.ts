@@ -2,7 +2,6 @@ import { type Env, processQueue } from './queue';
 import { renderDashboard } from './dashboard';
 import {
   verifyRequest,
-  verifyApiKey,
   validateSenderAuthorization,
   createSessionToken,
   verifySessionToken,
@@ -31,6 +30,8 @@ import {
   MAX_RECIPIENT_LENGTH,
   MAX_SENDER_LENGTH,
 } from './validation';
+import { authenticateApiKey, applyKeySenderRules, handleApiKeyAdminRoute, type CallerIdentity } from './apiKeys';
+import { buildSenders } from './senders';
 import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
@@ -120,7 +121,7 @@ const SEND_WINDOW_MS = 60 * 1000;
 
 /**
  * CORS. Only the API-key endpoints the SDKs call are offered to other origins:
- * POST /api/send and GET /api/{health,status,emails,emails/:id,logs,logs/:id}.
+ * POST /api/send and GET /api/{health,status,senders,emails,emails/:id,logs,logs/:id}.
  * Dashboard and admin endpoints (/api/auth/*, /api/keys, /api/providers*,
  * DELETE /api/emails/:id) are same-origin only and never get CORS headers.
  *
@@ -134,7 +135,7 @@ const CORS_ALLOW_HEADERS =
 function isCrossOriginApiRoute(pathname: string, method: string): boolean {
   if (pathname === '/api/send') return method === 'POST';
   if (
-    pathname === '/api/health' || pathname === '/api/status' ||
+    pathname === '/api/health' || pathname === '/api/status' || pathname === '/api/senders' ||
     pathname === '/api/emails' || pathname === '/api/logs' ||
     /^\/api\/(?:emails|logs)\/\d+$/.test(pathname)
   ) {
@@ -571,6 +572,11 @@ const handlers = {
           return jsonResponse({ error: '"provider_id" is too long', code: 'validation_error' }, 400);
         }
 
+        // Managed key with an allowed_from list: 403 before anything is validated or queued.
+        const keyRule = await applyKeySenderRules(env, authResult.identity, senderEmail, explicitProviderId);
+        if (keyRule.forbidden) return jsonResponse(keyRule.forbidden, 403);
+        senderEmail = keyRule.senderEmail;
+
         // Security check: validate that explicit sender or provider is authorized
         const senderAuth = await validateSenderAuthorization(env, senderEmail, explicitProviderId);
         if (!senderAuth.ok) {
@@ -604,9 +610,9 @@ const handlers = {
           INSERT INTO emails (
             to_json, cc_json, bcc_json, subject, body, text_body, attachments_json,
             from_email, from_name, provider_id, status,
-            attempts, created_at, updated_at, idempotency_key, idempotency_hash
+            attempts, created_at, updated_at, idempotency_key, idempotency_hash, api_key_id
           )
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15)
           ON CONFLICT(idempotency_key) DO NOTHING
           RETURNING id
         `)
@@ -624,7 +630,8 @@ const handlers = {
             Date.now(),
             Date.now(),
             idempotencyKey,
-            idempotencyHash
+            idempotencyHash,
+            authResult.identity?.id ?? null
           )
           .first<{ id: number }>();
 
@@ -635,8 +642,8 @@ const handlers = {
         // Bounded so a pathological race cannot loop forever.
         for (let attempt = 0; !insertResult && idempotencyKey && attempt < 3; attempt++) {
           const existing = await env.DB.prepare(
-            'SELECT id, status, provider_id, idempotency_hash, created_at FROM emails WHERE idempotency_key = ?1'
-          ).bind(idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number }>();
+            'SELECT id, status, provider_id, idempotency_hash, created_at, api_key_id FROM emails WHERE idempotency_key = ?1'
+          ).bind(idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number; api_key_id: string | null }>();
 
           if (!existing) {
             insertResult = await insertEmail();
@@ -649,6 +656,14 @@ const handlers = {
             ).bind(existing.id, idempotencyKey).run();
             insertResult = await insertEmail();
             continue;
+          }
+          if (authResult.identity?.managed && existing.api_key_id !== authResult.identity.id) {
+            // The key is held by another API key's email: a managed key must not replay it or learn its id.
+            return jsonResponse({
+              error: 'Idempotency key was already used for a different email',
+              code: 'idempotency_key_conflict',
+              id: null,
+            }, 409);
           }
           if (existing.idempotency_hash !== idempotencyHash) {
             // The id is part of the SDK wire contract (sdk/SPEC.md: existing_email_id is
@@ -699,6 +714,7 @@ const handlers = {
     }
 
     let isAdminSession = false;
+    let apiIdentity: CallerIdentity | null = null; // set when an API key (root or managed) authenticated the request
 
     // 4. Authenticate all other /api/* endpoints
     // Accepts either:
@@ -734,14 +750,36 @@ const handlers = {
 
       // Check programmatic API Key (for external API scripts / developers)
       if (!authorized) {
-        authorized = await verifyApiKey(request, env);
+        apiIdentity = await authenticateApiKey(request, env);
+        authorized = apiIdentity !== null;
       }
 
       if (!authorized) {
         return jsonResponse(
-          { error: 'Unauthorized: Invalid credentials or expired session' },
+          {
+            error: 'Unauthorized: Invalid credentials or expired session',
+            ...(request.headers.has('X-API-Key') ? { code: 'invalid_api_key' } : {}),
+          },
           401
         );
+      }
+    }
+
+    // 4a. Managed API keys (admin session only; API keys get 403 forbidden)
+    if (url.pathname === '/api/api-keys' || url.pathname.startsWith('/api/api-keys/')) {
+      if (!isAdminSession) {
+        return jsonResponse({ error: 'Forbidden: Admin session required to manage API keys', code: 'forbidden' }, 403);
+      }
+      const keyRoute = await handleApiKeyAdminRoute(request, url.pathname, env);
+      if (keyRoute) return jsonResponse(keyRoute.body, keyRoute.status);
+    }
+
+    // 4a2. GET /api/senders — From addresses the caller may send from
+    if (url.pathname === '/api/senders' && request.method === 'GET') {
+      try {
+        return jsonResponse(await buildSenders(env, apiIdentity));
+      } catch (err: any) {
+        return errorResponse(err, 'GET /api/senders');
       }
     }
 
@@ -814,9 +852,15 @@ const handlers = {
              'size', length(json_extract(a.value, '$.content')) * 3 / 4
                - (length(json_extract(a.value, '$.content')) - length(rtrim(json_extract(a.value, '$.content'), '=')))
            )) FROM json_each(emails.attachments_json) AS a) AS attachments_meta,
-          from_email, from_name, provider_id, provider_used, failover_history, idempotency_key, status, attempts, error, created_at, updated_at FROM emails`;
+          from_email, from_name, provider_id, provider_used, failover_history, idempotency_key, api_key_id, status, attempts, error, created_at, updated_at FROM emails`;
         const conditions: string[] = [];
         const bindings: any[] = [];
+
+        // A managed API key only sees the emails it sent.
+        if (apiIdentity?.managed) {
+          conditions.push(`api_key_id = ?${bindings.length + 1}`);
+          bindings.push(apiIdentity.id);
+        }
 
         if (statusParam && ['queued', 'sending', 'sent', 'failed'].includes(statusParam)) {
           conditions.push(`status = ?${bindings.length + 1}`);
@@ -912,7 +956,7 @@ const handlers = {
       const emailId = parseInt(emailIdMatch[1], 10);
       if (request.method === 'GET') {
         const row = await env.DB.prepare('SELECT * FROM emails WHERE id = ?1').bind(emailId).first<any>();
-        if (!row) return jsonResponse({ error: 'Email not found' }, 404);
+        if (!row || (apiIdentity?.managed && row.api_key_id !== apiIdentity.id)) return jsonResponse({ error: 'Email not found' }, 404);
         let to: string[] = [];
         try { to = JSON.parse(row.to_json); } catch { to = [row.to_json]; }
         let cc = null;
