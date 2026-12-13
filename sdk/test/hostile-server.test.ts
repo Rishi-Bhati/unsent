@@ -14,8 +14,12 @@ type Route = (req: IncomingMessage, res: ServerResponse) => void;
 let route: Route = (_q, s) => s.end('{}');
 let hits = 0;
 const sockets = new Set<Socket>();
+/** Responses the route left unfinished (hangs, trickles, oversize bodies). */
+const unfinished = new Set<ServerResponse>();
 const server = createServer((req, res) => {
   hits++;
+  unfinished.add(res);
+  res.on('close', () => unfinished.delete(res));
   route(req, res);
 });
 server.on('connection', (s) => {
@@ -28,9 +32,14 @@ beforeAll(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
+// Only tear down connections still carrying an unfinished response: the client has already given up
+// on those, so they can never be reused. Idle keep-alive connections are left open on purpose. Node 22's
+// fetch (undici 6) opens a spare idle connection right after an aborted request. If the server destroyed
+// it here, the next test's request could be written to it before the client saw the close, and would
+// fail at once with "other side closed" instead of exercising the test.
 afterEach(() => {
   hits = 0;
-  for (const s of sockets) s.destroy();
+  for (const res of unfinished) res.socket?.destroy();
 });
 afterAll(async () => {
   for (const s of sockets) s.destroy();
