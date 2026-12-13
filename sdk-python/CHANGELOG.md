@@ -8,6 +8,7 @@
 - `status()` now maps `queued_by_priority` (`QueuedByPriority`) when returned by the server.
 - `Email` and `EmailDetail` now include `reply_to`, `headers`, `priority`, `metadata`, `api_key_id`, `provider_message_id`, and (on `emails.get()`) `events` (`List[EmailEvent]`).
 - `verify_webhook()` helper, `UnsentWebhookError`, and typed webhook event dataclasses (`WebhookEmailSent`, `WebhookEmailFailed`, `WebhookEmailBounced`, `WebhookEmailComplained`, `WebhookEmailDelivered`, `WebhookTest`, and forward-compatible `WebhookUnknownEvent`).
+- `health()` now maps the optional server `version` and `features` (`u1`…`u6`) it reports; junk values are ignored and both are `None` on older servers.
 - `field` attribute on `UnsentError` and fix hints for `sender_not_allowed`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, and `invalid_metadata`.
 
 ## 1.0.0

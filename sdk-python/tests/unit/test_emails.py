@@ -232,6 +232,39 @@ class TestStatusAndHealth:
         m, c = setup(flavor, lambda r, n: resp({"status": "ok"}))
         assert abs((flavor.run(c.health()).timestamp - dt.datetime.now(UTC)).total_seconds()) < 5
 
+    def test_health_maps_optional_version_and_features(self, flavor):
+        m, c = setup(
+            flavor,
+            lambda r, n: resp(
+                {"status": "ok", "runtime": "cf_worker", "d1": "bound", "timestamp": 1780000000000, "version": "1.2.1", "features": {"u1": True, "u2": False, "u3": "yes"}}
+            ),
+        )
+        h = flavor.run(c.health())
+        assert (h.version, h.features) == ("1.2.1", {"u1": True, "u2": False})
+        assert not m.calls[0].has("X-API-Key")
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {},
+            {"version": 5, "features": "x"},
+            {"version": "", "features": [True]},
+            {"version": None, "features": None},
+            {"version": 5, "features": {"u1": "yes"}},
+            {"version": "1.2.1", "features": {}},
+            {"version": "1.2.1", "features": {"u1": 1}},
+        ],
+    )
+    def test_health_ignores_absent_or_junk_version_and_features(self, flavor, extra):
+        payload = {"status": "ok", "runtime": "cf_worker", "d1": "bound", "timestamp": 1780000000000, **extra}
+        m, c = setup(flavor, lambda r, n: resp(payload))
+        h = flavor.run(c.health())
+        if extra.get("version") == "1.2.1":
+            assert h.version == "1.2.1"
+        else:
+            assert h.version is None
+        assert h.features is None
+
     def test_status_rejects_bad_credentials_with_a_hint(self, flavor):
         m, c = setup(flavor, lambda r, n: api_error(401, "invalid_api_key", "Unauthorized: Invalid credentials or expired session"))
         err = flavor.raises(lambda: c.status())
