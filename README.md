@@ -264,8 +264,6 @@ Official clients handle request signing, nonces, idempotency keys, retries and a
 
 All five SDKs read the same three environment variables: `UNSENT_BASE_URL` (your Worker URL), `UNSENT_API_KEY` and `UNSENT_API_SECRET` (the `API_KEY` and `API_SECRET` values from your `.env`).
 
-Maintainers: see [RELEASING.md](RELEASING.md) for how each SDK is released.
-
 ### JavaScript / TypeScript
 
 The [`sdk/`](sdk/README.md) folder contains `unsent-sdk`, with no dependencies, for Node, Bun, Deno, Cloudflare Workers and Next.js:
