@@ -59,6 +59,14 @@ def validate_reply_to(value: Any) -> Optional[str]:
             "invalid_reply_to",
             field="reply_to",
         )
+    # Reject control characters (including leading/trailing CR/LF) before stripping whitespace,
+    # matching the server and JS SDK.
+    if _CONTROL_RE.search(s.strip(" \t")) is not None:
+        raise UnsentValidationError(
+            '"reply_to" must not contain control characters, CR, or LF',
+            "invalid_reply_to",
+            field="reply_to",
+        )
     t = s.strip()
     if not t:
         return None
@@ -155,18 +163,19 @@ def validate_headers(value: Any) -> Optional[Dict[str, str]]:
         val_s = as_str(raw_val)
         if val_s is None:
             raise UnsentValidationError(f'"{field}" must be a string', "invalid_header_value", field=field)
+        # Check the raw value before stripping so leading/trailing CR/LF/NUL are rejected, matching server & JS SDK.
+        if _HEADER_CONTROL_RE.search(val_s) is not None:
+            raise UnsentValidationError(
+                f'"{field}" contains a line break or control character',
+                "invalid_header_value",
+                field=field,
+            )
         val = val_s.strip()
         if not val:
             raise UnsentValidationError(f'"{field}" must not be empty', "invalid_header_value", field=field)
         if len(val) > MAX_HEADER_VALUE_LENGTH or utf16_len(val) > MAX_HEADER_VALUE_LENGTH:
             raise UnsentValidationError(
                 f'"{field}" is longer than {MAX_HEADER_VALUE_LENGTH} characters',
-                "invalid_header_value",
-                field=field,
-            )
-        if _HEADER_CONTROL_RE.search(val) is not None:
-            raise UnsentValidationError(
-                f'"{field}" contains a line break or control character',
                 "invalid_header_value",
                 field=field,
             )

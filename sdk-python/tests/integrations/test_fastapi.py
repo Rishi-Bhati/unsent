@@ -80,6 +80,55 @@ def test_exception_handlers_map_sdk_errors():
         assert r.status_code == 504 and r.json()["error"] == "timeout"
 
 
+def test_exception_handlers_do_not_leak_internal_details_on_5xx(monkeypatch):
+    from unsent.errors import UnsentConfigError, UnsentConnectionError
+
+    # 502 API error: must not leak upstream error text or internal hostnames
+    m, client = make_client(lambda r, n: api_error(500, "internal_error", "upstream db at 10.0.0.42:5432 crashed"))
+    with TestClient(build_app(client)) as http:
+        r = http.post("/welcome", params={"email": "a@b.co"})
+        assert r.status_code == 502
+        body = r.json()
+        assert body["error"] == "internal_error"
+        assert "10.0.0.42" not in body["message"]
+        assert "crashed" not in body["message"]
+
+    # 502 Connection error: must not leak internal host/port
+    def raise_conn(r, n):
+        raise UnsentConnectionError("Could not reach unsent.internal:443: connection refused")
+
+    m, client = make_client(raise_conn)
+    with TestClient(build_app(client)) as http:
+        r = http.post("/welcome", params={"email": "a@b.co"})
+        assert r.status_code == 502
+        body = r.json()
+        assert body["error"] == "connection_error"
+        assert "unsent.internal" not in body["message"]
+        assert "connection refused" not in body["message"]
+
+    # 500 Config error: must not leak configuration hints or env variable details
+    def raise_cfg(r, n):
+        raise UnsentConfigError("UNSENT_API_SECRET is missing for https://mail.internal.corp")
+
+    m, client = make_client(raise_cfg)
+    with TestClient(build_app(client)) as http:
+        r = http.post("/welcome", params={"email": "a@b.co"})
+        assert r.status_code == 500
+        body = r.json()
+        assert body["error"] == "invalid_config"
+        assert "mail.internal.corp" not in body["message"]
+        assert "UNSENT_API_SECRET" not in body["message"]
+
+    # 504 Timeout error: generic message, no internal host
+    m, client = make_client(hang, timeout=0.1)
+    with TestClient(build_app(client)) as http:
+        r = http.get("/status")
+        assert r.status_code == 504
+        body = r.json()
+        assert body["error"] == "timeout"
+        assert body["message"] == "Email service timed out"
+
+
 def test_without_handlers_errors_propagate_as_server_errors():
     m, client = make_client(lambda r, n: api_error(500, "internal_error", "boom"))
     with TestClient(build_app(client, with_handlers=False), raise_server_exceptions=False) as http:
