@@ -34,6 +34,7 @@ WORKDIR=""
 OPT_WORKER_NAME=""
 OPT_WORKER_NAME_SET=0
 OPT_ADMIN_USER=""
+OPT_ADMIN_USER_SET=0
 CUSTOM_DOMAIN=""
 WORKER_NAME=""
 ACCOUNT_ID=""
@@ -92,6 +93,21 @@ validate_account_id() {
   fi
 }
 
+validate_admin_user() {
+  local value="$1"
+  local re='^[A-Za-z0-9._@-]{1,64}$'
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* || ! "$value" =~ $re ]]; then
+    die "Invalid admin username (must be 1-64 characters matching [A-Za-z0-9._@-] with no newlines or control characters)"
+  fi
+}
+
+validate_env_value() {
+  local label="$1" value="$2"
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]] || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$value"; then
+    die "Invalid $label: must not contain newlines or control characters"
+  fi
+}
+
 # ---------------------------------------------------------------- arguments
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -102,7 +118,7 @@ while [ $# -gt 0 ]; do
     --db-name) [ $# -ge 2 ] || die "--db-name needs a value"; DB_NAME="$2"; shift ;;
     --worker-name) [ $# -ge 2 ] || die "--worker-name needs a value"; OPT_WORKER_NAME="$2"; OPT_WORKER_NAME_SET=1; shift ;;
     --domain) [ $# -ge 2 ] || die "--domain needs a value (use --domain '' for none)"; OPT_DOMAIN="$2"; shift ;;
-    --admin-user) [ $# -ge 2 ] || die "--admin-user needs a value"; OPT_ADMIN_USER="$2"; shift ;;
+    --admin-user) [ $# -ge 2 ] || die "--admin-user needs a value"; OPT_ADMIN_USER="$2"; OPT_ADMIN_USER_SET=1; shift ;;
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; REPO_REF="$2"; shift ;;
     -h|--help) usage ;;
     *) die "Unknown option: $1 (try --help)" ;;
@@ -120,6 +136,9 @@ if [ "${OPT_DOMAIN+set}" = set ] && [ -n "$OPT_DOMAIN" ]; then
   OPT_DOMAIN="${OPT_DOMAIN%%/}"
   [ -n "$OPT_DOMAIN" ] || die "Invalid custom domain: empty after stripping protocol"
   validate_domain "$OPT_DOMAIN"
+fi
+if [ "$OPT_ADMIN_USER_SET" -eq 1 ]; then
+  validate_admin_user "$OPT_ADMIN_USER"
 fi
 if [ -z "$REPO_REF" ] || [[ "$REPO_REF" == -* ]] || [[ "$REPO_REF" =~ [[:space:]] ]]; then
   die "Invalid git ref: '$REPO_REF'"
@@ -244,6 +263,7 @@ configure_env() {
   fi
 
   ask "Admin dashboard username" "${OPT_ADMIN_USER:-admin}"; local admin_user="$REPLY"
+  validate_admin_user "$admin_user"
   ask "Cloudflare Worker name (used in the URL)" "${OPT_WORKER_NAME:-unsent}"; WORKER_NAME="$REPLY"
   validate_name "worker name" "$WORKER_NAME"
   if [ "${OPT_DOMAIN+set}" = set ]; then
@@ -283,6 +303,18 @@ configure_env() {
       ask "From address" "$smtp_user";             smtp_from="$REPLY"
       ask "From display name" "Unsent";            smtp_from_name="$REPLY"
     fi
+  fi
+
+  validate_env_value "ADMIN_PASSWORD" "$admin_password"
+  validate_env_value "API_KEY" "$api_key"
+  validate_env_value "API_SECRET" "$api_secret"
+  validate_env_value "ENCRYPTION_KEY" "$encryption_key"
+  if [ -n "$smtp_host" ]; then
+    validate_env_value "SMTP_HOST" "$smtp_host"
+    validate_env_value "SMTP_USERNAME" "$smtp_user"
+    validate_env_value "SMTP_PASSWORD" "$smtp_pass"
+    validate_env_value "SMTP_FROM_EMAIL" "$smtp_from"
+    validate_env_value "SMTP_FROM_NAME" "$smtp_from_name"
   fi
 
   local old_umask tmp_env
