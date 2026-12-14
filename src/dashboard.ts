@@ -293,6 +293,18 @@ export function renderDashboard(): string {
       border-color: var(--status-failed);
     }
 
+    .btn-danger-solid {
+      background: var(--status-failed);
+      color: #ffffff;
+      border-color: var(--status-failed);
+    }
+
+    .btn-danger-solid:hover {
+      background: #b91c1c;
+      border-color: #b91c1c;
+      color: #ffffff;
+    }
+
     /* ── MAX-WIDTH CONTAINER ─────────────────────────────────── */
     main {
       flex: 1;
@@ -418,6 +430,7 @@ export function renderDashboard(): string {
     .table-container {
       overflow-x: auto;
       width: 100%;
+      container-type: inline-size;
     }
 
     table {
@@ -2002,6 +2015,8 @@ export function renderDashboard(): string {
     .kv-row .v { color: var(--text-primary); word-break: break-all; }
     @media (max-width: 640px) {
       .kv-row { grid-template-columns: 1fr; gap: 2px; }
+      .event-item { grid-template-columns: 14px 1fr; gap: 4px 10px; }
+      .event-time { grid-column: 2; }
     }
 
     /* ── PROVIDER EVENTS TIMELINE ────────────────────────────── */
@@ -2358,11 +2373,19 @@ export function renderDashboard(): string {
       .nav-tabs {
         order: 3;
         width: 100%;
-        overflow-x: auto;
-        scrollbar-width: none;
+        flex-wrap: wrap;
+        justify-content: center;
+        border-radius: 12px;
+        padding: 4px;
+        gap: 4px;
       }
-      .nav-tabs::-webkit-scrollbar { display: none; }
-      .nav-tab { white-space: nowrap; flex-shrink: 0; }
+      .nav-tab {
+        white-space: nowrap;
+        flex: 1 1 auto;
+        text-align: center;
+        font-size: 12.5px;
+        padding: 6px 10px;
+      }
       .runtime-badge { display: none; }
       .dashboard-shell { padding: 20px 12px 60px; }
       .search-box-wrapper { width: 100%; }
@@ -2371,7 +2394,34 @@ export function renderDashboard(): string {
       .notice-box { margin: 12px; }
       .webhook-sig { padding: 4px 14px 6px; }
     }
+    @media (max-width: 768px) {
+      .drawer-body {
+        position: sticky;
+        left: 0;
+        width: calc(100vw - 26px);
+        width: 100cqi;
+        max-width: 100%;
+        box-sizing: border-box;
+        padding: 14px 12px;
+      }
+      .drawer-meta-grid {
+        grid-template-columns: 1fr;
+      }
+      .drawer-tabs {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .drawer-tabs > div {
+        margin-left: 0 !important;
+        width: 100%;
+      }
+      .drawer-frame {
+        height: 360px;
+      }
+    }
     @media (max-width: 560px) {
+      .nav-inner { padding: 10px 12px; }
+      .nav-tab { font-size: 12px; padding: 6px 8px; }
       .form-grid { grid-template-columns: 1fr; gap: 0; }
       .modal-overlay { padding: 10px; }
       .modal-body { padding: 16px; }
@@ -3114,6 +3164,23 @@ export function renderDashboard(): string {
   </div>
 </div>
 
+<!-- ── MODAL: CONFIRM ACTION ──────────────────────────────────── -->
+<div class="modal-overlay" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" onclick="if(event.target===this)resolveConfirm(false)">
+  <div class="modal-card" style="max-width:440px;">
+    <div class="modal-header">
+      <h3 class="modal-title" id="confirm-title">Confirm Action</h3>
+      <button type="button" class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="resolveConfirm(false)" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="confirm-message" style="font-size:13.5px;color:var(--text-primary);line-height:1.5;margin:0;"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-subtle" id="confirm-cancel-btn" onclick="resolveConfirm(false)">Cancel</button>
+        <button type="button" class="btn-subtle btn-danger-solid" id="confirm-ok-btn" onclick="resolveConfirm(true)">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -3143,6 +3210,8 @@ let serverBaseUrl = window.location.origin;
 let injectKeysInDocs = true;
 let activeDocsSubTab = 'sdks', activeLangTab = 'curl';
 let logsPage = 0, logsPerPage = 20, logsTotal = 0;
+let activeLogEmailId = null;
+let logsFetchSeq = 0;
 let provsCache = [];
 let currentLogsCache = [];
 
@@ -3406,6 +3475,8 @@ document.addEventListener('click', function(ev) {
 document.addEventListener('keydown', function(ev) {
   if (ev.key === 'Escape') {
     closeAllCustomSelects();
+    const cm = document.getElementById('confirm-modal');
+    if (cm && cm.classList.contains('show')) resolveConfirm(false);
   }
 });
 
@@ -3566,6 +3637,67 @@ const SLUG_TO_VIEW = {
   'reference': 'v-docs'
 };
 
+function buildLogsHash(emailId) {
+  let hash = '#logs';
+  if (emailId !== null && emailId !== undefined && String(emailId) !== '') {
+    hash += '/' + encodeURIComponent(String(emailId));
+  }
+  const params = new URLSearchParams();
+  const qEl = document.getElementById('lf-q');
+  const stEl = document.getElementById('lf-status');
+  const prioEl = document.getElementById('lf-prio');
+  const rawQ = qEl ? qEl.value.trim() : '';
+  const rawSt = stEl ? stEl.value : '';
+  const rawPrio = prioEl ? prioEl.value : '';
+  if (rawQ) params.set('q', rawQ);
+  if (rawSt) params.set('status', rawSt);
+  if (rawPrio) params.set('priority', rawPrio);
+  logsMetaFilters.forEach(function(f) {
+    params.set('metadata.' + f.key, f.value);
+  });
+  const qs = params.toString();
+  if (qs) hash += '?' + qs;
+  return hash;
+}
+
+function syncLogsUrl(useReplace) {
+  const logsView = document.getElementById('v-logs');
+  if (!logsView || !logsView.classList.contains('active')) return;
+  const targetHash = buildLogsHash(activeLogEmailId);
+  if (window.location.hash !== targetHash) {
+    if (useReplace !== false) {
+      history.replaceState({ viewId: 'v-logs', logEmailId: activeLogEmailId }, '', targetHash);
+    } else {
+      history.pushState({ viewId: 'v-logs', logEmailId: activeLogEmailId }, '', targetHash);
+    }
+  }
+}
+
+function applyLogFiltersFromRoute(filters) {
+  if (!filters) return false;
+  const qEl = document.getElementById('lf-q');
+  const stEl = document.getElementById('lf-status');
+  const prioEl = document.getElementById('lf-prio');
+  let changed = false;
+  const nextQ = filters.q || '';
+  const nextSt = filters.status || '';
+  const nextPrio = filters.priority || '';
+  const nextMeta = Array.isArray(filters.metadata) ? filters.metadata : [];
+
+  if (qEl && qEl.value !== nextQ) { qEl.value = nextQ; changed = true; }
+  if (stEl && stEl.value !== nextSt) { stEl.value = nextSt; syncCustomSelect('lf-status'); changed = true; }
+  if (prioEl && prioEl.value !== nextPrio) { prioEl.value = nextPrio; syncCustomSelect('lf-prio'); changed = true; }
+
+  if (JSON.stringify(logsMetaFilters) !== JSON.stringify(nextMeta)) {
+    logsMetaFilters = nextMeta.map(function(f) { return { key: f.key, value: f.value }; });
+    renderMetaFilterChips();
+    changed = true;
+  }
+  const resetBtn = document.getElementById('btn-lf-reset');
+  if (resetBtn) resetBtn.style.display = (nextQ || nextSt || nextPrio || logsMetaFilters.length) ? '' : 'none';
+  return changed;
+}
+
 function resolveCurrentRoute() {
   const urlParams = new URLSearchParams(window.location.search);
   const qv = urlParams.get('view');
@@ -3573,14 +3705,19 @@ function resolveCurrentRoute() {
   let rawHash = window.location.hash || '';
   if (rawHash.startsWith('#')) rawHash = rawHash.substring(1);
   if (rawHash.startsWith('/')) rawHash = rawHash.substring(1);
-  rawHash = rawHash.toLowerCase();
 
-  const parts = rawHash.split('/');
+  const qIdx = rawHash.indexOf('?');
+  const hashPath = (qIdx !== -1 ? rawHash.slice(0, qIdx) : rawHash).toLowerCase();
+  const hashQuery = qIdx !== -1 ? rawHash.slice(qIdx + 1) : '';
+
+  const parts = hashPath.split('/').filter(Boolean);
   const mainSlug = parts[0] || '';
   const subSlug = parts[1] || '';
 
   let targetView = null;
   let targetDocsSubTab = null;
+  let targetLogEmailId = null;
+  let targetLogFilters = null;
 
   if (qv && SLUG_TO_VIEW[qv]) {
     targetView = SLUG_TO_VIEW[qv];
@@ -3590,6 +3727,8 @@ function resolveCurrentRoute() {
       targetDocsSubTab = mainSlug;
     } else if (subSlug && ['sdks', 'templates', 'reference'].indexOf(subSlug) !== -1) {
       targetDocsSubTab = subSlug;
+    } else if (targetView === 'v-logs' && subSlug && /^[0-9]+$/.test(subSlug)) {
+      targetLogEmailId = subSlug;
     }
   } else {
     try {
@@ -3600,6 +3739,29 @@ function resolveCurrentRoute() {
 
   if (!targetView || !document.getElementById(targetView)) {
     targetView = 'v-dash';
+  }
+
+  if (targetView === 'v-logs') {
+    const hp = new URLSearchParams(hashQuery);
+    const rawSt = hp.get('status') || '';
+    const rawPrio = hp.get('priority') || '';
+    const metaList = [];
+    hp.forEach(function(val, key) {
+      if (key.startsWith('metadata.') && metaList.length < 5) {
+        const mk = key.slice('metadata.'.length);
+        if (META_KEY_RE.test(mk)) {
+          const existingIdx = metaList.findIndex(function(f) { return f.key === mk; });
+          if (existingIdx !== -1) metaList[existingIdx].value = val;
+          else metaList.push({ key: mk, value: val });
+        }
+      }
+    });
+    targetLogFilters = {
+      q: hp.get('q') || '',
+      status: ['queued', 'sending', 'sent', 'failed'].indexOf(rawSt) !== -1 ? rawSt : '',
+      priority: ['high', 'normal', 'bulk'].indexOf(rawPrio) !== -1 ? rawPrio : '',
+      metadata: metaList
+    };
   }
 
   if (!targetDocsSubTab) {
@@ -3621,12 +3783,21 @@ function resolveCurrentRoute() {
     }
   } catch (e) {}
 
-  return { viewId: targetView, docsSubTab: targetDocsSubTab || 'sdks' };
+  return {
+    viewId: targetView,
+    docsSubTab: targetDocsSubTab || 'sdks',
+    logEmailId: targetLogEmailId,
+    logFilters: targetLogFilters
+  };
 }
 
 function switchView(id, updateHistory) {
   if (typeof updateHistory === 'undefined') updateHistory = true;
   if (!document.getElementById(id)) return;
+
+  if (updateHistory && id === 'v-logs') {
+    activeLogEmailId = null;
+  }
 
   document.querySelectorAll('.view').forEach(function(v) { v.classList.remove('active'); });
   document.querySelectorAll('.nav-tab').forEach(function(t) { t.classList.remove('active'); });
@@ -3645,15 +3816,17 @@ function switchView(id, updateHistory) {
   let targetHash = '#' + slug;
   if (id === 'v-docs' && activeDocsSubTab && activeDocsSubTab !== 'sdks') {
     targetHash = '#' + slug + '/' + activeDocsSubTab;
+  } else if (id === 'v-logs') {
+    targetHash = buildLogsHash(activeLogEmailId);
   }
 
   if (updateHistory) {
     if (window.location.hash !== targetHash) {
-      history.pushState({ viewId: id, docsSubTab: activeDocsSubTab }, '', targetHash);
+      history.pushState({ viewId: id, docsSubTab: activeDocsSubTab, logEmailId: id === 'v-logs' ? activeLogEmailId : null }, '', targetHash);
     }
   } else {
     if (window.location.hash !== targetHash && window.location.search.indexOf('view=') === -1) {
-      history.replaceState({ viewId: id, docsSubTab: activeDocsSubTab }, '', targetHash);
+      history.replaceState({ viewId: id, docsSubTab: activeDocsSubTab, logEmailId: id === 'v-logs' ? activeLogEmailId : null }, '', targetHash);
     }
   }
 
@@ -4065,6 +4238,7 @@ async function doTestProv(ev) {
 
 // ── Logs ───────────────────────────────────────────────────
 async function fetchLogs(btn) {
+  const seq = ++logsFetchSeq;
   if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
   const rawQ = document.getElementById('lf-q').value.trim();
   const rawSt = document.getElementById('lf-status').value;
@@ -4081,6 +4255,7 @@ async function fetchLogs(btn) {
     + logsMetaFilters.map(f => '&' + encodeURIComponent('metadata.' + f.key) + '=' + encodeURIComponent(f.value)).join('');
   try {
     const r = await api(url);
+    if (seq !== logsFetchSeq) return;
     if (r.error) {
       toast('Filter rejected: ' + r.error, false);
       currentLogsCache = [];
@@ -4099,10 +4274,70 @@ async function fetchLogs(btn) {
     document.getElementById('pag-info').textContent = emails.length ? 'Showing ' + start + '–' + end + ' of ' + logsTotal : 'No logs found';
     document.getElementById('btn-prev').disabled = logsPage === 0;
     document.getElementById('btn-next').disabled = end >= logsTotal;
+    if (activeLogEmailId) {
+      await ensureLogEmailExpanded(activeLogEmailId, seq);
+    }
   } catch (e) {
-    toast('Error loading logs: ' + e.message, false);
+    if (seq === logsFetchSeq) toast('Error loading logs: ' + e.message, false);
   } finally {
     if (btn) { btn.textContent = 'Filter'; btn.disabled = false; }
+  }
+}
+
+function collapseAllLogRows() {
+  document.querySelectorAll('#logs-body tr.detail-row').forEach(function(dr) {
+    dr.style.display = 'none';
+    const bid = dr.id.replace(/^detail-/, '');
+    const cr = document.getElementById('caret-' + bid);
+    if (cr) cr.classList.remove('rotated');
+  });
+}
+
+function expandLogRowById(id) {
+  const bid = 'log-' + id;
+  const dr = document.getElementById('detail-' + bid);
+  const cr = document.getElementById('caret-' + bid);
+  if (!dr) return false;
+  dr.style.display = '';
+  if (cr) cr.classList.add('rotated');
+  loadDrawerEvents(id, bid);
+  const summaryRow = dr.previousElementSibling;
+  if (summaryRow && summaryRow.scrollIntoView) {
+    summaryRow.scrollIntoView({ block: 'nearest' });
+  }
+  return true;
+}
+
+async function ensureLogEmailExpanded(id, expectedSeq) {
+  if (!id) return;
+  const strId = String(id);
+  if (expandLogRowById(strId)) return;
+  const hasAuth = !!sessionStorage.getItem('unsent_session_token') || !!authToken;
+  if (!hasAuth) return;
+  try {
+    const r = await api('/api/emails/' + encodeURIComponent(strId));
+    if (expectedSeq && expectedSeq !== logsFetchSeq) return;
+    if (String(activeLogEmailId) !== strId) return;
+    if (!r || r.error || !r.email) {
+      toast('Email #' + strId + ' not found', false);
+      activeLogEmailId = null;
+      syncLogsUrl(true);
+      return;
+    }
+    const tb = document.getElementById('logs-body');
+    if (tb && !document.getElementById('detail-log-' + strId)) {
+      const emptyEl = tb.querySelector('.empty-state');
+      if (emptyEl) tb.innerHTML = '';
+      tb.insertAdjacentHTML('afterbegin', renderLogRow(r.email, 'log-', 7));
+      if (!currentLogsCache.some(function(x) { return String(x.id) === strId; })) {
+        currentLogsCache = [r.email].concat(currentLogsCache);
+      }
+    }
+    expandLogRowById(strId);
+  } catch (e) {
+    if (!expectedSeq || expectedSeq === logsFetchSeq) {
+      toast('Error loading email #' + strId + ': ' + e.message, false);
+    }
   }
 }
 
@@ -4118,6 +4353,8 @@ function renderLogs(emails) {
 function applyLogsFilter(btn) {
   if (!consumeMetaFilterInput()) return;
   logsPage = 0;
+  activeLogEmailId = null;
+  syncLogsUrl(true);
   fetchLogs(btn);
 }
 function resetLogsFilter() {
@@ -4132,10 +4369,12 @@ function resetLogsFilter() {
   const resetBtn = document.getElementById('btn-lf-reset');
   if (resetBtn) resetBtn.style.display = 'none';
   logsPage = 0;
+  activeLogEmailId = null;
+  syncLogsUrl(true);
   fetchLogs();
 }
-function prevLogs() { if (logsPage > 0) { logsPage--; fetchLogs(); } }
-function nextLogs() { logsPage++; fetchLogs(); }
+function prevLogs() { if (logsPage > 0) { logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); } }
+function nextLogs() { logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); }
 
 // ── Accordion Inspection Drawer ────────────────────────────
 const EMAIL_PREVIEW_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
@@ -4382,6 +4621,20 @@ function toggleDetail(id, pfx = '') {
   dr.style.display = opening ? '' : 'none';
   if (cr) cr.classList.toggle('rotated', opening);
   if (opening) loadDrawerEvents(id, bid);
+  if (pfx === 'log-') {
+    if (opening) {
+      activeLogEmailId = String(id);
+    } else if (String(activeLogEmailId) === String(id)) {
+      let nextOpen = null;
+      document.querySelectorAll('#logs-body tr.detail-row').forEach(function(row) {
+        if (row.style.display !== 'none') {
+          nextOpen = row.id.replace(/^detail-log-/, '');
+        }
+      });
+      activeLogEmailId = nextOpen;
+    }
+    syncLogsUrl(true);
+  }
 }
 
 // ── Export CSV & JSONL ─────────────────────────────────────
@@ -6326,8 +6579,13 @@ function addMetaFilterFromInput() {
 function addMetaFilter(key, value) {
   if (!pushMetaFilter(key, value)) return false;
   logsPage = 0;
-  if (document.getElementById('v-logs').classList.contains('active')) fetchLogs();
-  else switchView('v-logs');
+  activeLogEmailId = null;
+  if (document.getElementById('v-logs').classList.contains('active')) {
+    syncLogsUrl(true);
+    fetchLogs();
+  } else {
+    switchView('v-logs');
+  }
   return true;
 }
 
@@ -6349,6 +6607,33 @@ function renderMetaFilterChips() {
 // ── Generic modal helpers ─────────────────────────────────
 function openModal(id) { document.getElementById(id).classList.add('show'); }
 function closeModal(id) { closeAllCustomSelects(); document.getElementById(id).classList.remove('show'); }
+
+let confirmResolver = null;
+function showConfirmModal(opts) {
+  return new Promise(function(resolve) {
+    if (confirmResolver) confirmResolver(false);
+    confirmResolver = resolve;
+    document.getElementById('confirm-title').textContent = (opts && opts.title) || 'Confirm Action';
+    document.getElementById('confirm-message').textContent = (opts && opts.message) || '';
+    const okBtn = document.getElementById('confirm-ok-btn');
+    okBtn.textContent = (opts && opts.confirmLabel) || 'Confirm';
+    okBtn.className = (opts && opts.danger !== false) ? 'btn-subtle btn-danger-solid' : 'btn-action-primary';
+    okBtn.style.width = (opts && opts.danger === false) ? 'auto' : '';
+    openModal('confirm-modal');
+    setTimeout(function() {
+      const cancelBtn = document.getElementById('confirm-cancel-btn');
+      if (cancelBtn) cancelBtn.focus();
+    }, 30);
+  });
+}
+function resolveConfirm(result) {
+  closeModal('confirm-modal');
+  if (confirmResolver) {
+    const fn = confirmResolver;
+    confirmResolver = null;
+    fn(Boolean(result));
+  }
+}
 
 function setBtnBusy(btn, busy, label) {
   if (!btn) return;
@@ -6627,7 +6912,13 @@ async function toggleApiKey(id, btn) {
 async function revokeApiKey(id) {
   const k = apiKeysCache.find(x => x.id === id);
   if (!k) return;
-  if (!confirm('Revoke "' + k.label + '" (' + k.key_prefix + '…)? Apps using it get 401 immediately. This cannot be undone; its emails stay in the logs.')) return;
+  const ok = await showConfirmModal({
+    title: 'Revoke API Key',
+    message: 'Revoke "' + k.label + '" (' + k.key_prefix + '…)? Apps using it get 401 immediately. This cannot be undone; its emails stay in the logs.',
+    confirmLabel: 'Revoke Key',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast('Error: ' + errText(r), false);
@@ -6795,7 +7086,13 @@ async function rotateWebhookSecret(id) {
 async function deleteWebhook(id) {
   const w = webhooksCache.find(x => x.id === id);
   if (!w) return;
-  if (!confirm('Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped.')) return;
+  const ok = await showConfirmModal({
+    title: 'Delete Webhook Endpoint',
+    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped.',
+    confirmLabel: 'Delete Webhook',
+    danger: true
+  });
+  if (!ok) return;
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast('Error: ' + errText(r), false);
@@ -6972,27 +7269,38 @@ function collectProviderEventFields(type, creds) {
   initCustomSelect(id);
 });
 
-window.addEventListener('popstate', function() {
-  const route = resolveCurrentRoute();
+function applyRoute(route, isInitial) {
   if (route.docsSubTab && route.docsSubTab !== activeDocsSubTab) {
     switchDocsSubTab(route.docsSubTab, false);
   }
+  if (route.viewId === 'v-logs') {
+    const filtersChanged = applyLogFiltersFromRoute(route.logFilters);
+    const prevId = activeLogEmailId;
+    activeLogEmailId = route.logEmailId || null;
+    const alreadyOnLogs = !isInitial && document.getElementById('v-logs').classList.contains('active');
+    if (alreadyOnLogs && !filtersChanged) {
+      if (activeLogEmailId !== prevId) collapseAllLogRows();
+      if (activeLogEmailId) {
+        ensureLogEmailExpanded(activeLogEmailId);
+      }
+      syncLogsUrl(true);
+      return;
+    }
+    if (filtersChanged) logsPage = 0;
+  }
   switchView(route.viewId, false);
+}
+
+window.addEventListener('popstate', function() {
+  applyRoute(resolveCurrentRoute(), false);
 });
 
 window.addEventListener('hashchange', function() {
-  const route = resolveCurrentRoute();
-  if (route.docsSubTab && route.docsSubTab !== activeDocsSubTab) {
-    switchDocsSubTab(route.docsSubTab, false);
-  }
-  switchView(route.viewId, false);
+  applyRoute(resolveCurrentRoute(), false);
 });
 
 const initialRoute = resolveCurrentRoute();
-if (initialRoute.docsSubTab) {
-  switchDocsSubTab(initialRoute.docsSubTab, false);
-}
-switchView(initialRoute.viewId, false);
+applyRoute(initialRoute, true);
 
 const savedSession = sessionStorage.getItem('unsent_session_token');
 const savedUser = sessionStorage.getItem('unsent_admin_user');
@@ -7001,11 +7309,11 @@ if (savedSession) {
   document.getElementById('auth-overlay').style.display = 'none';
   document.getElementById('qr-base').textContent = window.location.origin;
   document.getElementById('qr-auth').textContent = 'Admin: ' + (savedUser || 'admin');
-  fetchDash();
-  fetchProviders();
+  if (initialRoute.viewId !== 'v-dash') fetchDash();
+  if (initialRoute.viewId !== 'v-prov') fetchProviders();
   fetchKeys();
   fetchApiKeys(null, true);
-  fetchLogs();
+  if (initialRoute.viewId !== 'v-logs') fetchLogs();
 } else {
   if (initialRoute.viewId === 'v-docs') {
     renderCredentialsCard();
