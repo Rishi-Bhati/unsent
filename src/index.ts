@@ -629,8 +629,11 @@ const handlers = {
         // Resolve before writing, so a bad IDEMPOTENCY_TTL_HOURS fails the request cleanly.
         const idempotencyCutoff = idempotencyKey ? Date.now() - idempotencyTtlMs(env) : 0;
 
+        // Scope idempotency keys per API key owner (root key and dashboard sessions share 'root').
+        const idempotencyOwner = authResult.identity?.id ?? 'root';
+
         // ON CONFLICT makes the key check atomic: of two concurrent requests with the
-        // same key, exactly one inserts and the others fall through to the lookup below.
+        // same key and owner, exactly one inserts and the others fall through to the lookup below.
         const insertEmail = () => env.DB.prepare(`
           INSERT INTO emails (
             to_json, cc_json, bcc_json, subject, body, text_body, attachments_json,
@@ -639,7 +642,7 @@ const handlers = {
             reply_to, headers_json, priority, priority_rank, metadata_json
           )
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
-          ON CONFLICT(idempotency_key) DO NOTHING
+          ON CONFLICT(COALESCE(api_key_id, 'root'), idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
           RETURNING id
         `)
           .bind(
@@ -668,13 +671,15 @@ const handlers = {
 
         let insertResult = await insertEmail();
 
-        // The key is held by another email. Replay it, reject it, or, if that email's
-        // key has expired (or the email was deleted meanwhile), release it and retry.
-        // Bounded so a pathological race cannot loop forever.
+        // The key is held by another email owned by this same API key. Replay it, reject it,
+        // or, if that email's key has expired (or the email was deleted meanwhile), release it
+        // and retry. Bounded so a pathological race cannot loop forever.
         for (let attempt = 0; !insertResult && idempotencyKey && attempt < 3; attempt++) {
           const existing = await env.DB.prepare(
-            'SELECT id, status, provider_id, idempotency_hash, created_at, api_key_id FROM emails WHERE idempotency_key = ?1'
-          ).bind(idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number; api_key_id: string | null }>();
+            `SELECT id, status, provider_id, idempotency_hash, created_at, api_key_id
+             FROM emails
+             WHERE COALESCE(api_key_id, 'root') = ?1 AND idempotency_key = ?2`
+          ).bind(idempotencyOwner, idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number; api_key_id: string | null }>();
 
           if (!existing) {
             insertResult = await insertEmail();
@@ -683,23 +688,16 @@ const handlers = {
           if (existing.created_at < idempotencyCutoff) {
             // Conditional on the key so a concurrent release-and-insert is not undone.
             await env.DB.prepare(
-              'UPDATE emails SET idempotency_key = NULL, idempotency_hash = NULL WHERE id = ?1 AND idempotency_key = ?2'
-            ).bind(existing.id, idempotencyKey).run();
+              `UPDATE emails SET idempotency_key = NULL, idempotency_hash = NULL
+               WHERE id = ?1 AND COALESCE(api_key_id, 'root') = ?2 AND idempotency_key = ?3`
+            ).bind(existing.id, idempotencyOwner, idempotencyKey).run();
             insertResult = await insertEmail();
             continue;
           }
-          if (authResult.identity?.managed && existing.api_key_id !== authResult.identity.id) {
-            // The key is held by another API key's email: a managed key must not replay it or learn its id.
-            return jsonResponse({
-              error: 'Idempotency key was already used for a different email',
-              code: 'idempotency_key_conflict',
-              id: null,
-            }, 409);
-          }
           if (existing.idempotency_hash !== idempotencyHash) {
             // The id is part of the SDK wire contract (sdk/SPEC.md: existing_email_id is
-            // read from `id` in 409 bodies). It discloses nothing new: there is a single
-            // API key, and any holder of it can already list every email.
+            // read from `id` in 409 bodies). Because idempotency keys are scoped per API key
+            // owner, `existing` always belongs to this caller's own namespace.
             return jsonResponse({
               error: 'Idempotency key was already used for a different email',
               code: 'idempotency_key_conflict',
@@ -1044,7 +1042,7 @@ const handlers = {
         const eventsRes = await env.DB.prepare(
           'SELECT type, recipient, reason, provider_event, occurred_at, received_at FROM email_events WHERE email_id = ?1 ORDER BY received_at ASC, id ASC'
         ).bind(emailId).all();
-        const { attachments_json, idempotency_hash, headers_json, metadata_json, priority_rank, ...rest } = row;
+        const { attachments_json, idempotency_hash, headers_json, metadata_json, priority_rank, delivered_provider_id, ...rest } = row;
         return jsonResponse({
           email: {
             ...rest,

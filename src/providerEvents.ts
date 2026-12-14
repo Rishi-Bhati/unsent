@@ -29,6 +29,7 @@ interface NormalizedProviderEvent {
   recipient: string | null;
   reason: string | null;
   providerEvent: string;
+  providerEventId: string | null;
   occurredAt: number;
   providerMessageId: string | null;
   unsentEmailId: number | null;
@@ -264,7 +265,7 @@ function verifyPostmarkBasic(request: Request, creds: Record<string, any>): bool
 
 // ── Per-provider payload parsing ───────────────────────────────────────────
 
-function parseResendEvents(payload: any): { received: number; events: NormalizedProviderEvent[] } {
+function parseResendEvents(payload: any, svixId: string): { received: number; events: NormalizedProviderEvent[] } {
   if (!payload || typeof payload !== 'object') return { received: 0, events: [] };
   const rawType = String(payload.type || '');
   const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
@@ -303,6 +304,8 @@ function parseResendEvents(payload: any): { received: number; events: Normalized
     : (typeof data.reason === 'string' ? data.reason : null);
   const occurredMs = Date.parse(payload.created_at || data.created_at || '');
   const providerMessageId = typeof data.email_id === 'string' && data.email_id.trim() ? data.email_id.trim() : null;
+  const cleanSvixId = svixId.trim();
+  const providerEventId = cleanSvixId ? `svix:${cleanSvixId}` : null;
 
   return {
     received: 1,
@@ -312,6 +315,7 @@ function parseResendEvents(payload: any): { received: number; events: Normalized
       recipient,
       reason,
       providerEvent: rawType,
+      providerEventId,
       occurredAt: Number.isFinite(occurredMs) ? occurredMs : Date.now(),
       providerMessageId,
       unsentEmailId: unsentId,
@@ -352,6 +356,9 @@ function parseSendGridEvents(payload: any): { received: number; events: Normaliz
     const occurredAt = typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
       ? Math.round(item.timestamp * 1000)
       : Date.now();
+    const sgEventId = typeof item.sg_event_id === 'string' && item.sg_event_id.trim()
+      ? `sg:${item.sg_event_id.trim()}`
+      : `sg:${rawType}:${providerMessageId ?? unsentEmailId ?? ''}:${typeof item.email === 'string' ? item.email : ''}:${typeof item.timestamp === 'number' ? item.timestamp : ''}`;
 
     events.push({
       type,
@@ -359,6 +366,7 @@ function parseSendGridEvents(payload: any): { received: number; events: Normaliz
       recipient: typeof item.email === 'string' ? item.email : null,
       reason: typeof item.reason === 'string' ? item.reason : (typeof item.response === 'string' ? item.response : null),
       providerEvent: String(item.event || rawType),
+      providerEventId: sgEventId,
       occurredAt,
       providerMessageId,
       unsentEmailId,
@@ -400,6 +408,11 @@ function parseMailgunEvents(payload: any): { received: number; events: Normalize
   const occurredAt = typeof ev.timestamp === 'number' && Number.isFinite(ev.timestamp)
     ? Math.round(ev.timestamp * 1000)
     : Date.now();
+  const mgEventId = typeof ev.id === 'string' && ev.id.trim()
+    ? `mg:id:${ev.id.trim()}`
+    : (typeof payload?.signature?.token === 'string' && payload.signature.token.trim()
+      ? `mg:tok:${payload.signature.token.trim()}`
+      : null);
 
   return {
     received: 1,
@@ -409,6 +422,7 @@ function parseMailgunEvents(payload: any): { received: number; events: Normalize
       recipient: typeof ev.recipient === 'string' ? ev.recipient : null,
       reason,
       providerEvent: String(ev.event || rawType),
+      providerEventId: mgEventId,
       occurredAt,
       providerMessageId,
       unsentEmailId,
@@ -445,7 +459,10 @@ function parsePostmarkEvents(payload: any): { received: number; events: Normaliz
   const reason = typeof payload.Description === 'string' && payload.Description
     ? payload.Description
     : (typeof payload.Details === 'string' && payload.Details ? payload.Details : null);
-  const occurredMs = Date.parse(payload.BouncedAt || payload.DeliveredAt || payload.ReceivedAt || '');
+  const rawTimestamp = String(payload.BouncedAt || payload.DeliveredAt || payload.ReceivedAt || '').trim();
+  const occurredMs = Date.parse(rawTimestamp);
+  const pmKeyId = payload.ID !== undefined && payload.ID !== null ? String(payload.ID).trim() : '';
+  const providerEventId = `pm:${recordType}:${providerMessageId ?? unsentEmailId ?? ''}:${pmKeyId || rawTimestamp}:${recipient ?? ''}`;
 
   return {
     received: 1,
@@ -455,6 +472,7 @@ function parsePostmarkEvents(payload: any): { received: number; events: Normaliz
       recipient,
       reason,
       providerEvent: recordType,
+      providerEventId,
       occurredAt: Number.isFinite(occurredMs) ? occurredMs : Date.now(),
       providerMessageId,
       unsentEmailId,
@@ -467,30 +485,43 @@ function parsePostmarkEvents(payload: any): { received: number; events: Normaliz
 
 async function findMatchingEmail(
   db: D1Database,
-  providerType: ProviderRecord['type'],
+  provider: ProviderRecord,
   ev: NormalizedProviderEvent
 ): Promise<EmailRow | null> {
+  // Only match emails actually delivered through this provider (SEC-01).
+  // New sends record delivered_provider_id; fall back to provider_id / provider_used for pre-0010 rows.
+  const expectedProviderUsed = `${provider.name} (${provider.type})`;
+  const providerScopeSql = `(
+    delivered_provider_id = ?2
+    OR (delivered_provider_id IS NULL AND provider_id = ?2 AND provider_used IS NOT NULL)
+    OR (delivered_provider_id IS NULL AND provider_id IS NULL AND provider_used = ?3)
+  )`;
+
   if (ev.providerMessageId) {
     const candidates = new Set<string>([ev.providerMessageId]);
-    if (providerType === 'sendgrid') {
+    if (provider.type === 'sendgrid') {
       const dotIdx = ev.providerMessageId.indexOf('.');
       if (dotIdx > 0) candidates.add(ev.providerMessageId.slice(0, dotIdx));
-    } else if (providerType === 'mailgun') {
+    } else if (provider.type === 'mailgun') {
       const stripped = ev.providerMessageId.replace(/^<|>$/g, '');
       candidates.add(stripped);
       candidates.add(`<${stripped}>`);
     }
     for (const candidate of candidates) {
-      const row = await db.prepare('SELECT * FROM emails WHERE provider_message_id = ?1 LIMIT 1')
-        .bind(candidate)
+      const row = await db.prepare(
+        `SELECT * FROM emails WHERE provider_message_id = ?1 AND ${providerScopeSql} LIMIT 1`
+      )
+        .bind(candidate, provider.id, expectedProviderUsed)
         .first<EmailRow>();
       if (row) return row;
     }
   }
 
   if (ev.unsentEmailId !== null) {
-    const row = await db.prepare('SELECT * FROM emails WHERE id = ?1')
-      .bind(ev.unsentEmailId)
+    const row = await db.prepare(
+      `SELECT * FROM emails WHERE id = ?1 AND ${providerScopeSql}`
+    )
+      .bind(ev.unsentEmailId, provider.id, expectedProviderUsed)
       .first<EmailRow>();
     if (row) return row;
   }
@@ -524,7 +555,7 @@ export async function handleProviderEventsRoute(
   }
 
   const provider = await getProviderById(env.DB, providerId);
-  if (!provider || provider.type === 'smtp') {
+  if (!provider || provider.is_active !== 1 || provider.type === 'smtp') {
     return { status: 404, body: { error: 'Provider not found', code: 'not_found' } };
   }
 
@@ -568,7 +599,7 @@ export async function handleProviderEventsRoute(
   }
 
   const parsed =
-    provider.type === 'resend' ? parseResendEvents(parsedBody)
+    provider.type === 'resend' ? parseResendEvents(parsedBody, request.headers.get('svix-id') || '')
     : provider.type === 'sendgrid' ? parseSendGridEvents(parsedBody)
     : provider.type === 'mailgun' ? parseMailgunEvents(parsedBody)
     : parsePostmarkEvents(parsedBody);
@@ -577,15 +608,15 @@ export async function handleProviderEventsRoute(
   let enqueuedTotal = 0;
 
   for (const ev of parsed.events) {
-    const email = await findMatchingEmail(env.DB, provider.type, ev);
+    const email = await findMatchingEmail(env.DB, provider, ev);
     if (!email) continue;
 
-    await env.DB.prepare(`
-      INSERT INTO email_events (
+    const insertRes = await env.DB.prepare(`
+      INSERT OR IGNORE INTO email_events (
         email_id, type, recipient, reason, provider_event,
-        occurred_at, received_at, provider_id, raw_json
+        occurred_at, received_at, provider_id, raw_json, provider_event_id
       )
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
     `).bind(
       email.id,
       ev.type,
@@ -595,8 +626,12 @@ export async function handleProviderEventsRoute(
       ev.occurredAt,
       now,
       provider.id,
-      ev.rawJson
+      ev.rawJson,
+      ev.providerEventId
     ).run();
+
+    // Replay / duplicate delivery: return 200 without storing or forwarding again (SEC-03).
+    if ((insertRes.meta?.changes ?? 0) === 0) continue;
 
     const webhookType = `email.${ev.type}` as WebhookEventType;
     const eventDetail: WebhookEmailEventDetail =

@@ -61,6 +61,7 @@ export interface EmailRow {
   from_email?: string | null;
   from_name?: string | null;
   provider_id?: string | null;
+  delivered_provider_id?: string | null;
   provider_used?: string | null;
   provider_message_id?: string | null;
   idempotency_key?: string | null;
@@ -457,15 +458,17 @@ export async function processQueue(env: Env): Promise<void> {
           UPDATE emails
           SET status = 'sent',
               provider_used = ?1,
-              provider_message_id = ?2,
-              from_email = ?3,
-              from_name = ?4,
-              failover_history = ?5,
+              delivered_provider_id = ?2,
+              provider_message_id = ?3,
+              from_email = ?4,
+              from_name = ?5,
+              failover_history = ?6,
               error = NULL,
-              updated_at = ?6
-          WHERE id = ?7
+              updated_at = ?7
+          WHERE id = ?8
         `).bind(
           usedProviderName,
+          usedProviderRecord ? usedProviderRecord.id : null,
           providerMessageId,
           usedFromEmail,
           usedFromName,
