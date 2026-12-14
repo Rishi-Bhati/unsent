@@ -314,7 +314,7 @@ const handlers = {
           'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
           'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
           'Content-Security-Policy':
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none';",
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
         },
       });
     }
@@ -347,7 +347,14 @@ const handlers = {
         // accumulate. Keyed per client IP, so other clients' failures never block
         // a legitimate administrator. A rate-limit store failure is logged and
         // does not block login: the password check still applies.
-        const loginBucket = `login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`;
+        // On Cloudflare Workers, CF-Connecting-IP is set by the edge and cannot be spoofed.
+        // Fall back to True-Client-IP / first X-Forwarded-For entry only when CF-Connecting-IP
+        // is absent (e.g. non-Cloudflare reverse proxies or local dev) to avoid collapsing all
+        // clients into a single 'unknown' bucket.
+        const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
+        const xffFirst = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+        const clientIp = cfIp || request.headers.get('True-Client-IP')?.trim() || xffFirst || 'unknown';
+        const loginBucket = `login:${clientIp}`;
         let loginHit: RateLimitHit | null = null;
         try {
           loginHit = await hitRateLimit(env.DB, loginBucket, LOGIN_WINDOW_MS);
@@ -629,8 +636,11 @@ const handlers = {
         // Resolve before writing, so a bad IDEMPOTENCY_TTL_HOURS fails the request cleanly.
         const idempotencyCutoff = idempotencyKey ? Date.now() - idempotencyTtlMs(env) : 0;
 
+        // Scope idempotency keys per API key owner (root key and dashboard sessions share 'root').
+        const idempotencyOwner = authResult.identity?.id ?? 'root';
+
         // ON CONFLICT makes the key check atomic: of two concurrent requests with the
-        // same key, exactly one inserts and the others fall through to the lookup below.
+        // same key and owner, exactly one inserts and the others fall through to the lookup below.
         const insertEmail = () => env.DB.prepare(`
           INSERT INTO emails (
             to_json, cc_json, bcc_json, subject, body, text_body, attachments_json,
@@ -639,7 +649,7 @@ const handlers = {
             reply_to, headers_json, priority, priority_rank, metadata_json
           )
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
-          ON CONFLICT(idempotency_key) DO NOTHING
+          ON CONFLICT(COALESCE(api_key_id, 'root'), idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
           RETURNING id
         `)
           .bind(
@@ -668,13 +678,15 @@ const handlers = {
 
         let insertResult = await insertEmail();
 
-        // The key is held by another email. Replay it, reject it, or, if that email's
-        // key has expired (or the email was deleted meanwhile), release it and retry.
-        // Bounded so a pathological race cannot loop forever.
+        // The key is held by another email owned by this same API key. Replay it, reject it,
+        // or, if that email's key has expired (or the email was deleted meanwhile), release it
+        // and retry. Bounded so a pathological race cannot loop forever.
         for (let attempt = 0; !insertResult && idempotencyKey && attempt < 3; attempt++) {
           const existing = await env.DB.prepare(
-            'SELECT id, status, provider_id, idempotency_hash, created_at, api_key_id FROM emails WHERE idempotency_key = ?1'
-          ).bind(idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number; api_key_id: string | null }>();
+            `SELECT id, status, provider_id, idempotency_hash, created_at, api_key_id
+             FROM emails
+             WHERE COALESCE(api_key_id, 'root') = ?1 AND idempotency_key = ?2`
+          ).bind(idempotencyOwner, idempotencyKey).first<{ id: number; status: string; provider_id: string | null; idempotency_hash: string | null; created_at: number; api_key_id: string | null }>();
 
           if (!existing) {
             insertResult = await insertEmail();
@@ -683,23 +695,16 @@ const handlers = {
           if (existing.created_at < idempotencyCutoff) {
             // Conditional on the key so a concurrent release-and-insert is not undone.
             await env.DB.prepare(
-              'UPDATE emails SET idempotency_key = NULL, idempotency_hash = NULL WHERE id = ?1 AND idempotency_key = ?2'
-            ).bind(existing.id, idempotencyKey).run();
+              `UPDATE emails SET idempotency_key = NULL, idempotency_hash = NULL
+               WHERE id = ?1 AND COALESCE(api_key_id, 'root') = ?2 AND idempotency_key = ?3`
+            ).bind(existing.id, idempotencyOwner, idempotencyKey).run();
             insertResult = await insertEmail();
             continue;
           }
-          if (authResult.identity?.managed && existing.api_key_id !== authResult.identity.id) {
-            // The key is held by another API key's email: a managed key must not replay it or learn its id.
-            return jsonResponse({
-              error: 'Idempotency key was already used for a different email',
-              code: 'idempotency_key_conflict',
-              id: null,
-            }, 409);
-          }
           if (existing.idempotency_hash !== idempotencyHash) {
             // The id is part of the SDK wire contract (sdk/SPEC.md: existing_email_id is
-            // read from `id` in 409 bodies). It discloses nothing new: there is a single
-            // API key, and any holder of it can already list every email.
+            // read from `id` in 409 bodies). Because idempotency keys are scoped per API key
+            // owner, `existing` always belongs to this caller's own namespace.
             return jsonResponse({
               error: 'Idempotency key was already used for a different email',
               code: 'idempotency_key_conflict',
@@ -898,8 +903,29 @@ const handlers = {
         const toParam = url.searchParams.get('to');
         const sortParam = url.searchParams.get('sort') || 'updated_at_desc';
 
-        const limit = limitParam ? Math.min(200, Math.max(1, parseInt(limitParam, 10))) : 100;
-        const offset = offsetParam ? Math.max(0, parseInt(offsetParam, 10)) : 0;
+        let limit = 100;
+        if (limitParam !== null) {
+          if (!/^\d+$/.test(limitParam)) {
+            return jsonResponse({ error: '"limit" must be a positive integer', code: 'validation_error' }, 400);
+          }
+          const parsedLimit = Number(limitParam);
+          if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+            return jsonResponse({ error: '"limit" must be a positive integer', code: 'validation_error' }, 400);
+          }
+          limit = Math.min(200, parsedLimit);
+        }
+
+        let offset = 0;
+        if (offsetParam !== null) {
+          if (!/^\d+$/.test(offsetParam)) {
+            return jsonResponse({ error: '"offset" must be a non-negative integer', code: 'validation_error' }, 400);
+          }
+          const parsedOffset = Number(offsetParam);
+          if (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0) {
+            return jsonResponse({ error: '"offset" must be a non-negative integer', code: 'validation_error' }, 400);
+          }
+          offset = parsedOffset;
+        }
 
         // Attachment content is left out of the list response; only metadata is returned.
         // The dashboard fetches /api/emails/:id when a file is downloaded.
@@ -1044,7 +1070,7 @@ const handlers = {
         const eventsRes = await env.DB.prepare(
           'SELECT type, recipient, reason, provider_event, occurred_at, received_at FROM email_events WHERE email_id = ?1 ORDER BY received_at ASC, id ASC'
         ).bind(emailId).all();
-        const { attachments_json, idempotency_hash, headers_json, metadata_json, priority_rank, ...rest } = row;
+        const { attachments_json, idempotency_hash, headers_json, metadata_json, priority_rank, delivered_provider_id, ...rest } = row;
         return jsonResponse({
           email: {
             ...rest,
@@ -1253,7 +1279,12 @@ const handlers = {
           let oldCreds: any = {};
           try {
             oldCreds = await decryptCredentials(existing.credentials_json, credentialKeys(env));
-          } catch (_) {}
+          } catch (decryptErr) {
+            console.warn(
+              `PUT /api/providers: failed to decrypt existing credentials for provider "${id}"; falling back to empty object:`,
+              decryptErr
+            );
+          }
 
           let newCreds: any = typeof body.credentials === 'string' ? JSON.parse(body.credentials) : body.credentials;
           if (!newCreds || typeof newCreds !== 'object' || Array.isArray(newCreds)) {

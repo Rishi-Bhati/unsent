@@ -100,16 +100,38 @@ export function getTodayUtc(): string {
 
 /**
  * Validate that an outbound network host is not an internal/private IP or cloud metadata service (SSRF prevention).
+ *
+ * Note on DNS rebinding: Cloudflare Workers `fetch()` / `connect()` do not expose pre-connect DNS
+ * resolution, so this function validates the literal host/IP only and cannot prevent DNS-based SSRF
+ * or DNS rebinding (e.g. a public domain resolving to a private IP). Do not attempt DNS resolution here.
  */
 export function isDisallowedHost(host: string): boolean {
   if (!host) return true;
-  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!h || h.length > 253 || /[\s/@\\]/.test(h)) return true;
-  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '::') return true;
+  const raw = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!raw || raw.length > 253 || /[\s/@\\]/.test(raw)) return true;
+  if (raw === 'localhost' || raw === '0.0.0.0' || raw === '::1' || raw === '::') return true;
+  if (raw === 'metadata' || raw === 'metadata.google.internal' || raw === 'instance-data') return true;
+  if (raw.endsWith('.internal') || raw.endsWith('.local') || raw.endsWith('.localhost')) return true;
+
+  // Reject all IPv6 literals (including loopback, link-local, unique-local, and IPv4-mapped IPv6
+  // such as ::ffff:127.0.0.1 or ::ffff:7f00:1) as well as host:port strings.
+  if (raw.includes(':')) return true;
+
+  // Canonicalize non-standard IPv4 notations (octal e.g. 0177.0.0.1, hex e.g. 0x7f.0.0.1,
+  // shorthand e.g. 127.1 / 10.1 / 169.254.43518, single decimal/hex integer e.g. 2130706433)
+  // via the WHATWG URL parser before checking private/reserved IPv4 ranges.
+  let h = raw;
+  try {
+    h = new URL(`http://${raw}`).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return true;
+  }
+  if (!h || h.length > 253 || h.includes(':')) return true;
+  if (h === 'localhost' || h === '0.0.0.0') return true;
   if (h === 'metadata' || h === 'metadata.google.internal' || h === 'instance-data') return true;
   if (h.endsWith('.internal') || h.endsWith('.local') || h.endsWith('.localhost')) return true;
 
-  // Integer/hex/octal IP representations (e.g. 2130706433 or 0x7f000001).
+  // Integer/hex/octal IP representations that did not canonicalize to dotted-decimal.
   if (/^(?:0x[0-9a-f]+|\d+)$/.test(h)) return true;
 
   const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
@@ -128,15 +150,6 @@ export function isDisallowedHost(host: string): boolean {
     ) return true;
   }
 
-  // IPv6 local/link-local/unique-local and IPv4-mapped private forms.
-  if (
-    h.includes(':') &&
-    (/^fe80:/i.test(h) || /^fc/i.test(h) || /^fd/i.test(h) ||
-      /::ffff:(?:127\.|10\.|192\.168\.|169\.254\.)/i.test(h))
-  ) return true;
-
-  // Reject malformed hostnames and non-IP IPv6-like input.
-  if (h.includes(':')) return true;
   if (!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(h)) return true;
 
   return false;
@@ -150,7 +163,8 @@ export async function sanitizeProvider(p: ProviderRecord, keys: CredentialKeys):
   let creds: any = {};
   try {
     creds = await decryptCredentials(p.credentials_json || '{}', keys);
-  } catch {
+  } catch (decryptErr) {
+    console.warn(`sanitizeProvider: failed to decrypt credentials for provider "${p.id}":`, decryptErr);
     creds = {};
   }
 

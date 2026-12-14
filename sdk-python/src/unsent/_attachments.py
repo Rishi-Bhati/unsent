@@ -6,6 +6,7 @@ import base64
 import mimetypes
 import os
 import re
+import stat
 from typing import Any, Dict, Mapping, Optional, Union
 
 from ._util import as_str, has_line_break, type_name, utf16_len
@@ -13,6 +14,8 @@ from .errors import UnsentValidationError
 from .models import Attachment
 
 MAX_ATTACHMENTS = 20
+# Largest raw file accepted: anything bigger cannot fit the server's 3 MiB JSON request limit once base64-encoded.
+MAX_FILE_BYTES = (3 * 1024 * 1024 * 3) // 4
 _BASE64_RE = re.compile(r"[A-Za-z0-9+/]*={0,2}")  # linear: no nested quantifiers
 # Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
 # inject MIME parameters, ";" starts a new parameter, "/" is a path separator some clients honor, and
@@ -122,10 +125,33 @@ def attachment_from_file(
     except Exception:
         raise UnsentValidationError("path must be a str, bytes or os.PathLike") from None
     try:
-        with open(fspath, "rb") as fh:
-            data = fh.read()
+        # Open once with O_NONBLOCK (when supported) and fstat the fd so FIFOs/devices do not block
+        # and oversize files cannot exhaust memory (no TOCTOU between stat and read).
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(fspath, flags)
     except ValueError:  # embedded NUL, lone surrogates: not a usable file name
         raise UnsentValidationError("path is not a valid file name") from None
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise UnsentValidationError("Attachment path is not a regular file", "invalid_attachment")
+        if st.st_size > MAX_FILE_BYTES:
+            raise UnsentValidationError(
+                f"Attachment file is {st.st_size} bytes; the maximum is {MAX_FILE_BYTES}",
+                "payload_too_large",
+            )
+    except Exception:
+        os.close(fd)
+        raise
+
+    with os.fdopen(fd, "rb") as fh:
+        data = fh.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise UnsentValidationError(
+            f"Attachment file exceeds the maximum of {MAX_FILE_BYTES} bytes",
+            "payload_too_large",
+        )
     name_given = as_str(filename) if filename is not None else None
     type_given = as_str(content_type) if content_type is not None else None
     if (filename is not None and name_given is None) or (content_type is not None and type_given is None):

@@ -360,7 +360,7 @@ describe('visibility scoping', () => {
     assert.ok(total(res.json) > 0, 'status counts every email, not only the key\'s own');
   });
 
-  test('a managed key cannot see another key\'s email through an idempotency key', async () => {
+  test('idempotency keys are scoped per API key (no cross-key 409 or oracle)', async () => {
     const a = await mk({ label: 'idem A' });
     const b = await mk({ label: 'idem B' });
     const idem = `keys-test-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -368,23 +368,27 @@ describe('visibility scoping', () => {
 
     const first = await signedSend(a, payload);
     assert.equal(first.status, 202, first.text);
-    // Same key, other API key: conflict, and no id of A's email is disclosed (even for identical content).
-    const clash = await signedSend(b, payload);
-    assert.equal(clash.status, 409, clash.text);
-    assert.equal(clash.json.code, 'idempotency_key_conflict');
-    assert.equal(clash.json.id, null);
-    assert.deepEqual(Object.keys(clash.json).sort(), ['code', 'error', 'id']);
-    // The owner can still replay it; the root key sees everything and may too.
-    const replay = await signedSend(a, payload);
-    assert.equal(replay.status, 200);
-    assert.equal(replay.json.idempotent_replay, true);
-    assert.equal(replay.json.id, first.json.id);
-    // Same key but different content from the owner: the existing conflict, with the id (it is their own email).
+    // Same key from a different API key: independent namespace -> queues a separate email (no 409, no oracle).
+    const second = await signedSend(b, payload);
+    assert.equal(second.status, 202, second.text);
+    assert.equal(second.json.idempotent_replay, false);
+    assert.notEqual(second.json.id, first.json.id);
+    // Each owner can replay their own email independently.
+    const replayA = await signedSend(a, payload);
+    assert.equal(replayA.status, 200);
+    assert.equal(replayA.json.idempotent_replay, true);
+    assert.equal(replayA.json.id, first.json.id);
+    const replayB = await signedSend(b, payload);
+    assert.equal(replayB.status, 200);
+    assert.equal(replayB.json.idempotent_replay, true);
+    assert.equal(replayB.json.id, second.json.id);
+    // Same key + different content from the same owner: 409 conflict with their own email id.
     const changed = await signedSend(a, { ...payload, subject: uniqueSubject('idem-changed') });
     assert.equal(changed.status, 409);
+    assert.equal(changed.json.code, 'idempotency_key_conflict');
     assert.equal(changed.json.id, first.json.id);
-    // Nothing was queued for B.
-    assert.equal((await emailsBySubject(payload.subject)).length, 1);
+    // Both A and B queued independent emails.
+    assert.equal((await emailsBySubject(payload.subject)).length, 2);
   });
 });
 

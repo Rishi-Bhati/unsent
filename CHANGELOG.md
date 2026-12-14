@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
+- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, and `0010_security_hardening.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
 - Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
 - Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
 - If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
@@ -18,6 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- **SEC-01**: Inbound provider events (`POST /api/provider-events/{provider_id}`) now reject inactive providers with `404 not_found` and only match emails actually delivered through that receiving provider (via `delivered_provider_id` / `provider_id` / `provider_used`); unmatched events are neither stored nor forwarded.
+- **SEC-02**: `isDisallowedHost` canonicalizes non-standard IPv4 notations (octal, hex, shorthand such as `127.1`/`10.1`, single integer, and IPv4-mapped IPv6) before applying private-range SSRF checks on SMTP hosts and webhook URLs.
+- **SEC-03**: Inbound provider webhooks are deduplicated by `(provider_id, provider_event_id)` (`svix-id`, `sg_event_id`, Mailgun event `id`/signature `token`, or Postmark `RecordType`/`MessageID`/timestamp) via a unique index in migration `0010_security_hardening.sql`; replays return `200` without storing duplicate events or re-forwarding webhooks.
+- **SEC-04**: Idempotency keys are scoped per API key owner (`COALESCE(api_key_id, 'root')`) in migration `0010_security_hardening.sql`. Different API keys using the same `idempotency_key` now queue independent emails with no cross-key `409` or existence oracle (root key and dashboard sessions share the `'root'` namespace).
+- **SEC-05**: Invalid or non-numeric `limit`/`offset` query parameters on `GET /api/emails` and `GET /api/logs` now return `400 validation_error` instead of `500`.
+- **SEC-06**: Tightened dashboard `Content-Security-Policy` with `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, and `frame-ancestors 'none'`.
+- **SEC-07**: Python SDK FastAPI `add_exception_handlers` returns generic client-safe messages plus `exc.code` for 5xx/connection/timeout errors instead of exposing `str(exc)` (details are logged server-side).
+- **SEC-08**: `install.sh` validates `--admin-user` against `^[A-Za-z0-9._@-]{1,64}$` and rejects newlines/control characters in all values written to `.env`.
+- **SEC-09**: `timingSafeEqual` compares strings without an early length-mismatch return.
+- **SEC-10**: Python SDK `attachment_from_file` verifies regular-file type (`S_ISREG`) and enforces the raw file size cap (`MAX_FILE_BYTES`) on the opened file descriptor before reading; `_validate.py` and `_address.py` now reject leading/trailing CR/LF and enforce `MAILBOX_RE` in parity with the server and JS SDK.
+- **SEC-11**: Login rate-limit IP extraction falls back to `True-Client-IP` / `X-Forwarded-For` when `CF-Connecting-IP` is absent; credential-decrypt fallbacks are logged; `env.SMTP_PORT` is validated against allowed SMTP ports unless `ALLOW_PRIVATE_SMTP_HOST=true`.
 - Webhook URLs are enforced by the SSRF guard: only `https://` URLs targeting public hosts are accepted (private, loopback, link-local, and metadata hosts are rejected with `400 invalid_webhook_url`), and redirects are not followed during delivery.
 - Inbound provider events (`POST /api/provider-events/{provider_id}`) verify each provider's own signature or credentials (Resend Svix HMAC-SHA256, SendGrid ECDSA P-256, Mailgun HMAC-SHA256, Postmark HTTP Basic auth); missing credentials or failed verification return `401 invalid_signature`.
 - Test-only environment flags `TEST_PROVIDER_BASE_URL`, `ALLOW_TEST_PROVIDER_BASE_URL`, `ALLOW_PRIVATE_WEBHOOK_URLS`, and `WEBHOOK_RETRY_DELAY_MS` must never be set in production.
@@ -52,7 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Passing an unknown, inactive, or revoked `X-API-Key` on `GET` endpoints now returns `401` with `code: "invalid_api_key"` (requests with no credentials still return `401 unauthorized`).
-- Idempotency keys are scoped per API key: reusing an idempotency key held by another API key returns `409 idempotency_key_conflict` with `id: null` instead of replaying or disclosing the other key's email id. Optional send fields (`reply_to`, `headers`, `priority`, `metadata`) are included in the idempotency fingerprint only when present.
+- Idempotency keys are scoped per API key owner (`COALESCE(api_key_id, 'root')`): two different API keys using the same `idempotency_key` queue independent emails with no cross-key `409` or oracle, while same-key replays and conflicts keep their existing behavior. Optional send fields (`reply_to`, `headers`, `priority`, `metadata`) are included in the idempotency fingerprint only when present.
 - `GET /api/senders` lists the `SMTP_*` fallback sender only when no D1 provider is active (once a D1 provider is active, the environment SMTP account is only a silent failover path).
 
 ### Fixed

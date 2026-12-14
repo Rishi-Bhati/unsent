@@ -61,6 +61,7 @@ export interface EmailRow {
   from_email?: string | null;
   from_name?: string | null;
   provider_id?: string | null;
+  delivered_provider_id?: string | null;
   provider_used?: string | null;
   provider_message_id?: string | null;
   idempotency_key?: string | null;
@@ -381,14 +382,24 @@ export async function processQueue(env: Env): Promise<void> {
         try {
           console.log(`Using fallback environment SMTP settings for email ${emailRow.id}...`);
           // Same SSRF guard as D1 SMTP providers, unless explicitly allowed for local testing.
-          if (isDisallowedHost(env.SMTP_HOST) && (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() !== 'true') {
+          const allowPrivateEnvSmtp = (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() === 'true';
+          if (isDisallowedHost(env.SMTP_HOST) && !allowPrivateEnvSmtp) {
             throw new Error('SSRF protection: SMTP_HOST is a prohibited or invalid host (set ALLOW_PRIVATE_SMTP_HOST=true only for local testing)');
+          }
+          const envSmtpPort = parseInt(env.SMTP_PORT || '587', 10);
+          const ALLOWED_SMTP_PORTS = [25, 465, 587, 2525];
+          if (allowPrivateEnvSmtp) {
+            if (!Number.isSafeInteger(envSmtpPort) || envSmtpPort < 1 || envSmtpPort > 65535) {
+              throw new Error(`Invalid SMTP_PORT ${env.SMTP_PORT}`);
+            }
+          } else if (!ALLOWED_SMTP_PORTS.includes(envSmtpPort)) {
+            throw new Error(`SSRF protection: SMTP_PORT ${envSmtpPort} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
           }
           if (!sharedSmtpMailer || sharedSmtpMailerKey !== '__env__') {
             if (sharedSmtpMailer) { try { await sharedSmtpMailer.close(); } catch (_) {} }
             sharedSmtpMailer = await WorkerMailer.connect({
               host: env.SMTP_HOST,
-              port: parseInt(env.SMTP_PORT || '587', 10),
+              port: envSmtpPort,
               secure: env.SMTP_SECURE === 'true',
               startTls: env.SMTP_STARTTLS !== 'false',
               credentials: {
@@ -457,15 +468,17 @@ export async function processQueue(env: Env): Promise<void> {
           UPDATE emails
           SET status = 'sent',
               provider_used = ?1,
-              provider_message_id = ?2,
-              from_email = ?3,
-              from_name = ?4,
-              failover_history = ?5,
+              delivered_provider_id = ?2,
+              provider_message_id = ?3,
+              from_email = ?4,
+              from_name = ?5,
+              failover_history = ?6,
               error = NULL,
-              updated_at = ?6
-          WHERE id = ?7
+              updated_at = ?7
+          WHERE id = ?8
         `).bind(
           usedProviderName,
+          usedProviderRecord ? usedProviderRecord.id : null,
           providerMessageId,
           usedFromEmail,
           usedFromName,

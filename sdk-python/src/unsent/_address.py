@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Mapping, Optional
 
 from ._util import as_str, has_line_break, short, type_name
 from .errors import UnsentValidationError
 
 MAX_RECIPIENTS = 100
+MAX_ADDRESS_LENGTH = 320
+MAILBOX_RE = re.compile(
+    r'^[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+@[^\s@<>,;"()[\]\\\x00-\x1f\x7f\u0085]+$'
+)
 
 
 def parse_address(value: Any, field: str) -> Dict[str, str]:
@@ -73,6 +78,8 @@ def normalize_recipients(value: Any, field: str, required: bool) -> Optional[Lis
         text = as_str(item)
         if text is None:
             raise UnsentValidationError(f'"{field}" must be a string or an array of strings')
+        if has_line_break(text):
+            raise UnsentValidationError(f'"{field}" contains a line break or NUL character')
         text = text.strip()
         if text:
             cleaned.append(text)
@@ -85,6 +92,8 @@ def normalize_recipients(value: Any, field: str, required: bool) -> Optional[Lis
     for addr in cleaned:
         if has_line_break(addr):
             raise UnsentValidationError(f'"{field}" contains a line break or NUL character')
-        if "@" not in addr:
+        if len(addr) > MAX_ADDRESS_LENGTH:
+            raise UnsentValidationError(f'"{field}" contains an address longer than {MAX_ADDRESS_LENGTH} characters')
+        if not MAILBOX_RE.fullmatch(addr):
             raise UnsentValidationError(f'"{field}" contains an invalid address: {short(addr)}')
     return cleaned

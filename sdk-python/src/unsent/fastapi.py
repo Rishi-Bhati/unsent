@@ -15,6 +15,7 @@ Requires FastAPI (``pip install "unsent-sdk[fastapi]"``); the core SDK does not 
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, AsyncIterator, Callable, Optional
 
@@ -89,11 +90,31 @@ def _status_for(err: UnsentError) -> int:
     return 502
 
 
+_logger = logging.getLogger("unsent.fastapi")
+
+
+def _public_message(status: int, exc: UnsentError) -> str:
+    if status == 500:
+        return "Email service misconfigured"
+    if status == 504:
+        return "Email service timed out"
+    if status >= 500:
+        return "Email service unavailable"
+    return str(exc)
+
+
 def add_exception_handlers(app: FastAPI) -> None:
-    """Map :class:`UnsentError` to JSON responses: 422 validation, 409 idempotency conflicts, 504 timeouts, 502 otherwise."""
+    """Map :class:`UnsentError` to JSON responses: 422 validation, 409 idempotency conflicts, 504 timeouts, 502 otherwise.
+
+    5xx and connection errors return a generic client-safe message plus ``exc.code`` rather than
+    exposing upstream error text or internal hosts; the detailed exception is logged server-side.
+    """
 
     async def handler(request: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, UnsentError)
-        return JSONResponse(status_code=_status_for(exc), content={"error": exc.code, "message": str(exc)})
+        status = _status_for(exc)
+        if status >= 500:
+            _logger.error("Unsent request failed (%s, HTTP %d): %s", exc.code, status, exc)
+        return JSONResponse(status_code=status, content={"error": exc.code, "message": _public_message(status, exc)})
 
     app.add_exception_handler(UnsentError, handler)

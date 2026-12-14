@@ -62,12 +62,24 @@ class TestNormalizeRecipients:
     def test_exactly_100_is_allowed(self):
         assert len(normalize_recipients([f"u{i}@x.co" for i in range(100)], "to", True)) == 100
 
-    def test_display_name_recipients_pass_through_unchanged(self):
-        assert normalize_recipients("Jane <j@x.co>", "to", True) == ["Jane <j@x.co>"]
+    def test_rejects_display_names_and_commas_matching_server_and_js_sdk(self):
+        # SEC-10 parity: recipients must be bare addresses matching MAILBOX_RE (no names, <>, commas, or CR/LF).
+        for bad in ("Jane <j@x.co>", "a@b.co,c@d.co", "a@b.co\r\n", "\na@b.co", "user with spaces@x.co"):
+            with pytest.raises(UnsentValidationError):
+                normalize_recipients(bad, "to", True)
 
-    def test_comma_separated_string_is_one_entry(self):
-        # The SDK does not split on commas; pass a list.
-        assert normalize_recipients("a@b.co,c@d.co", "to", True) == ["a@b.co,c@d.co"]
+    def test_validate_reply_to_and_headers_reject_leading_trailing_crlf(self):
+        from unsent._validate import validate_headers, validate_reply_to
+
+        for bad_rt in ("\nsupport@example.com", "support@example.com\r\n", "\rsupport@example.com"):
+            with pytest.raises(UnsentValidationError) as exc_info:
+                validate_reply_to(bad_rt)
+            assert exc_info.value.code == "invalid_reply_to"
+
+        for bad_hdr in ("\n<https://example.com/u>", "<https://example.com/u>\r\n"):
+            with pytest.raises(UnsentValidationError) as exc_info:
+                validate_headers({"List-Unsubscribe": bad_hdr})
+            assert exc_info.value.code == "invalid_header_value"
 
 
 class TestAttachments:
@@ -96,6 +108,30 @@ class TestAttachments:
         assert (a.filename, a.content_type, a.content) == ("pic.png", "image/png", b"\x89PNG")
         b = attachment_from_file(p, filename="x.bin", content_type="application/x-y")
         assert (b.filename, b.content_type) == ("x.bin", "application/x-y")
+
+    def test_attachment_from_file_rejects_non_regular_and_oversized_files(self, tmp_path):
+        import os
+        from unsent._attachments import MAX_FILE_BYTES
+
+        # Non-regular file (FIFO) must be rejected without blocking
+        if hasattr(os, "mkfifo"):
+            fifo = tmp_path / "pipe.bin"
+            os.mkfifo(fifo)
+            with pytest.raises(UnsentValidationError) as exc_info:
+                attachment_from_file(fifo)
+            assert exc_info.value.code == "invalid_attachment"
+
+        # Directory must also fail cleanly
+        with pytest.raises((UnsentValidationError, OSError)):
+            attachment_from_file(tmp_path)
+
+        # Oversized file (> MAX_FILE_BYTES) must be rejected before reading into memory
+        big = tmp_path / "big.bin"
+        with open(big, "wb") as fh:
+            fh.truncate(MAX_FILE_BYTES + 1)
+        with pytest.raises(UnsentValidationError) as exc_info:
+            attachment_from_file(big)
+        assert exc_info.value.code == "payload_too_large"
 
     def test_failing_file_object_is_a_validation_error(self):
         class Boom:
