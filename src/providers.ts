@@ -163,7 +163,8 @@ export async function sanitizeProvider(p: ProviderRecord, keys: CredentialKeys):
   let creds: any = {};
   try {
     creds = await decryptCredentials(p.credentials_json || '{}', keys);
-  } catch {
+  } catch (decryptErr) {
+    console.warn(`sanitizeProvider: failed to decrypt credentials for provider "${p.id}":`, decryptErr);
     creds = {};
   }
 

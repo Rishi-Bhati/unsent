@@ -314,7 +314,7 @@ const handlers = {
           'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
           'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
           'Content-Security-Policy':
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none';",
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
         },
       });
     }
@@ -347,7 +347,14 @@ const handlers = {
         // accumulate. Keyed per client IP, so other clients' failures never block
         // a legitimate administrator. A rate-limit store failure is logged and
         // does not block login: the password check still applies.
-        const loginBucket = `login:${request.headers.get('CF-Connecting-IP') || 'unknown'}`;
+        // On Cloudflare Workers, CF-Connecting-IP is set by the edge and cannot be spoofed.
+        // Fall back to True-Client-IP / first X-Forwarded-For entry only when CF-Connecting-IP
+        // is absent (e.g. non-Cloudflare reverse proxies or local dev) to avoid collapsing all
+        // clients into a single 'unknown' bucket.
+        const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
+        const xffFirst = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+        const clientIp = cfIp || request.headers.get('True-Client-IP')?.trim() || xffFirst || 'unknown';
+        const loginBucket = `login:${clientIp}`;
         let loginHit: RateLimitHit | null = null;
         try {
           loginHit = await hitRateLimit(env.DB, loginBucket, LOGIN_WINDOW_MS);
@@ -896,8 +903,29 @@ const handlers = {
         const toParam = url.searchParams.get('to');
         const sortParam = url.searchParams.get('sort') || 'updated_at_desc';
 
-        const limit = limitParam ? Math.min(200, Math.max(1, parseInt(limitParam, 10))) : 100;
-        const offset = offsetParam ? Math.max(0, parseInt(offsetParam, 10)) : 0;
+        let limit = 100;
+        if (limitParam !== null) {
+          if (!/^\d+$/.test(limitParam)) {
+            return jsonResponse({ error: '"limit" must be a positive integer', code: 'validation_error' }, 400);
+          }
+          const parsedLimit = Number(limitParam);
+          if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+            return jsonResponse({ error: '"limit" must be a positive integer', code: 'validation_error' }, 400);
+          }
+          limit = Math.min(200, parsedLimit);
+        }
+
+        let offset = 0;
+        if (offsetParam !== null) {
+          if (!/^\d+$/.test(offsetParam)) {
+            return jsonResponse({ error: '"offset" must be a non-negative integer', code: 'validation_error' }, 400);
+          }
+          const parsedOffset = Number(offsetParam);
+          if (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0) {
+            return jsonResponse({ error: '"offset" must be a non-negative integer', code: 'validation_error' }, 400);
+          }
+          offset = parsedOffset;
+        }
 
         // Attachment content is left out of the list response; only metadata is returned.
         // The dashboard fetches /api/emails/:id when a file is downloaded.
@@ -1251,7 +1279,12 @@ const handlers = {
           let oldCreds: any = {};
           try {
             oldCreds = await decryptCredentials(existing.credentials_json, credentialKeys(env));
-          } catch (_) {}
+          } catch (decryptErr) {
+            console.warn(
+              `PUT /api/providers: failed to decrypt existing credentials for provider "${id}"; falling back to empty object:`,
+              decryptErr
+            );
+          }
 
           let newCreds: any = typeof body.credentials === 'string' ? JSON.parse(body.credentials) : body.credentials;
           if (!newCreds || typeof newCreds !== 'object' || Array.isArray(newCreds)) {
