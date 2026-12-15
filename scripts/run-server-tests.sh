@@ -11,4 +11,4 @@ trap cleanup EXIT INT TERM
 
 eval "$(bash "$root/scripts/e2e-server.sh" start "$port" full)"
 cd "$root"
-node --test --test-concurrency=1 test/server/
+node --test --test-concurrency=1 test/server/*.test.mjs
