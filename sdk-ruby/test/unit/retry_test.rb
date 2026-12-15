@@ -16,7 +16,12 @@ class RetryTest < UnsentTestCase
 
   def test_each_retried_send_carries_a_fresh_timestamp
     clock = FakeClock.new
-    c, t = setup_client(clock: clock) { |r| r.n < 3 ? api_error(503, 'x') : accepted }
+    c, t = setup_client(clock: clock) do |r|
+      # Backoff is jittered and can be under a second; advance the fake clock so the integer-second
+      # X-Timestamp differs on every retry rather than depending on the current wall-clock fraction.
+      clock.advance(1) if r.n < 3
+      r.n < 3 ? api_error(503, 'x') : accepted
+    end
     c.send_email(**MSG)
     stamps = t.calls.map { |r| r.header('X-Timestamp').to_i }
     assert_equal stamps.sort, stamps
