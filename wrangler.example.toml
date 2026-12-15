@@ -1,0 +1,28 @@
+name = "unsent"
+main = "src/index.ts"
+compatibility_date = "2024-05-29"
+compatibility_flags = [ "nodejs_compat" ]
+
+# Optional: set your Cloudflare account ID if you belong to multiple accounts
+# account_id = "your-cloudflare-account-id"
+
+# Optional: serve from a custom domain already on your Cloudflare account
+# routes = [
+#   { pattern = "unsent.example.com", custom_domain = true }
+# ]
+
+# Optional: public base URL returned by GET /api/keys and the dashboard (defaults to request origin)
+# [vars]
+# PUBLIC_BASE_URL = "https://unsent.example.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "reportary-email-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = [ "* * * * *" ]
+
+[observability.logs]
+enabled = false
+invocation_logs = true

@@ -18,10 +18,20 @@ import {
   type WebhookEventType,
   type WebhookEmailEventDetail,
 } from './webhooks';
+import {
+  extractClientIp,
+  hitRateLimit,
+  undoRateLimitHit,
+  retryAfterSeconds,
+  type RateLimitHit,
+} from './ratelimit';
 
 const MAX_INBOUND_BODY_BYTES = 1024 * 1024; // 1 MB
 const MAX_RAW_EVENT_BYTES = 4096;
 const TIMESTAMP_TOLERANCE_SEC = 300; // 5 minutes
+// Failed inbound webhook auth / unknown-provider attempts per client IP per window before 429.
+const PROVIDER_EVENTS_MAX_FAILED_ATTEMPTS = 20;
+const PROVIDER_EVENTS_WINDOW_MS = 15 * 60 * 1000;
 
 interface NormalizedProviderEvent {
   type: 'bounced' | 'complained' | 'delivered';
@@ -36,7 +46,7 @@ interface NormalizedProviderEvent {
   rawJson: string;
 }
 
-type RouteResult = { status: number; body: Record<string, unknown> };
+type RouteResult = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const clean = b64.replace(/\s+/g, '');
@@ -230,7 +240,7 @@ async function verifyMailgunHmac(parsedBody: any, creds: Record<string, any>): P
     : '';
   const token = typeof sigObj.token === 'string' ? sigObj.token : '';
   const signature = typeof sigObj.signature === 'string' ? sigObj.signature.trim().toLowerCase() : '';
-  if (!timestamp || !token || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  if (!timestamp || !token.trim() || !/^[a-f0-9]{64}$/.test(signature)) return false;
 
   const tsSec = parseTimestampSec(timestamp);
   if (tsSec === null || !isWithinTolerance(tsSec)) return false;
@@ -408,11 +418,11 @@ function parseMailgunEvents(payload: any): { received: number; events: Normalize
   const occurredAt = typeof ev.timestamp === 'number' && Number.isFinite(ev.timestamp)
     ? Math.round(ev.timestamp * 1000)
     : Date.now();
-  const mgEventId = typeof ev.id === 'string' && ev.id.trim()
-    ? `mg:id:${ev.id.trim()}`
-    : (typeof payload?.signature?.token === 'string' && payload.signature.token.trim()
-      ? `mg:tok:${payload.signature.token.trim()}`
-      : null);
+  // Always deduplicate Mailgun webhooks on the HMAC-authenticated signature.token
+  // rather than the unsigned event-data.id so a captured signature cannot be replayed
+  // with mutated event-data.
+  const mgToken = typeof payload?.signature?.token === 'string' ? payload.signature.token.trim() : '';
+  const mgEventId = mgToken ? `mg:tok:${mgToken}` : null;
 
   return {
     received: 1,
@@ -542,7 +552,12 @@ export async function handleProviderEventsRoute(
   const match = pathname.match(/^\/api\/provider-events\/([^/]+)$/);
   if (!match || request.method !== 'POST') return null;
 
-  const providerId = decodeURIComponent(match[1]);
+  let providerId: string;
+  try {
+    providerId = decodeURIComponent(match[1]);
+  } catch {
+    return { status: 400, body: { error: 'Invalid provider ID encoding', code: 'bad_request' } };
+  }
 
   const declaredLength = Number(request.headers.get('content-length') || '');
   if (Number.isFinite(declaredLength) && declaredLength > MAX_INBOUND_BODY_BYTES) {
@@ -554,9 +569,30 @@ export async function handleProviderEventsRoute(
     return { status: 413, body: { error: 'Request body is too large', code: 'payload_too_large' } };
   }
 
+  // Per-IP rate limit on failed auth and unknown/inactive provider lookups (brute-force & enumeration defense).
+  // Count atomically before checking and undo on valid authentication; fail closed if the store is unavailable.
+  const clientIp = extractClientIp(request);
+  const rlBucket = `provider-events:${clientIp}`;
+  let rlHit: RateLimitHit;
+  try {
+    rlHit = await hitRateLimit(env.DB, rlBucket, PROVIDER_EVENTS_WINDOW_MS);
+  } catch (e) {
+    console.error('Provider-events rate limit unavailable:', e);
+    return { status: 503, body: { error: 'Service temporarily unavailable', code: 'rate_limit_unavailable' } };
+  }
+  if (rlHit.count > PROVIDER_EVENTS_MAX_FAILED_ATTEMPTS) {
+    return {
+      status: 429,
+      body: { error: 'Too many failed webhook authentication attempts. Try again later.', code: 'rate_limited' },
+      headers: { 'Retry-After': String(retryAfterSeconds(rlHit)) },
+    };
+  }
+
+  // Return uniform 401 invalid_signature for unknown, inactive, SMTP, or bad-signature requests
+  // so unauthenticated callers cannot enumerate active provider IDs.
   const provider = await getProviderById(env.DB, providerId);
   if (!provider || provider.is_active !== 1 || provider.type === 'smtp') {
-    return { status: 404, body: { error: 'Provider not found', code: 'not_found' } };
+    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
   }
 
   let creds: Record<string, any> = {};
@@ -588,6 +624,12 @@ export async function handleProviderEventsRoute(
 
   if (!verified) {
     return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+  }
+
+  try {
+    await undoRateLimitHit(env.DB, rlBucket, rlHit);
+  } catch (e) {
+    console.error('Provider-events rate limit undo failed:', e);
   }
 
   if (parsedBody === null) {

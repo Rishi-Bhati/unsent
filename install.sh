@@ -366,13 +366,22 @@ configure_env() {
 }
 
 # ---------------------------------------------------------------- database id + worker name
+ensure_wrangler_toml() {
+  if [ ! -f wrangler.toml ]; then
+    if [ -f wrangler.example.toml ]; then
+      cp wrangler.example.toml wrangler.toml
+      info "Created wrangler.toml from wrangler.example.toml"
+    else
+      die "wrangler.toml and wrangler.example.toml are both missing; the checkout looks incomplete."
+    fi
+  fi
+}
+
 patch_wrangler_toml() {
   local db_id="$1" worker_name="$2" account_id="${3:-}"
 
   step "Updating wrangler.toml"
-  if [ ! -f wrangler.toml ]; then
-    die "wrangler.toml is missing; the checkout looks incomplete."
-  fi
+  ensure_wrangler_toml
 
   validate_uuid "database id" "$db_id"
   [ -n "$worker_name" ] && validate_name "worker name" "$worker_name"
@@ -502,6 +511,7 @@ provision_database() {
 # ---------------------------------------------------------------- migrations
 apply_migrations() {
   step "Applying database migrations"
+  ensure_wrangler_toml
   if [ "$LOCAL_ONLY" -eq 1 ]; then
     npm run db:migrate:local
     info "Local database ready (.wrangler/state)"

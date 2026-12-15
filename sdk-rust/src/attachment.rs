@@ -1,6 +1,7 @@
 //! File attachments.
 
 use std::fmt;
+use std::io::Read as _;
 use std::path::Path;
 
 use base64::engine::general_purpose::STANDARD;
@@ -12,6 +13,77 @@ use crate::error::Error;
 /// Maximum attachments per email.
 pub(crate) const MAX_ATTACHMENTS: usize = 20;
 pub(crate) const MAX_FILENAME_UTF16: usize = 255;
+/// Largest raw file accepted: anything bigger cannot fit the server's 3 MiB JSON request limit
+/// once base64-encoded (2.25 MiB).
+pub(crate) const MAX_RAW_ATTACHMENT: usize = (3 * 1024 * 1024) / 4 * 3;
+pub(crate) const MAX_CONTENT_TYPE_LEN: usize = 127;
+
+#[cfg(unix)]
+fn open_attachment_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "riscv32",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "s390x",
+            target_arch = "loongarch64",
+        )
+    ))]
+    const O_NONBLOCK: i32 = 0o4000;
+
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    const O_NONBLOCK: i32 = 0x0004;
+
+    #[cfg(not(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "riscv64",
+                target_arch = "riscv32",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "s390x",
+                target_arch = "loongarch64",
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    )))]
+    const O_NONBLOCK: i32 = 0;
+
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_attachment_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
 
 #[derive(Clone)]
 enum Content {
@@ -77,13 +149,55 @@ impl Attachment {
     /// `tokio::task::spawn_blocking`.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path).map_err(|e| {
+        let file = open_attachment_file(path).map_err(|e| {
             Error::validation_code(
                 "attachment_read_error",
                 format!("Could not read attachment file {}: {e}", path.display()),
             )
             .with_source(Box::new(e))
         })?;
+        let meta = file.metadata().map_err(|e| {
+            Error::validation_code(
+                "attachment_read_error",
+                format!("Could not stat attachment file {}: {e}", path.display()),
+            )
+            .with_source(Box::new(e))
+        })?;
+        if !meta.is_file() {
+            return Err(Error::validation_code(
+                "invalid_attachment",
+                format!("Attachment path {} is not a regular file", path.display()),
+            ));
+        }
+        if meta.len() > MAX_RAW_ATTACHMENT as u64 {
+            return Err(Error::validation_code(
+                "payload_too_large",
+                format!(
+                    "Attachment file {} is {} bytes; the maximum is {MAX_RAW_ATTACHMENT}",
+                    path.display(),
+                    meta.len()
+                ),
+            ));
+        }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take((MAX_RAW_ATTACHMENT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| {
+                Error::validation_code(
+                    "attachment_read_error",
+                    format!("Could not read attachment file {}: {e}", path.display()),
+                )
+                .with_source(Box::new(e))
+            })?;
+        if bytes.len() > MAX_RAW_ATTACHMENT {
+            return Err(Error::validation_code(
+                "payload_too_large",
+                format!(
+                    "Attachment file {} exceeds the maximum of {MAX_RAW_ATTACHMENT} bytes",
+                    path.display()
+                ),
+            ));
+        }
         let filename = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let content_type = path
             .extension()
@@ -165,7 +279,27 @@ impl Attachment {
         if content.is_empty() {
             return Err(Error::validation(format!("{at}.content is empty")));
         }
-        let mime_type = self.content_type.clone().filter(|m| !m.is_empty());
+        let mime_type = match self.content_type.as_deref() {
+            None => None,
+            Some(raw_m) => {
+                if raw_m.chars().any(is_bad_content_type_char) {
+                    return Err(Error::validation(format!(
+                        "{at}.content_type must not contain line breaks or control characters"
+                    )));
+                }
+                let m = raw_m.trim();
+                if m.is_empty() {
+                    None
+                } else {
+                    if m.len() > MAX_CONTENT_TYPE_LEN {
+                        return Err(Error::validation(format!(
+                            "{at}.content_type is longer than {MAX_CONTENT_TYPE_LEN} characters"
+                        )));
+                    }
+                    Some(m.to_owned())
+                }
+            }
+        };
         Ok(WireAttachment {
             filename,
             content,
@@ -181,6 +315,11 @@ pub(crate) struct WireAttachment {
     pub content: String,
     #[serde(rename = "mimeType", skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
+}
+
+/// Control characters and Unicode line separators never belong in a MIME Content-Type header.
+fn is_bad_content_type_char(c: char) -> bool {
+    matches!(c, '\x00'..='\x1f' | '\x7f' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
 /// Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
@@ -263,5 +402,51 @@ mod tests {
             format!("{a:?}"),
             "Attachment { filename: Some(\"a.bin\"), content: <3 bytes>, content_type: None }"
         );
+    }
+
+    #[test]
+    fn content_type_rejects_control_chars_and_overlong() {
+        for bad in [
+            "text/plain\r\nX-Injected: yes",
+            "text/plain\n",
+            "text/plain\0",
+            "text/plain\u{2028}x",
+        ] {
+            let a = Attachment::from_bytes("a.txt", b"hi".to_vec()).content_type(bad);
+            let err = a.to_wire(0).expect_err("expected validation error");
+            assert!(
+                err.to_string().contains("content_type"),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
+        let long_ct = format!("application/{}", "a".repeat(120));
+        let err = Attachment::from_bytes("a.txt", b"hi".to_vec())
+            .content_type(long_ct)
+            .to_wire(0)
+            .expect_err("expected overlong content_type error");
+        assert!(err.to_string().contains("127"));
+    }
+
+    #[test]
+    fn from_path_rejects_non_regular_and_oversized_files() {
+        let dir = std::env::temp_dir();
+        let err = Attachment::from_path(&dir).expect_err("directory must be rejected");
+        assert_eq!(err.code(), "invalid_attachment");
+
+        #[cfg(unix)]
+        if Path::new("/dev/zero").exists() {
+            let err = Attachment::from_path("/dev/zero").expect_err("/dev/zero must be rejected");
+            assert_eq!(err.code(), "invalid_attachment");
+        }
+
+        let big_path = dir.join(format!("unsent-big-{}.bin", std::process::id()));
+        {
+            let f = std::fs::File::create(&big_path).expect("create temp file");
+            f.set_len((MAX_RAW_ATTACHMENT + 1) as u64)
+                .expect("set_len");
+        }
+        let err = Attachment::from_path(&big_path).expect_err("oversized file must be rejected");
+        let _ = std::fs::remove_file(&big_path);
+        assert_eq!(err.code(), "payload_too_large");
     }
 }

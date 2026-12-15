@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -49,11 +48,21 @@ var mimeByExt = map[string]string{
 // AttachmentFromFile reads a file from disk as an attachment. The filename is the base name and the
 // content type is guessed from the extension. Override fields on the returned value if needed.
 func AttachmentFromFile(path string) (Attachment, error) {
-	f, err := os.Open(path)
+	f, err := openAttachmentFile(path)
 	if err != nil {
 		return Attachment{}, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Attachment{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Attachment{}, newValidationCode(fmt.Sprintf("file %q is not a regular file", filepath.Base(path)), "invalid_attachment")
+	}
+	if info.Size() > maxRawAttachment {
+		return Attachment{}, newValidationCode(fmt.Sprintf("file %q is larger than the 3 MiB request limit", filepath.Base(path)), "payload_too_large")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxRawAttachment+1))
 	if err != nil {
 		return Attachment{}, err

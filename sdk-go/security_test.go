@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -359,5 +361,30 @@ func TestAttachmentFilenameRejectsUnsafeChars(t *testing.T) {
 		if e.M.N() != 0 {
 			t.Fatalf("%q: request sent", fn)
 		}
+	}
+}
+
+func TestAttachmentFromFileRejectsNonRegularAndOversized(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := unsent.AttachmentFromFile(dir); err == nil || !unsent.IsValidation(err) {
+		t.Fatalf("directory: expected validation error, got %v", err)
+	}
+	if _, statErr := os.Stat("/dev/zero"); statErr == nil {
+		if _, err := unsent.AttachmentFromFile("/dev/zero"); err == nil || !unsent.IsValidation(err) {
+			t.Fatalf("/dev/zero: expected validation error, got %v", err)
+		}
+	}
+	big := filepath.Join(dir, "big.bin")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(3*1024*1024/4*3 + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := unsent.AttachmentFromFile(big); err == nil || !unsent.IsValidation(err) {
+		t.Fatalf("oversized: expected validation error, got %v", err)
 	}
 }

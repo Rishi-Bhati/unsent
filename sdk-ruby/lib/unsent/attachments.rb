@@ -13,11 +13,15 @@ module Unsent
     MAX_ATTACHMENTS = 20
     MAX_FILENAME = 255
     MAX_BODY_BYTES = 3 * 1024 * 1024
+    # Largest raw file accepted: anything bigger cannot fit the server's 3 MiB JSON request limit once base64-encoded.
+    MAX_RAW_ATTACHMENT = (MAX_BODY_BYTES * 3) / 4
+    MAX_CONTENT_TYPE = 127
     BASE64 = %r{\A[A-Za-z0-9+/]*={0,2}\z}
     # Filenames are written into Content-Type/Content-Disposition without escaping: quotes and backslashes
     # inject MIME parameters, ";" starts a new parameter, "/" is a path separator some clients honor, and
     # control characters (plus Unicode line separators) never belong in a header.
     BAD_FILENAME = %r{["\\/;\x00-\x1f\x7f\u0085\u2028\u2029]}
+    BAD_CONTENT_TYPE = %r{[\x00-\x1f\x7f\u0085\u2028\u2029]}
 
     MIME = {
       '.pdf' => 'application/pdf', '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg',
@@ -41,11 +45,26 @@ module Unsent
       raise ValidationError, '"path" is not a valid file name' if path.include?("\0") || path.empty?
 
       begin
-        if File.size(path) > MAX_BODY_BYTES
-          raise ValidationError.new("#{File.basename(path)} is larger than the 3 MiB request limit",
-                                    code: 'payload_too_large')
+        flags = File::RDONLY
+        flags |= File::NONBLOCK if defined?(File::NONBLOCK)
+        flags |= File::BINARY if defined?(File::BINARY)
+        content = File.open(path, flags) do |f|
+          st = f.stat
+          unless st.file?
+            raise ValidationError.new('Attachment path is not a regular file', code: 'invalid_attachment')
+          end
+          if st.size > MAX_RAW_ATTACHMENT
+            raise ValidationError.new("#{File.basename(path)} is larger than the 3 MiB request limit",
+                                      code: 'payload_too_large')
+          end
+          data = f.read(MAX_RAW_ATTACHMENT + 1)
+          data = data ? data.b : (+'').b
+          if data.bytesize > MAX_RAW_ATTACHMENT
+            raise ValidationError.new("#{File.basename(path)} is larger than the 3 MiB request limit",
+                                      code: 'payload_too_large')
+          end
+          data
         end
-        content = File.binread(path)
       rescue SystemCallError, IOError, ArgumentError, EncodingError => e
         raise ValidationError, "could not read #{Util.snippet(File.basename(path.to_s), 60)}: #{e.class}"
       end
@@ -69,9 +88,18 @@ module Unsent
       unless mime.nil?
         mime = Util.utf8(mime)
         raise ValidationError, "#{at}.content_type must be a string" if mime.nil?
+
+        if mime.match?(BAD_CONTENT_TYPE)
+          raise ValidationError, "#{at}.content_type must not contain line breaks or control characters"
+        end
+        mime = mime.strip
+        if mime.empty?
+          mime = nil
+        elsif mime.length > MAX_CONTENT_TYPE
+          raise ValidationError, "#{at}.content_type is longer than #{MAX_CONTENT_TYPE} characters"
+        end
       end
-      mime = nil if mime && mime.strip.empty?
-      mime ? { filename: filename, content: content, mimeType: mime.strip } : { filename: filename, content: content }
+      mime ? { filename: filename, content: content, mimeType: mime } : { filename: filename, content: content }
     end
 
     def normalize_keys(att, at)

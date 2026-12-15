@@ -564,13 +564,13 @@ describe('U4: signed status webhooks and inbound provider events', () => {
     assert.ok(!provList.rawText.includes(pmPass), 'postmark webhook_password must be masked');
     assert.ok(!provList.rawText.includes('BEGIN PUBLIC KEY'), 'sendgrid webhook_public_key must be masked');
 
-    // Unknown provider -> 404 not_found
+    // Unknown provider -> uniform 401 invalid_signature (prevents provider ID enumeration)
     const unknownRes = await apiRequest('POST', '/api/provider-events/does_not_exist', {
       noAuth: true,
       body: {},
     });
-    assert.equal(unknownRes.status, 404);
-    assert.equal(unknownRes.data.code, 'not_found');
+    assert.equal(unknownRes.status, 401);
+    assert.equal(unknownRes.data.code, 'invalid_signature');
 
     // Send 1 email per provider so each has a stored provider_message_id and unsent_email_id tag
     const reSend = await signedSend({ to: 're@example.test', subject: 'RE', html: '<p>re</p>', provider_id: resendProv.id });

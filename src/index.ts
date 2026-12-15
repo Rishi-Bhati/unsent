@@ -17,6 +17,7 @@ import {
   sendEmailViaProvider,
   getTodayUtc,
   reencryptLegacyCredentials,
+  MAILGUN_DOMAIN_RE,
   type ProviderRecord,
   type ProviderType,
   type RoutingPolicy,
@@ -32,7 +33,7 @@ import {
 } from './validation';
 import { authenticateApiKey, applyKeySenderRules, handleApiKeyAdminRoute, type CallerIdentity } from './apiKeys';
 import { buildSenders } from './senders';
-import { hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
+import { extractClientIp, hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
 import {
   SendOptionError,
   parseSendOptions,
@@ -296,6 +297,32 @@ function idempotencyTtlMs(env: Env): number {
   return hours * 60 * 60 * 1000;
 }
 
+const POSTMARK_WEBHOOK_PASSWORD_MIN_LENGTH = 16;
+
+function validateProviderCredentials(type: ProviderType, creds: Record<string, any>): string | null {
+  if (type === 'mailgun' && creds.domain !== undefined && creds.domain !== null && creds.domain !== '') {
+    if (typeof creds.domain !== 'string' || !MAILGUN_DOMAIN_RE.test(creds.domain.trim())) {
+      return 'Invalid Mailgun domain format (must be a valid DNS hostname)';
+    }
+  }
+  if (type === 'postmark') {
+    if (creds.webhook_username !== undefined && creds.webhook_username !== null && creds.webhook_username !== '') {
+      if (typeof creds.webhook_username !== 'string' || /[\r\n\0:]/.test(creds.webhook_username)) {
+        return 'Postmark webhook_username must be a string without colons or control characters';
+      }
+    }
+    if (creds.webhook_password !== undefined && creds.webhook_password !== null && creds.webhook_password !== '') {
+      if (typeof creds.webhook_password !== 'string' || /[\r\n\0]/.test(creds.webhook_password)) {
+        return 'Postmark webhook_password must be a string without control characters';
+      }
+      if (creds.webhook_password.length < POSTMARK_WEBHOOK_PASSWORD_MIN_LENGTH) {
+        return `Postmark webhook_password must be at least ${POSTMARK_WEBHOOK_PASSWORD_MIN_LENGTH} characters`;
+      }
+    }
+  }
+  return null;
+}
+
 const handlers = {
   async route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -351,9 +378,7 @@ const handlers = {
         // Fall back to True-Client-IP / first X-Forwarded-For entry only when CF-Connecting-IP
         // is absent (e.g. non-Cloudflare reverse proxies or local dev) to avoid collapsing all
         // clients into a single 'unknown' bucket.
-        const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
-        const xffFirst = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
-        const clientIp = cfIp || request.headers.get('True-Client-IP')?.trim() || xffFirst || 'unknown';
+        const clientIp = extractClientIp(request);
         const loginBucket = `login:${clientIp}`;
         let loginHit: RateLimitHit | null = null;
         try {
@@ -753,7 +778,7 @@ const handlers = {
     if (url.pathname.startsWith('/api/provider-events/') && request.method === 'POST') {
       try {
         const eventRoute = await handleProviderEventsRoute(request, url.pathname, env, ctx);
-        if (eventRoute) return jsonResponse(eventRoute.body, eventRoute.status);
+        if (eventRoute) return jsonResponse(eventRoute.body, eventRoute.status, eventRoute.headers);
       } catch (err: any) {
         return errorResponse(err, 'POST /api/provider-events');
       }
@@ -848,10 +873,8 @@ const handlers = {
           );
         }
 
-        const defaultBaseUrl = 'https://unsent.rishibhati.in';
-        const baseUrl = (url.origin && !url.origin.includes('localhost') && !url.origin.includes('127.0.0.1'))
-          ? url.origin
-          : defaultBaseUrl;
+        const configuredBaseUrl = (env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+        const baseUrl = configuredBaseUrl || url.origin;
 
         return jsonResponse({
           api_key: env.API_KEY || '',
@@ -1095,7 +1118,10 @@ const handlers = {
         if (!isAdminSession) {
           return jsonResponse({ error: 'Forbidden: Admin session required to delete emails' }, 403);
         }
-        await env.DB.prepare('DELETE FROM emails WHERE id = ?1').bind(emailId).run();
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM email_events WHERE email_id = ?1').bind(emailId),
+          env.DB.prepare('DELETE FROM emails WHERE id = ?1').bind(emailId),
+        ]);
         return jsonResponse({ success: true, message: `Email ${emailId} deleted` });
       }
     }
@@ -1178,6 +1204,10 @@ const handlers = {
         }
         if (JSON.stringify(credsToEncrypt).length > MAX_PROVIDER_CREDENTIALS_CHARS) {
           return jsonResponse({ error: 'Provider credentials payload is too large' }, 413);
+        }
+        const credErr = validateProviderCredentials(body.type, credsToEncrypt);
+        if (credErr) {
+          return jsonResponse({ error: credErr, code: 'validation_error' }, 400);
         }
         const credsJson = await encryptCredentials(credsToEncrypt, credentialKeys(env));
         
@@ -1309,6 +1339,10 @@ const handlers = {
           }
 
           const merged = { ...oldCreds, ...newCreds };
+          const credErr = validateProviderCredentials(type, merged);
+          if (credErr) {
+            return jsonResponse({ error: credErr, code: 'validation_error' }, 400);
+          }
           credsJson = await encryptCredentials(merged, credentialKeys(env));
         }
 

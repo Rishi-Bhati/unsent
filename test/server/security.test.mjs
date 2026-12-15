@@ -141,7 +141,7 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
       assert.equal(sendRes.status, 202, sendRes.rawText);
       const email = await waitForEmailStatus(sendRes.data.id, ['sent']);
 
-      // 1. Inactive provider must return 404 even with a valid Svix signature
+      // 1. Inactive provider must return uniform 401 invalid_signature even with a valid Svix signature
       const inactivePayload = JSON.stringify({
         type: 'email.bounced',
         created_at: new Date().toISOString(),
@@ -157,8 +157,8 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
         rawBody: inactivePayload,
         headers: makeSvixHeaders(secretInactive, `msg_inactive_${ts}`, inactivePayload),
       });
-      assert.equal(inactiveRes.status, 404, inactiveRes.rawText);
-      assert.equal(inactiveRes.data.code, 'not_found');
+      assert.equal(inactiveRes.status, 401, inactiveRes.rawText);
+      assert.equal(inactiveRes.data.code, 'invalid_signature');
 
       // 2. Active Provider B spoofing Provider A's email (by unsent_email_id and provider_message_id):
       // returns 200 (unmatched), stores no event, forwards no webhook.
@@ -287,7 +287,7 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
 
       // Postmark
       const pmUser = 'pmsec03';
-      const pmPass = 'pmsec03pass';
+      const pmPass = 'pmsec03pass-secret-1234';
       const pmProv = await createProvider(token, {
         id: `sec03_pm_${ts}`,
         name: 'SEC03 Postmark',
@@ -471,5 +471,358 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
     });
     assert.equal(good.status, 200);
     assert.ok(good.data.token);
+  });
+
+  test('AUDIT2-01: Mailgun replay with mutated event-data and same signed token is deduplicated', async () => {
+    const receiver = await startWebhookReceiver();
+    try {
+      const whRes = await apiRequest('POST', '/api/webhooks', {
+        token,
+        body: { url: receiver.url, events: ['email.bounced', 'email.complained', 'email.delivered'] },
+      });
+      assert.equal(whRes.status, 201, whRes.rawText);
+      createdWebhookIds.push(whRes.data.webhook.id);
+
+      const ts = Date.now();
+      const nowSec = Math.floor(ts / 1000);
+      const mgKey = 'mg_audit2_01_signing_key';
+      const mgProv = await createProvider(token, {
+        id: `audit2_mg_${ts}`,
+        name: 'Audit2 Mailgun',
+        type: 'mailgun',
+        from_email: 'audit2-mg@example.test',
+        credentials: { api_key: 'mg_audit2', domain: 'mg.example.test', webhook_signing_key: mgKey },
+        routing_policy: 'direct_only',
+      });
+      createdProviderIds.push(mgProv.id);
+
+      const email1 = await waitForEmailStatus(
+        (await signedSend({ to: 'mg1@example.test', subject: 'MG1', html: '<p>1</p>', provider_id: mgProv.id })).data.id,
+        ['sent']
+      );
+      const email2 = await waitForEmailStatus(
+        (await signedSend({ to: 'mg2@example.test', subject: 'MG2', html: '<p>2</p>', provider_id: mgProv.id })).data.id,
+        ['sent']
+      );
+
+      const mgToken = `tok_audit2_replay_${ts}`;
+      const mgTs = String(nowSec);
+      const mgSig = createHmac('sha256', mgKey).update(`${mgTs}${mgToken}`, 'utf8').digest('hex');
+
+      // Legitimate delivery for email1
+      const firstBody = {
+        signature: { timestamp: mgTs, token: mgToken, signature: mgSig },
+        'event-data': {
+          id: `mg_id_first_${ts}`,
+          event: 'delivered',
+          recipient: 'mg1@example.test',
+          timestamp: nowSec,
+          'user-variables': { unsent_email_id: String(email1.id) },
+        },
+      };
+      const r1 = await apiRequest('POST', `/api/provider-events/${mgProv.id}`, { noAuth: true, body: firstBody });
+      assert.equal(r1.status, 200, r1.rawText);
+
+      // Replayed signature with mutated event-data.id, event type, and target email2
+      const mutatedBody = {
+        signature: { timestamp: mgTs, token: mgToken, signature: mgSig },
+        'event-data': {
+          id: `mg_id_mutated_${ts}`,
+          event: 'complained',
+          recipient: 'mg2@example.test',
+          timestamp: nowSec,
+          'user-variables': { unsent_email_id: String(email2.id) },
+        },
+      };
+      const r2 = await apiRequest('POST', `/api/provider-events/${mgProv.id}`, { noAuth: true, body: mutatedBody });
+      assert.equal(r2.status, 200, r2.rawText);
+
+      await receiver.waitForCount((r) => r.json?.data?.email_id === email1.id, 1);
+      await new Promise((r) => setTimeout(r, 350));
+
+      const detail1 = await apiRequest('GET', `/api/emails/${email1.id}`);
+      const detail2 = await apiRequest('GET', `/api/emails/${email2.id}`);
+      assert.equal(detail1.data.email.events.length, 1);
+      assert.equal(detail2.data.email.events.length, 0, 'mutated Mailgun replay must not inject event into email2');
+      assert.equal(
+        receiver.received.filter((r) => r.json?.data?.email_id === email2.id).length,
+        0,
+        'mutated Mailgun replay must not forward outbound webhook'
+      );
+    } finally {
+      await receiver.close();
+    }
+  });
+
+  test('AUDIT2-02: provider-events returns uniform 401, rate-limits failed auth, and enforces Postmark password length', async () => {
+    const ts = Date.now();
+    // 1. Short Postmark webhook_password rejected on POST and PUT
+    const shortCreate = await apiRequest('POST', '/api/providers', {
+      token,
+      body: {
+        id: `audit2_pm_short_${ts}`,
+        name: 'Short Postmark',
+        type: 'postmark',
+        from_email: 'pm-short@example.test',
+        credentials: { server_token: 'pm_tok', webhook_username: 'u', webhook_password: 'too-short' },
+      },
+    });
+    assert.equal(shortCreate.status, 400, shortCreate.rawText);
+    assert.equal(shortCreate.data.code, 'validation_error');
+
+    const pmProv = await createProvider(token, {
+      id: `audit2_pm_${ts}`,
+      name: 'Strong Postmark',
+      type: 'postmark',
+      from_email: 'pm-strong@example.test',
+      credentials: {
+        server_token: 'pm_tok',
+        webhook_username: 'pmuser',
+        webhook_password: 'strong-postmark-password-1234',
+      },
+      routing_policy: 'direct_only',
+    });
+    createdProviderIds.push(pmProv.id);
+
+    const shortUpdate = await apiRequest('PUT', '/api/providers', {
+      token,
+      body: {
+        id: pmProv.id,
+        credentials: { webhook_password: 'short' },
+      },
+    });
+    assert.equal(shortUpdate.status, 400, shortUpdate.rawText);
+    assert.equal(shortUpdate.data.code, 'validation_error');
+
+    // 2. Uniform 401 invalid_signature across unknown, SMTP, and bad-auth active provider
+    const smtpProv = await createProvider(token, {
+      id: `audit2_smtp_${ts}`,
+      name: 'Audit2 SMTP',
+      type: 'smtp',
+      from_email: 'smtp-a2@example.test',
+      credentials: { host: '127.0.0.1', port: 2525, username: 'u', password: 'p' },
+      routing_policy: 'direct_only',
+    });
+    createdProviderIds.push(smtpProv.id);
+
+    const probeIp = `198.51.100.${(ts % 200) + 10}`;
+    const rUnknown = await apiRequest('POST', `/api/provider-events/no_such_prov_${ts}`, {
+      noAuth: true,
+      headers: { 'CF-Connecting-IP': probeIp },
+      body: {},
+    });
+    const rSmtp = await apiRequest('POST', `/api/provider-events/${smtpProv.id}`, {
+      noAuth: true,
+      headers: { 'CF-Connecting-IP': probeIp },
+      body: {},
+    });
+    const rBadAuth = await apiRequest('POST', `/api/provider-events/${pmProv.id}`, {
+      noAuth: true,
+      headers: {
+        'CF-Connecting-IP': probeIp,
+        Authorization: `Basic ${Buffer.from('pmuser:wrong-password-1234').toString('base64')}`,
+      },
+      body: {},
+    });
+    for (const r of [rUnknown, rSmtp, rBadAuth]) {
+      assert.equal(r.status, 401, r.rawText);
+      assert.equal(r.data.code, 'invalid_signature');
+    }
+
+    // 3. Rate limit triggers 429 with Retry-After after 20 failed attempts from the same IP
+    const bruteIp = `203.0.113.${(ts % 150) + 50}`;
+    let hit429 = null;
+    for (let i = 0; i < 25; i++) {
+      const res = await apiRequest('POST', `/api/provider-events/${pmProv.id}`, {
+        noAuth: true,
+        headers: {
+          'CF-Connecting-IP': bruteIp,
+          Authorization: `Basic ${Buffer.from(`pmuser:guess-${i}-0000000000`).toString('base64')}`,
+        },
+        body: {},
+      });
+      if (res.status === 429) {
+        hit429 = res;
+        break;
+      }
+      assert.equal(res.status, 401, `attempt ${i} expected 401, got ${res.status}`);
+    }
+    assert.ok(hit429, 'expected 429 rate_limited after repeated failed Postmark auth attempts');
+    assert.equal(hit429.data.code, 'rate_limited');
+    assert.ok(Number(hit429.headers.get('retry-after')) >= 1);
+  });
+
+  test('AUDIT2-03: atomic daily quota reservation enforces cap and releases quota on failed send', async () => {
+    const ts = Date.now();
+    // 1. Failed send must release reserved quota so daily_sent_count returns to 0
+    const failProv = await createProvider(token, {
+      id: `audit2_quota_fail_${ts}`,
+      name: 'Quota Fail Provider',
+      type: 'resend',
+      from_email: 'qfail@example.test',
+      credentials: { api_key: 'fail:simulated' },
+      daily_limit: 1,
+      routing_policy: 'direct_only',
+    });
+    createdProviderIds.push(failProv.id);
+
+    const failSend = await signedSend({
+      to: 'qfail-rcpt@example.test',
+      subject: 'Fail Quota Release',
+      html: '<p>fail</p>',
+      provider_id: failProv.id,
+    });
+    assert.equal(failSend.status, 202);
+    await waitForEmailStatus(failSend.data.id, ['failed']);
+
+    const listAfterFail = await apiRequest('GET', '/api/providers', { token });
+    const failProvState = listAfterFail.data.providers.find((p) => p.id === failProv.id);
+    assert.equal(failProvState.daily_sent_count, 0, 'failed send must release reserved daily quota');
+
+    // 2. Concurrent sends against daily_limit=2 must never overshoot 2
+    const capProv = await createProvider(token, {
+      id: `audit2_quota_cap_${ts}`,
+      name: 'Quota Cap Provider',
+      type: 'resend',
+      from_email: 'qcap@example.test',
+      credentials: { api_key: 'delay:120' },
+      daily_limit: 2,
+      routing_policy: 'direct_only',
+    });
+    createdProviderIds.push(capProv.id);
+
+    const sends = await Promise.all(
+      [1, 2, 3, 4].map((n) =>
+        signedSend({
+          to: `qcap${n}@example.test`,
+          subject: `Cap ${n}`,
+          html: `<p>${n}</p>`,
+          provider_id: capProv.id,
+        })
+      )
+    );
+    const results = await Promise.all(
+      sends.map((s) => waitForEmailStatus(s.data.id, ['sent', 'failed'], 15000))
+    );
+    const sentCount = results.filter((r) => r.status === 'sent').length;
+    assert.equal(sentCount, 2, `expected exactly 2 sent under daily_limit=2, got ${sentCount}`);
+
+    const listAfterCap = await apiRequest('GET', '/api/providers', { token });
+    const capProvState = listAfterCap.data.providers.find((p) => p.id === capProv.id);
+    assert.equal(capProvState.daily_sent_count, 2);
+
+    // 3. Static verification of conditional midnight reset & atomic quota SQL guards
+    const provSrc = readFileSync(join(REPO_ROOT, 'src', 'providers.ts'), 'utf8');
+    const resetMatches = provSrc.match(/AND \(last_reset_date IS NULL OR last_reset_date != \?1\)/g) || [];
+    assert.equal(resetMatches.length, 2, 'both midnight reset UPDATEs must guard last_reset_date');
+    assert.ok(provSrc.includes('WHERE id = ?2 AND (daily_limit <= 0 OR daily_sent_count < daily_limit)'));
+  });
+
+  test('AUDIT2-05: GET /api/keys derives base_url without hardcoded personal domain and wrangler.example.toml is clean', async () => {
+    const keysRes = await apiRequest('GET', '/api/keys', { token });
+    assert.equal(keysRes.status, 200, keysRes.rawText);
+    assert.equal(keysRes.data.base_url, getEnv().baseUrl);
+
+    const exampleToml = readFileSync(join(REPO_ROOT, 'wrangler.example.toml'), 'utf8');
+    assert.ok(!/^\s*account_id\s*=/m.test(exampleToml), 'wrangler.example.toml must not contain an active account_id');
+    assert.ok(!/^\s*routes\s*=/m.test(exampleToml), 'wrangler.example.toml must not contain active custom domain routes');
+    assert.ok(
+      exampleToml.includes('database_id = "00000000-0000-0000-0000-000000000000"'),
+      'wrangler.example.toml must use placeholder database_id'
+    );
+
+    const gitignore = readFileSync(join(REPO_ROOT, '.gitignore'), 'utf8');
+    assert.ok(/^wrangler\.toml$/m.test(gitignore), 'wrangler.toml must be gitignored');
+  });
+
+  test('AUDIT2-06: outbound HTTP provider fetches enforce redirect: manual and AbortSignal.timeout', () => {
+    const provSrc = readFileSync(join(REPO_ROOT, 'src', 'providers.ts'), 'utf8');
+    const redirectManualCount = (provSrc.match(/redirect:\s*'manual'/g) || []).length;
+    const timeoutCount = (provSrc.match(/AbortSignal\.timeout\(/g) || []).length;
+    assert.equal(redirectManualCount, 4, 'all 4 HTTP providers must set redirect: manual');
+    assert.equal(timeoutCount, 4, 'all 4 HTTP providers must set AbortSignal.timeout(...)');
+  });
+
+  test('AUDIT2-07: Mailgun domain validation rejects dot path segments and invalid hostnames', async () => {
+    for (const badDomain of ['.', '..', 'a..b.com', '-bad.example.com', 'localhost']) {
+      const res = await apiRequest('POST', '/api/providers', {
+        token,
+        body: {
+          id: `audit2_mg_bad_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          name: 'Bad Mailgun',
+          type: 'mailgun',
+          from_email: 'mg-bad@example.test',
+          credentials: { api_key: 'mg_key', domain: badDomain },
+        },
+      });
+      assert.equal(res.status, 400, `expected 400 for Mailgun domain ${JSON.stringify(badDomain)}, got ${res.status}`);
+      assert.equal(res.data.code, 'validation_error');
+    }
+  });
+
+  test('AUDIT2-09: malformed percent-encoding returns 400 and extractClientIp bounds header length', async () => {
+    const badPath = await apiRequest('POST', '/api/provider-events/%E0%A4%A', {
+      noAuth: true,
+      body: {},
+    });
+    assert.equal(badPath.status, 400, badPath.rawText);
+    assert.equal(badPath.data.code, 'bad_request');
+
+    const rlMod = await import(pathToFileURL(join(REPO_ROOT, 'src', 'ratelimit.ts')).href);
+    const hugeHeader = `${'a'.repeat(500)}, 198.51.100.1`;
+    const req = new Request('http://localhost/api/auth/login', {
+      headers: { 'X-Forwarded-For': hugeHeader },
+    });
+    const ip = rlMod.extractClientIp(req);
+    assert.equal(ip.length, 64, 'extractClientIp must cap IP length to 64 chars');
+  });
+
+  test('AUDIT2-10: DELETE /api/emails/:id deletes associated email_events transactionally', async () => {
+    const ts = Date.now();
+    const reSecretBytes = randomBytes(24);
+    const reProv = await createProvider(token, {
+      id: `audit2_del_${ts}`,
+      name: 'Audit2 Delete Resend',
+      type: 'resend',
+      from_email: 'del@example.test',
+      credentials: { api_key: 're_del', webhook_secret: `whsec_${reSecretBytes.toString('base64')}` },
+      routing_policy: 'direct_only',
+    });
+    createdProviderIds.push(reProv.id);
+
+    const email = await waitForEmailStatus(
+      (await signedSend({ to: 'del-rcpt@example.test', subject: 'Del', html: '<p>d</p>', provider_id: reProv.id })).data.id,
+      ['sent']
+    );
+
+    const evPayload = JSON.stringify({
+      type: 'email.delivered',
+      created_at: new Date().toISOString(),
+      data: { email_id: email.provider_message_id, to: ['del-rcpt@example.test'] },
+    });
+    const svixId = `msg_del_${ts}`;
+    const evRes = await apiRequest('POST', `/api/provider-events/${reProv.id}`, {
+      noAuth: true,
+      rawBody: evPayload,
+      headers: makeSvixHeaders(reSecretBytes, svixId, evPayload),
+    });
+    assert.equal(evRes.status, 200, evRes.rawText);
+
+    const beforeDel = await apiRequest('GET', `/api/emails/${email.id}`);
+    assert.equal(beforeDel.data.email.events.length, 1);
+
+    const delRes = await apiRequest('DELETE', `/api/emails/${email.id}`, { token });
+    assert.equal(delRes.status, 200, delRes.rawText);
+
+    const afterDel = await apiRequest('GET', `/api/emails/${email.id}`);
+    assert.equal(afterDel.status, 404);
+
+    // Verify transactional batch deletion of email_events + emails in src/index.ts
+    const idxSrc = readFileSync(join(REPO_ROOT, 'src', 'index.ts'), 'utf8');
+    assert.ok(
+      idxSrc.includes("DELETE FROM email_events WHERE email_id = ?1") &&
+      idxSrc.includes("DELETE FROM emails WHERE id = ?1"),
+      'DELETE /api/emails/:id must delete email_events alongside emails'
+    );
   });
 });

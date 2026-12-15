@@ -48,3 +48,21 @@ export async function undoRateLimitHit(db: D1Database, bucket: string, hit: Rate
 export function retryAfterSeconds(hit: RateLimitHit): number {
   return Math.max(1, Math.ceil((hit.resetAt - Date.now()) / 1000));
 }
+
+const MAX_CLIENT_IP_LENGTH = 64;
+
+/**
+ * Extract and bound the client IP for rate-limit bucketing.
+ * Prefers Cloudflare's edge-set CF-Connecting-IP; falls back to True-Client-IP or the
+ * first X-Forwarded-For token only when CF-Connecting-IP is absent, capped to 64 safe chars.
+ */
+export function extractClientIp(request: Request): string {
+  const raw =
+    request.headers.get('CF-Connecting-IP')?.trim() ||
+    request.headers.get('True-Client-IP')?.trim() ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    '';
+  if (!raw) return 'unknown';
+  const cleaned = raw.replace(/[\x00-\x20\x7f]+/g, '').slice(0, MAX_CLIENT_IP_LENGTH);
+  return cleaned || 'unknown';
+}

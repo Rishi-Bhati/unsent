@@ -7,7 +7,8 @@ import {
   getProviderById,
   getActiveProviderByEmail,
   sendEmailViaProvider,
-  incrementProviderDailySent,
+  reserveProviderDailyQuota,
+  releaseProviderDailyQuota,
   type ProviderRecord,
   type EmailMessage,
 } from './providers';
@@ -23,6 +24,7 @@ export interface Env {
   SECURITY_MODE?: string;     // 'api-key-only' | 'signed' | 'full'  (default: 'full')
   NONCE_TTL_SECONDS?: string; // How long to keep used nonces in D1 (default: '300' = 5 minutes)
   ALLOWED_ORIGINS?: string;   // Comma-separated origins allowed to call the SDK/API-key endpoints from a browser (default: any, "*"). Admin endpoints are never cross-origin.
+  PUBLIC_BASE_URL?: string;   // Optional public base URL returned by GET /api/keys (defaults to request origin)
   SEND_RATE_LIMIT_PER_MINUTE?: string; // Max POST /api/send requests per minute across all clients; 429 rate_limited beyond it (default: unset/0 = unlimited)
   SMTP_HOST?: string;
   SMTP_PORT?: string;
@@ -306,13 +308,15 @@ export async function processQueue(env: Env): Promise<void> {
       // Check if we have D1-configured providers
       if (candidateProviders.length > 0) {
         for (const provider of candidateProviders) {
-          // Check daily limit quota
-          if (provider.daily_limit > 0 && provider.daily_sent_count >= provider.daily_limit) {
-            console.log(`Provider "${provider.name}" reached daily limit (${provider.daily_sent_count}/${provider.daily_limit}). Skipping.`);
+          // Atomically reserve daily limit quota in D1 before sending so concurrent workers
+          // cannot overshoot provider.daily_limit.
+          const reserved = await reserveProviderDailyQuota(env.DB, provider.id);
+          if (!reserved) {
+            console.log(`Provider "${provider.name}" reached daily limit (${provider.daily_limit}). Skipping.`);
             failoverHistory.push({
               provider: provider.name,
               type: provider.type,
-              error: `Daily limit reached (${provider.daily_sent_count}/${provider.daily_limit} sent today)`,
+              error: `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)`,
               timestamp: Date.now(),
             });
             continue;
@@ -333,7 +337,7 @@ export async function processQueue(env: Env): Promise<void> {
               sharedSmtpMailerKey = provider.id;
             }
 
-            // Success!
+            // Success! Quota was already reserved atomically above.
             sendSuccess = true;
             usedProviderName = `${provider.name} (${provider.type})`;
             usedProviderRecord = provider;
@@ -342,10 +346,12 @@ export async function processQueue(env: Env): Promise<void> {
             usedFromName = emailRow.from_name || provider.from_name || '';
 
             provider.daily_sent_count++;
-            await incrementProviderDailySent(env.DB, provider.id);
             console.log(`Email ID ${emailRow.id} sent successfully via "${provider.name}".`);
             break;
           } catch (sendErr: any) {
+            await releaseProviderDailyQuota(env.DB, provider.id).catch((relErr) => {
+              console.error(`Failed to release daily quota for provider "${provider.id}":`, relErr);
+            });
             const errText = sendErr.message || String(sendErr);
             console.error(`Provider "${provider.name}" failed for email ${emailRow.id}:`, errText);
 

@@ -2,9 +2,10 @@
 node_modules/
 npm-debug.log*
 
-# Cloudflare Wrangler state
+# Cloudflare Wrangler state & local deployment config (copy from wrangler.example.toml)
 .wrangler/
 .dev.vars
+wrangler.toml
 
 # Local environment variables and secrets written by install.sh
 .env

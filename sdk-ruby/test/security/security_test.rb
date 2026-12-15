@@ -586,4 +586,35 @@ class PrototypeJunkTest < UnsentTestCase
     err = assert_raises(Unsent::Error) { c.status }
     assert_equal 'invalid_response', err.code
   end
+
+  def test_attachment_from_file_rejects_non_regular_and_oversized_files
+    require 'tmpdir'
+    Dir.mktmpdir do |dir|
+      err = assert_raises(Unsent::ValidationError) { Unsent::Attachment.from_file(dir) }
+      assert_equal 'invalid_attachment', err.code
+
+      if File.exist?('/dev/zero')
+        err = assert_raises(Unsent::ValidationError) { Unsent::Attachment.from_file('/dev/zero') }
+        assert_equal 'invalid_attachment', err.code
+      end
+
+      big = File.join(dir, 'big.bin')
+      File.open(big, 'wb') { |f| f.truncate(Unsent::Attachment::MAX_RAW_ATTACHMENT + 1) }
+      err = assert_raises(Unsent::ValidationError) { Unsent::Attachment.from_file(big) }
+      assert_equal 'payload_too_large', err.code
+    end
+  end
+
+  def test_attachment_content_type_rejects_control_chars_and_overlong
+    ["text/plain\r\nX-Injected: yes", "text/plain\n", "text/plain\0", "text/plain\u2028x"].each do |bad|
+      err = assert_raises(Unsent::ValidationError) do
+        Unsent::Attachment.to_wire({ filename: 'a.txt', content: 'aGk=', content_type: bad }, 0)
+      end
+      assert_match(/content_type/, err.message)
+    end
+    err = assert_raises(Unsent::ValidationError) do
+      Unsent::Attachment.to_wire({ filename: 'a.txt', content: 'aGk=', content_type: "application/#{'a' * 120}" }, 0)
+    end
+    assert_match(/127/, err.message)
+  end
 end

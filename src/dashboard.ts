@@ -4707,7 +4707,7 @@ async function fetchKeys() {
       serverApiKey = res.api_key;
       serverApiSecret = res.api_secret || '';
       serverSecurityMode = res.security_mode || 'full';
-      serverBaseUrl = res.base_url || 'https://unsent.rishibhati.in';
+      serverBaseUrl = res.base_url || window.location.origin || 'https://unsent.example.com';
     }
   } catch (e) {
     console.warn('Could not fetch server keys:', e);
@@ -4722,7 +4722,7 @@ function renderCredentialsCard() {
   const sessionToken = sessionStorage.getItem('unsent_session_token');
   const key = serverApiKey || authToken || '';
   const sec = serverApiSecret || authSecret || '';
-  const url = serverBaseUrl || 'https://unsent.rishibhati.in';
+  const url = serverBaseUrl || window.location.origin || 'https://unsent.example.com';
 
   if (!sessionToken && !key) {
     el.innerHTML = '<div class="creds-unauth-box">' +
@@ -4878,7 +4878,9 @@ function getCreds(withRealKeys) {
   const realSec = (hasCreds && (serverApiSecret || authSecret)) ? (serverApiSecret || authSecret) : 'YOUR_HMAC_SECRET';
   const maskedKey = '••••••••••••••••••••••••••••••••';
   const maskedSec = '••••••••••••••••••••••••••••••••';
-  const defaultUrl = 'https://unsent.rishibhati.in';
+  const defaultUrl = (window.location.origin && !window.location.origin.includes('localhost') && !window.location.origin.includes('127.0.0.1'))
+    ? window.location.origin
+    : 'https://unsent.example.com';
   const url = (serverBaseUrl && !serverBaseUrl.includes('localhost') && !serverBaseUrl.includes('127.0.0.1'))
     ? serverBaseUrl
     : defaultUrl;

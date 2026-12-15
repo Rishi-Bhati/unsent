@@ -94,6 +94,7 @@ Use these steps if you would rather do each part yourself, or if the script does
 ```bash
 git clone https://github.com/Rishi-Bhati/unsent.git
 cd unsent
+cp wrangler.example.toml wrangler.toml
 npm install
 ```
 
@@ -164,6 +165,7 @@ SMTP_THROTTLE_DELAY_MS=1000
 
 Optional settings, one line each:
 
+- `PUBLIC_BASE_URL`: public base URL returned by `GET /api/keys` and shown in the dashboard code snippets (defaults to the request origin).
 - `ALLOWED_ORIGINS`: comma-separated origins allowed to call the SDK and API-key endpoints from a browser. Unset allows any origin.
 - `SEND_RATE_LIMIT_PER_MINUTE`: maximum `POST /api/send` requests per minute across all clients. Unset means unlimited.
 - `ALLOW_LEGACY_CREDENTIAL_KEY`: `true` lets you save provider credentials without `ENCRYPTION_KEY`, using a key derived from `API_SECRET`. Not recommended.

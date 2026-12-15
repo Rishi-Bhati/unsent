@@ -227,10 +227,12 @@ export async function getActiveProviders(db: D1Database): Promise<ProviderRecord
   // Check if any provider needs daily reset
   for (const p of active) {
     if (p.last_reset_date !== today) {
-      await db.prepare(
-        `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3`
+      const res = await db.prepare(
+        `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3 AND (last_reset_date IS NULL OR last_reset_date != ?1)`
       ).bind(today, Date.now(), p.id).run();
-      p.daily_sent_count = 0;
+      if ((res.meta?.changes ?? 0) > 0) {
+        p.daily_sent_count = 0;
+      }
       p.last_reset_date = today;
     }
   }
@@ -250,10 +252,12 @@ export async function getProviderById(db: D1Database, id: string): Promise<Provi
 
   const today = getTodayUtc();
   if (p.last_reset_date !== today) {
-    await db.prepare(
-      `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3`
+    const res = await db.prepare(
+      `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3 AND (last_reset_date IS NULL OR last_reset_date != ?1)`
     ).bind(today, Date.now(), p.id).run();
-    p.daily_sent_count = 0;
+    if ((res.meta?.changes ?? 0) > 0) {
+      p.daily_sent_count = 0;
+    }
     p.last_reset_date = today;
   }
   return p;
@@ -269,6 +273,30 @@ export async function getActiveProviderByEmail(db: D1Database, fromEmail: string
 }
 
 /**
+ * Atomically reserve 1 unit of daily send quota before dispatching an email.
+ * Returns true if quota was reserved (unlimited or under daily_limit), false if exhausted.
+ */
+export async function reserveProviderDailyQuota(db: D1Database, providerId: string): Promise<boolean> {
+  const res = await db.prepare(
+    `UPDATE providers
+     SET daily_sent_count = daily_sent_count + 1, updated_at = ?1
+     WHERE id = ?2 AND (daily_limit <= 0 OR daily_sent_count < daily_limit)`
+  ).bind(Date.now(), providerId).run();
+  return (res.meta?.changes ?? 0) === 1;
+}
+
+/**
+ * Release 1 unit of previously reserved daily send quota after a failed send attempt.
+ */
+export async function releaseProviderDailyQuota(db: D1Database, providerId: string): Promise<void> {
+  await db.prepare(
+    `UPDATE providers
+     SET daily_sent_count = MAX(0, daily_sent_count - 1), updated_at = ?1
+     WHERE id = ?2`
+  ).bind(Date.now(), providerId).run();
+}
+
+/**
  * Increment daily sent count for a provider
  */
 export async function incrementProviderDailySent(db: D1Database, providerId: string): Promise<void> {
@@ -276,6 +304,12 @@ export async function incrementProviderDailySent(db: D1Database, providerId: str
     `UPDATE providers SET daily_sent_count = daily_sent_count + 1, updated_at = ?1 WHERE id = ?2`
   ).bind(Date.now(), providerId).run();
 }
+
+/** Strict DNS hostname pattern for Mailgun sending domains (rejects '.' / '..' path segments). */
+export const MAILGUN_DOMAIN_RE =
+  /^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+
+const PROVIDER_HTTP_TIMEOUT_MS = 15_000;
 
 export interface ProviderTestEnv {
   ALLOW_PRIVATE_SMTP_HOST?: string;
@@ -415,8 +449,13 @@ export async function sendEmailViaProvider(
             ? [{ name: 'unsent_email_id', value: String(message.emailId) }]
             : undefined,
         }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
       });
 
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(`Resend API returned unexpected redirect (${res.status})`);
+      }
       const resBody: any = await res.json().catch(() => ({}));
       if (!res.ok) {
         const errorText = resBody.message || resBody.error || `Resend API Error ${res.status}: ${res.statusText}`;
@@ -478,8 +517,13 @@ export async function sendEmailViaProvider(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
       });
 
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(`SendGrid API returned unexpected redirect (${res.status})`);
+      }
       if (!res.ok) {
         let errDesc = `SendGrid API Error ${res.status}: ${res.statusText}`;
         try {
@@ -500,7 +544,7 @@ export async function sendEmailViaProvider(
       const domain = creds.domain;
       const region = creds.region || 'us';
       if (!apiKey || !domain) throw new Error('Missing Mailgun API Key or Domain');
-      if (!/^[a-zA-Z0-9.-]+$/.test(domain)) {
+      if (typeof domain !== 'string' || !MAILGUN_DOMAIN_RE.test(domain)) {
         throw new Error('Invalid Mailgun domain format');
       }
 
@@ -544,8 +588,13 @@ export async function sendEmailViaProvider(
           'Authorization': `Basic ${basicAuth}`,
         },
         body: formData,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
       });
 
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(`Mailgun API returned unexpected redirect (${res.status})`);
+      }
       const resBody: any = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(resBody.message || `Mailgun API Error ${res.status}: ${res.statusText}`);
@@ -592,8 +641,13 @@ export async function sendEmailViaProvider(
           'Accept': 'application/json',
         },
         body: JSON.stringify(payload),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
       });
 
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(`Postmark API returned unexpected redirect (${res.status})`);
+      }
       const resBody: any = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(resBody.Message || `Postmark API Error ${res.status}: ${res.statusText}`);

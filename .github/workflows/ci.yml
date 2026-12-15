@@ -16,7 +16,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
-      - 'wrangler.toml'
+      - 'wrangler.example.toml'
       - '.github/workflows/**'
   pull_request:
     paths:
@@ -32,7 +32,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
-      - 'wrangler.toml'
+      - 'wrangler.example.toml'
       - '.github/workflows/**'
 
 permissions:
