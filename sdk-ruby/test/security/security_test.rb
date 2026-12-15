@@ -220,11 +220,17 @@ class HeaderInjectionTest < UnsentTestCase
 
   def test_attachment_content_type_cannot_inject_a_header
     c, t = setup_client { accepted }
-    ['text/plain', "text/plain\r\nX-Injected: 1", "text/plain\nX-Injected: 1"].each do |mime|
-      c.send_email(**MSG, attachments: [{ filename: 'a.txt', content: 'hi'.b, content_type: mime }])
+    c.send_email(**MSG, attachments: [{ filename: 'a.txt', content: 'hi'.b, content_type: 'text/plain' }])
+    assert_no_injection(t.calls[0])
+    assert_equal 'text/plain', t.calls[0].json['attachments'][0]['mimeType']
+
+    ["text/plain\r\nX-Injected: 1", "text/plain\nX-Injected: 1", "text/plain\0"].each do |bad|
+      err = assert_raises(Unsent::ValidationError, bad.inspect) do
+        c.send_email(**MSG, attachments: [{ filename: 'a.txt', content: 'hi'.b, content_type: bad }])
+      end
+      assert_match(/must not contain line breaks or control characters/, err.message)
     end
-    t.calls.each { |r| assert_no_injection(r) }
-    assert_equal "text/plain\r\nX-Injected: 1", t.calls[1].json['attachments'][0]['mimeType']
+    assert_equal 1, t.calls.length
   end
 
   def test_senders_and_recipients_can_never_reach_a_header
