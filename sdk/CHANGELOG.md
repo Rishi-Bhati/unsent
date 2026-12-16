@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (1.1.0)
+## Unreleased
+
+## 1.1.0 - 2026-12-16
 
 - `send()` options: `replyTo`, allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`), `priority` (`high` | `normal` | `bulk`), and `metadata` (up to 20 string labels) with client-side validation matching the server's rules and error codes.
 - `emails.list()` and `emails.iterate()` filters: `priority` and `metadata` (exact match, up to 5 keys).
