@@ -470,4 +470,64 @@ describe('Shared Resend webhook (events_from_provider_id)', () => {
     const list = await apiRequest('GET', '/api/providers', { token });
     assert.equal(list.data.providers.find((p) => p.id === b.id).events_from_provider_id, a.id, 'link unchanged');
   });
+
+  test('events that differ only in fallback fields are all kept', async () => {
+    const [a, b] = [await entry('a'), await entry('b')];
+    await link(b, a);
+    const email = await send(b);
+    const at = '2026-01-01T10:00:00.000Z';
+    const base = { bounce: undefined, to: undefined, recipient: 'rcpt@example.com', reason: 'Full', bounce_type: 'soft' };
+    const bodies = [
+      bounce(email, { at, data: base }),
+      bounce(email, { at, data: { ...base, recipient: 'second@example.com' } }),
+      bounce(email, { at, data: { ...base, reason: 'Unknown user' } }),
+      bounce(email, { at, data: { ...base, bounce_type: 'hard' } }),
+      bounce(email, { at: '', data: { ...base, created_at: at } }),
+      bounce(email, { at: '', data: { ...base, created_at: '2026-01-01T10:00:01.000Z' } }),
+    ];
+    for (const body of bodies) {
+      await deliverOk(a, body);
+      await deliverOk(b, body);
+    }
+    await expectEvents(email, bodies.length, 'distinct fallback fields');
+  });
+
+  test('a type change in either direction clears links to and from the entry', async () => {
+    const [a, b, c] = [await entry('a'), await entry('b'), await entry('c')];
+    const linkOf = async (id) =>
+      (await apiRequest('GET', '/api/providers', { token })).data.providers.find((p) => p.id === id).events_from_provider_id;
+    await link(b, a);
+    await link(a, c);
+    const email = await send(b);
+    // As left behind by older code: A changed type, but the links stayed.
+    await localD1(`UPDATE providers SET type = 'postmark' WHERE id = '${a.id}'`);
+    assert.equal((await update(a.id, { type: 'resend' })).status, 200);
+    assert.equal(await linkOf(b.id), null, 'link to A');
+    assert.equal(await linkOf(a.id), null, "A's own link");
+    await deliverOk(a, bounce(email));
+    await expectEvents(email, 0, 'stale link');
+
+    // The request that changes the type may set a new link.
+    await localD1(`UPDATE providers SET type = 'postmark' WHERE id = '${a.id}'`);
+    assert.equal((await update(a.id, { type: 'resend', events_from_provider_id: c.id })).status, 200);
+    assert.equal(await linkOf(a.id), c.id);
+  });
+
+  test('an unrelated save does not bring back a link removed while it ran', async () => {
+    const [a, b, marker] = [await entry('a'), await entry('b'), await entry('marker', { is_default: true })];
+    await link(b, a);
+    // Making B the default first unsets the old default, after B was read and before it is written.
+    // The trigger removes the link at exactly that moment, like a parallel request would.
+    const trigger = uid('trg');
+    await localD1(`CREATE TRIGGER ${trigger} AFTER UPDATE OF is_default ON providers WHEN NEW.id = '${marker.id}'
+      BEGIN UPDATE providers SET events_from_provider_id = NULL WHERE id = '${b.id}'; END`);
+    try {
+      const res = await update(b.id, { is_default: true, name: 'Renamed' });
+      assert.equal(res.status, 200, res.rawText);
+      assert.equal(res.data.provider.name, 'Renamed');
+      assert.equal(res.data.provider.events_from_provider_id, null);
+    } finally {
+      await localD1(`DROP TRIGGER ${trigger}`);
+    }
+  });
 });

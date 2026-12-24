@@ -346,7 +346,7 @@ async function parseEventsFromProviderId(
 }
 
 /**
- * Remove links to `id`. Used when that entry is deleted, stops being a Resend entry, or is
+ * Remove links to `id`. Used when that entry is deleted, changes type (to or from Resend), or is
  * created: provider IDs can be reused, and a new entry must not inherit links made to an old one.
  */
 function unlinkEventsFrom(db: D1Database, id: string): D1PreparedStatement {
@@ -1382,9 +1382,12 @@ const handlers = {
         const routingPolicy: RoutingPolicy = (body.routing_policy !== undefined && validPolicies.includes(body.routing_policy))
           ? body.routing_policy
           : (existing.routing_policy || 'priority');
-        const eventsFrom = body.events_from_provider_id !== undefined
-          ? await parseEventsFromProviderId(body.events_from_provider_id, { id, type }, env.DB)
-          : (type === 'resend' ? existing.events_from_provider_id ?? null : null);
+        // A type change ends links in both directions, and an entry that is not Resend has none.
+        // Otherwise the link is written only when requested, so an unrelated save cannot bring back
+        // one that was removed since `existing` was read.
+        const dropLinks = type !== existing.type || type !== 'resend';
+        const writeEventsFrom = body.events_from_provider_id !== undefined || dropLinks;
+        const eventsFrom = await parseEventsFromProviderId(body.events_from_provider_id, { id, type }, env.DB);
 
         if (isDefault === 1 && existing.is_default !== 1) {
           await env.DB.prepare('UPDATE providers SET is_default = 0 WHERE is_default = 1').run();
@@ -1394,8 +1397,9 @@ const handlers = {
           UPDATE providers
           SET name = ?1, type = ?2, credentials_json = ?3, from_email = ?4,
               from_name = ?5, priority = ?6, routing_policy = ?7, is_default = ?8, daily_limit = ?9,
-              is_active = ?10, updated_at = ?11, events_from_provider_id = ?12
-          WHERE id = ?13
+              is_active = ?10, updated_at = ?11,
+              events_from_provider_id = CASE WHEN ?12 = 1 THEN ?13 ELSE events_from_provider_id END
+          WHERE id = ?14
         `).bind(
           name,
           type,
@@ -1408,10 +1412,11 @@ const handlers = {
           dailyLimit,
           isActive,
           Date.now(),
+          writeEventsFrom ? 1 : 0,
           eventsFrom,
           id
         );
-        await env.DB.batch(type === 'resend' ? [update] : [update, unlinkEventsFrom(env.DB, id)]);
+        await env.DB.batch(dropLinks ? [update, unlinkEventsFrom(env.DB, id)] : [update]);
 
         const updated = await getProviderById(env.DB, id);
         return jsonResponse({

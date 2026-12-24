@@ -344,11 +344,14 @@ Point your email provider's webhook at `POST /api/provider-events/<provider_id>`
 | `sendgrid` | `webhook_public_key` (base64 DER or PEM) | ECDSA P-256 (`X-Twilio-Email-Event-Webhook-Signature` + `-Timestamp`) |
 | `mailgun` | `webhook_signing_key` | `signature.timestamp` + `signature.token` HMAC-SHA256 |
 | `postmark` | `webhook_username`, `webhook_password` | HTTP Basic auth (constant-time compare) |
-| `smtp` | — | Not supported (`404 not_found`) |
+| `smtp` | — | Not supported (`401 invalid_signature`) |
 
-Matched events (by `provider_message_id` or the `unsent_email_id` tag attached when sending) are saved on the email (`events` in `GET /api/emails/{id}` and in the dashboard) and forwarded to matching webhooks as `email.bounced`, `email.complained`, or `email.delivered`.
+Matched events (by `provider_message_id`, or by the `unsent_email_id` tag attached when sending) are saved on the email (`events` in `GET /api/emails/{id}` and in the dashboard) and forwarded to matching webhooks as `email.bounced`, `email.complained`, or `email.delivered`.
 
-An event is recorded only for emails sent through the provider in the URL, or through a Resend provider linked to it as described next. Other events get the same `200` reply and are ignored.
+An event is recorded only for emails sent through the provider in the URL, or through a Resend provider linked to it as described next. Other events get the same `200` reply and are ignored. For Resend, the tag counts only when the event has no message ID or the email has none stored, so an event with a different message ID never matches by tag.
+
+- **Failed attempts**: after 20 failed requests from one IP in 15 minutes, further failed ones get `429 rate_limited` with `Retry-After` instead of `401 invalid_signature`. Resend, SendGrid and Mailgun events with a valid signature are never limited. Postmark uses a password, so once the limit is reached its requests are refused without checking it.
+- **Size**: a body over 1 MB is dropped with `200 {"received":0}`, for every provider ID. An error would only make the provider send the same body again. The Worker log shows a line for each dropped body.
 
 #### One Resend webhook for several providers
 
@@ -356,14 +359,14 @@ A Resend webhook reports events for the whole Resend account. If several of your
 
 1. Pick one of them as the main provider. In Resend, add a webhook for `email.bounced`, `email.complained` and `email.delivered` with the main provider's inbound URL, and save its signing secret on the main provider.
 2. Edit each of the other providers and set **Also accept events from** to the main provider. They need no webhook or signing secret of their own.
-3. Remove the other providers' old webhooks in Resend. While both exist, an event that arrives through both is stored and forwarded once.
+3. Soon after linking, remove the other providers' old webhooks in Resend. While both exist, an event that arrives through both is normally stored and forwarded once, but in rare cases twice: if it is being processed while the link changes or the Worker is updated, or if its payload is over 4 KB and it first arrived before the link was added.
 
 Things to know:
 
-- Link only providers of the same Resend account. They may use different API keys. If you move a provider to another account, remove its link.
+- Link only providers of the same Resend account. They may use different API keys. If you move a linked provider to another account, remove its link. If you move the main provider, remove the links of all providers that point to it.
 - The link works in one direction and for one step: the main provider's webhook can report events for the linked provider, not the other way round, and links of links are not followed. Point every provider at the main one.
 - Events of linked providers match on Resend's message ID only, never on the `unsent_email_id` tag. They are recorded and forwarded with the provider that sent the email, as if its own webhook had received them.
-- An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links.
+- An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links. A provider that changes type loses its own link too.
 - Only Resend providers can be linked. In the API, the field is `events_from_provider_id` on `POST` and `PUT /api/providers` (admin session only): the main provider's ID, or `null` to remove the link.
 
 ## Idempotent Sends

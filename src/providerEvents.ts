@@ -335,7 +335,10 @@ function parseResendEvents(payload: any, svixId: string): { received: number; ev
       rawJson: trimToMaxBytes(JSON.stringify(payload), MAX_RAW_EVENT_BYTES),
       // `to` holds the recipients this event is about, so keep the whole list: events for
       // different recipients of one email must stay separate.
-      content: JSON.stringify([rawType, payload.created_at, data.email_id, data.to, data.bounce]),
+      content: JSON.stringify([
+        rawType, payload.created_at, data.email_id, data.to, data.bounce,
+        data.created_at, data.recipient, data.reason, data.bounce_type,
+      ]),
     }],
   };
 }
@@ -536,10 +539,13 @@ async function findMatchingEmail(
   }
 
   if (ev.unsentEmailId !== null) {
+    // The tag is a small sequential number that anyone sending from the account can set. For Resend,
+    // whose message ids are exact, it must not override an id that belongs to another email.
     const row = await db.prepare(
-      `SELECT * FROM emails WHERE id = ?1 AND ${providerScopeSql}`
+      `SELECT * FROM emails WHERE id = ?1 AND ${providerScopeSql}
+         AND (?4 IS NULL OR provider_message_id IS NULL)`
     )
-      .bind(ev.unsentEmailId, provider.id, expectedProviderUsed)
+      .bind(ev.unsentEmailId, provider.id, expectedProviderUsed, provider.type === 'resend' ? ev.providerMessageId : null)
       .first<EmailRow>();
     if (row) return row;
   }
@@ -616,6 +622,89 @@ async function isStoredAcrossLinkChange(
 }
 
 /**
+ * The body text exactly as request.text() gives it, or null if it is over `maxBytes`.
+ * Reads in chunks and stops at the limit, so a missing Content-Length cannot fill the memory.
+ */
+async function readBodyUpTo(request: Request, maxBytes: number): Promise<string | null> {
+  if (Number(request.headers.get('content-length')) > maxBytes) return null;
+  if (!request.body) return '';
+
+  const reader = (request.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  // Decoded by the runtime itself, so signatures are checked on the same text as with request.text().
+  return new Response(bytes).text();
+}
+
+function invalidSignature(): RouteResult {
+  return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+}
+
+/** Count a failed attempt for this IP; `refusal` is set above the limit or if the store is unavailable. */
+async function countFailedAttempt(
+  db: D1Database,
+  bucket: string
+): Promise<RateLimitHit | { refusal: RouteResult }> {
+  let hit: RateLimitHit;
+  try {
+    hit = await hitRateLimit(db, bucket, PROVIDER_EVENTS_WINDOW_MS);
+  } catch (e) {
+    console.error('Provider-events rate limit unavailable:', e);
+    return {
+      refusal: { status: 503, body: { error: 'Service temporarily unavailable', code: 'rate_limit_unavailable' } },
+    };
+  }
+  if (hit.count <= PROVIDER_EVENTS_MAX_FAILED_ATTEMPTS) return hit;
+  return {
+    refusal: {
+      status: 429,
+      body: { error: 'Too many failed webhook authentication attempts. Try again later.', code: 'rate_limited' },
+      headers: { 'Retry-After': String(retryAfterSeconds(hit)) },
+    },
+  };
+}
+
+/** Check the provider's own signature or credentials. Never throws, so every failure is counted. */
+async function verifyProviderRequest(
+  request: Request,
+  rawBody: string,
+  parsedBody: any,
+  provider: ProviderRecord,
+  env: Env
+): Promise<boolean> {
+  if (provider.is_active !== 1) return false;
+  try {
+    const creds = await decryptCredentials(provider.credentials_json || '{}', credentialKeys(env));
+    switch (provider.type) {
+      case 'resend': return await verifyResendSvix(request, rawBody, creds);
+      case 'sendgrid': return await verifySendGridEcdsa(request, rawBody, creds);
+      case 'mailgun': return await verifyMailgunHmac(parsedBody, creds);
+      case 'postmark': return verifyPostmarkBasic(request, creds);
+      default: return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Handle POST /api/provider-events/{provider_id}.
  * Returns null if the path does not match.
  */
@@ -635,77 +724,42 @@ export async function handleProviderEventsRoute(
     return { status: 400, body: { error: 'Invalid provider ID encoding', code: 'bad_request' } };
   }
 
-  const declaredLength = Number(request.headers.get('content-length') || '');
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_INBOUND_BODY_BYTES) {
-    return { status: 413, body: { error: 'Request body is too large', code: 'payload_too_large' } };
+  // An oversized body is dropped with a 200: a retry would be just as large, and repeated failures can
+  // make the provider disable the webhook. This comes before any lookup, so it says nothing about the entry.
+  const rawBody = await readBodyUpTo(request, MAX_INBOUND_BODY_BYTES);
+  if (rawBody === null) {
+    console.warn('Provider event dropped: request body is over the size limit');
+    return { status: 200, body: { received: 0 } };
   }
 
-  const rawBody = await request.text();
-  if (new TextEncoder().encode(rawBody).byteLength > MAX_INBOUND_BODY_BYTES) {
-    return { status: 413, body: { error: 'Request body is too large', code: 'payload_too_large' } };
-  }
-
-  // Per-IP rate limit on failed auth and unknown/inactive provider lookups (brute-force & enumeration defense).
-  // Count atomically before checking and undo on valid authentication; fail closed if the store is unavailable.
-  const clientIp = extractClientIp(request);
-  const rlBucket = `provider-events:${clientIp}`;
-  let rlHit: RateLimitHit;
-  try {
-    rlHit = await hitRateLimit(env.DB, rlBucket, PROVIDER_EVENTS_WINDOW_MS);
-  } catch (e) {
-    console.error('Provider-events rate limit unavailable:', e);
-    return { status: 503, body: { error: 'Service temporarily unavailable', code: 'rate_limit_unavailable' } };
-  }
-  if (rlHit.count > PROVIDER_EVENTS_MAX_FAILED_ATTEMPTS) {
-    return {
-      status: 429,
-      body: { error: 'Too many failed webhook authentication attempts. Try again later.', code: 'rate_limited' },
-      headers: { 'Retry-After': String(retryAfterSeconds(rlHit)) },
-    };
-  }
-
-  // Return uniform 401 invalid_signature for unknown, inactive, SMTP, or bad-signature requests
-  // so unauthenticated callers cannot enumerate active provider IDs.
+  // Unknown, inactive and SMTP entries, unreadable credentials and bad signatures all count as one failed
+  // attempt and get the same reply, so callers cannot tell which entries exist.
   const provider = await getProviderById(env.DB, providerId);
-  if (!provider || provider.is_active !== 1 || provider.type === 'smtp') {
-    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
-  }
-
-  let creds: Record<string, any> = {};
-  try {
-    creds = await decryptCredentials(provider.credentials_json || '{}', credentialKeys(env));
-  } catch {
-    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
-  }
-
   let parsedBody: any = null;
-  if (provider.type === 'mailgun') {
+  if (provider?.type === 'mailgun') {
     try {
       parsedBody = JSON.parse(rawBody);
     } catch {
-      return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
+      // Not JSON, so it has no signature: verification fails below.
     }
   }
 
-  let verified = false;
-  if (provider.type === 'resend') {
-    verified = await verifyResendSvix(request, rawBody, creds);
-  } else if (provider.type === 'sendgrid') {
-    verified = await verifySendGridEcdsa(request, rawBody, creds);
-  } else if (provider.type === 'mailgun') {
-    verified = await verifyMailgunHmac(parsedBody, creds);
-  } else if (provider.type === 'postmark') {
-    verified = verifyPostmarkBasic(request, creds);
-  }
-
-  if (!verified) {
-    return { status: 401, body: { error: 'Invalid webhook signature', code: 'invalid_signature' } };
-  }
-
-  try {
-    await undoRateLimitHit(env.DB, rlBucket, rlHit);
-  } catch (e) {
-    console.error('Provider-events rate limit undo failed:', e);
+  const rlBucket = `provider-events:${extractClientIp(request)}`;
+  if (provider?.type === 'postmark') {
+    // A password can be guessed, so count before checking it and take the hit back on success.
+    const hit = await countFailedAttempt(env.DB, rlBucket);
+    if ('refusal' in hit) return hit.refusal;
+    if (!(await verifyProviderRequest(request, rawBody, parsedBody, provider, env))) return invalidSignature();
+    try {
+      await undoRateLimitHit(env.DB, rlBucket, hit);
+    } catch (e) {
+      console.error('Provider-events rate limit undo failed:', e);
+    }
+  } else if (!provider || !(await verifyProviderRequest(request, rawBody, parsedBody, provider, env))) {
+    // Signatures cannot be guessed, so only failures are counted. Valid events are never refused
+    // because of other traffic from the same IP, which all customers of a provider may share.
+    const hit = await countFailedAttempt(env.DB, rlBucket);
+    return 'refusal' in hit ? hit.refusal : invalidSignature();
   }
 
   if (parsedBody === null) {

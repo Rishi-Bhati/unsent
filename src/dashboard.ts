@@ -4166,7 +4166,9 @@ async function saveProv(ev) {
     daily_limit: parseInt(document.getElementById('pf-limit').value, 10) || 0,
     credentials: creds,
   };
-  if (type === 'resend') payload.events_from_provider_id = document.getElementById('pf-ev-from').value || null;
+  // Sent only when changed, so saving an old form does not bring back a link removed meanwhile.
+  const evFrom = document.getElementById('pf-ev-from');
+  if (type === 'resend' && evFrom.value !== evFrom.dataset.initial) payload.events_from_provider_id = evFrom.value || null;
   if (!isEdit) payload.id = document.getElementById('pf-id').value.trim();
 
   try {
@@ -7238,13 +7240,14 @@ function resetProviderEventFields(creds, providerId) {
     }
     if (pill) pill.textContent = isSet ? '● Set' : '';
   });
-  const linked = providerId ? (provsCache.find(p => p.id === providerId) || {}).events_from_provider_id : '';
+  const linked = (provsCache.find(p => p.id === providerId && p.type === 'resend') || {}).events_from_provider_id;
   const from = document.getElementById('pf-ev-from');
   from.innerHTML = '<option value="">No other provider (own webhook only)</option>'
     + provsCache.filter(p => p.type === 'resend' && p.id !== providerId).map(p =>
         '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')' + (p.is_active ? '' : ' [Disabled]') + '</option>'
       ).join('');
   from.value = linked || '';
+  from.dataset.initial = from.value;
   initCustomSelect('pf-ev-from');
   syncCustomSelect('pf-ev-from');
   const urlGroup = document.getElementById('pf-ev-url-group');

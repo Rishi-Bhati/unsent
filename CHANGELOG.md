@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- **SEC-01**: Inbound provider events (`POST /api/provider-events/{provider_id}`) now reject inactive providers with `404 not_found` and only match emails actually delivered through that receiving provider (via `delivered_provider_id` / `provider_id` / `provider_used`); unmatched events are neither stored nor forwarded.
+- **SEC-01**: Inbound provider events (`POST /api/provider-events/{provider_id}`) now reject inactive providers with `401 invalid_signature` and only match emails actually delivered through that receiving provider (via `delivered_provider_id` / `provider_id` / `provider_used`); unmatched events are neither stored nor forwarded.
 - **SEC-02**: `isDisallowedHost` canonicalizes non-standard IPv4 notations (octal, hex, shorthand such as `127.1`/`10.1`, single integer, and IPv4-mapped IPv6) before applying private-range SSRF checks on SMTP hosts and webhook URLs.
 - **SEC-03**: Inbound provider webhooks are deduplicated by `(provider_id, provider_event_id)` (`svix-id`, `sg_event_id`, Mailgun event `id`/signature `token`, or Postmark `RecordType`/`MessageID`/timestamp) via a unique index in migration `0010_security_hardening.sql`; replays return `200` without storing duplicate events or re-forwarding webhooks.
 - **SEC-04**: Idempotency keys are scoped per API key owner (`COALESCE(api_key_id, 'root')`) in migration `0010_security_hardening.sql`. Different API keys using the same `idempotency_key` now queue independent emails with no cross-key `409` or existence oracle (root key and dashboard sessions share the `'root'` namespace).
@@ -63,6 +63,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Inbound Resend, SendGrid and Mailgun events with a valid signature are no longer rate-limited: only failed requests count, so bad requests or a burst from a shared IP cannot block valid events. Postmark requests are still counted before the password check.
+- Inbound event bodies over 1 MB are dropped with `200 {"received":0}` instead of `413 payload_too_large`, which made providers retry and could get the webhook disabled. Reading now stops at the limit, also without a `Content-Length`.
+- A Resend event whose message ID differs from the one stored on an email no longer matches that email by its `unsent_email_id` tag.
 - Inbound events no longer match an email from before migration `0010` by provider name when two providers have the same name and type, because the name does not show which of them sent it. Emails sent since then are not affected.
 - Passing an unknown, inactive, or revoked `X-API-Key` on `GET` endpoints now returns `401` with `code: "invalid_api_key"` (requests with no credentials still return `401 unauthorized`).
 - Idempotency keys are scoped per API key owner (`COALESCE(api_key_id, 'root')`): two different API keys using the same `idempotency_key` queue independent emails with no cross-key `409` or oracle, while same-key replays and conflicts keep their existing behavior. Optional send fields (`reply_to`, `headers`, `priority`, `metadata`) are included in the idempotency fingerprint only when present.
