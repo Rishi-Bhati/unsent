@@ -286,6 +286,23 @@ describe('Inbound provider events', () => {
     assert.equal(res.rawText, '{"received":0}');
   });
 
+  test('a body sent in thousands of tiny chunks is verified and recorded', async () => {
+    const a = await resend();
+    const email = await send(a);
+    const reason = '550 Postfach unzustellbar – größer als erlaubt';
+    const body = Buffer.from(bounce({
+      email_id: email.provider_message_id,
+      bounce: { type: 'Permanent', message: reason },
+      pad: '€'.repeat(6000),
+    }));
+    const res = await postChunked(a.id, pieces(body, 4), svix(body, a.secret));
+    assert.equal(res.rawText, '{"received":1}');
+    const events = await eventsOf(email);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].reason, reason);
+    assert.equal(events[0].recipient, 'rcpt@example.com');
+  });
+
   test('a multi-byte body just under the limit is verified on the exact text', async () => {
     const a = await resend();
     const email = await send(a);

@@ -348,7 +348,7 @@ Point your email provider's webhook at `POST /api/provider-events/<provider_id>`
 
 Matched events (by `provider_message_id`, or by the `unsent_email_id` tag attached when sending) are saved on the email (`events` in `GET /api/emails/{id}` and in the dashboard) and forwarded to matching webhooks as `email.bounced`, `email.complained`, or `email.delivered`.
 
-An event is recorded only for emails sent through the provider in the URL, or through a Resend provider linked to it as described next. Other events get the same `200` reply and are ignored. For Resend, the tag counts only when the event has no message ID or the email has none stored, so an event with a different message ID never matches by tag.
+An event is recorded only for emails sent through the provider in the URL, or through a Resend provider linked to it as described next. Other events get the same `200` reply and are ignored. For Resend, the tag counts only when the event has no message ID or the email has none stored, so an event with a different message ID never matches by tag. If Resend accepted an email but Unsent missed the answer and sent it again, events for the first copy are therefore not recorded.
 
 - **Failed attempts**: after 20 failed requests from one IP in 15 minutes, further failed ones get `429 rate_limited` with `Retry-After` instead of `401 invalid_signature`. Resend, SendGrid and Mailgun events with a valid signature are never limited. Postmark uses a password, so once the limit is reached its requests are refused without checking it.
 - **Size**: a body over 1 MB is dropped with `200 {"received":0}`, for every provider ID. An error would only make the provider send the same body again. The Worker log shows a line for each dropped body.

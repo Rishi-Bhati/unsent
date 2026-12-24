@@ -630,27 +630,30 @@ async function readBodyUpTo(request: Request, maxBytes: number): Promise<string 
   if (!request.body) return '';
 
   const reader = (request.body as ReadableStream<Uint8Array>).getReader();
-  const chunks: Uint8Array[] = [];
+  // Copied into one growing buffer: a small chunk can be a view on a much larger one, so keeping the
+  // chunks would hold far more memory than the bytes counted here.
+  let bytes = new Uint8Array(Math.min(16384, maxBytes));
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
+    const needed = total + value.byteLength;
+    if (needed > maxBytes) {
       await reader.cancel().catch(() => {});
       return null;
     }
-    chunks.push(value);
+    if (needed > bytes.length) {
+      const grown = new Uint8Array(Math.min(maxBytes, Math.max(bytes.length * 2, needed)));
+      grown.set(bytes.subarray(0, total));
+      bytes = grown;
+    }
+    bytes.set(value, total);
+    total = needed;
   }
 
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  // Decoded by the runtime itself, so signatures are checked on the same text as with request.text().
-  return new Response(bytes).text();
+  // Only the received part, decoded by the runtime itself, so signatures are checked on the same
+  // text as with request.text().
+  return new Response(bytes.subarray(0, total)).text();
 }
 
 function invalidSignature(): RouteResult {
