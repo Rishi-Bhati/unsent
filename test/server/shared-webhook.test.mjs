@@ -246,6 +246,60 @@ describe('Shared Resend webhook (events_from_provider_id)', () => {
     await expectEvents(sameId, 1, 'same svix-id');
   });
 
+  test('an event stored before the link was added is not stored again through the shared webhook', async () => {
+    const [a, b] = [await entry('a'), await entry('b')];
+    const email = await send(b);
+    const at = '2026-01-01T10:00:00.000Z';
+    await deliverOk(b, bounce(email, { at }));
+    await expectEvents(email, 1, 'before the link');
+
+    await link(b, a);
+    await deliverOk(a, bounce(email, { at }));
+    await expectEvents(email, 1, 'same event after the link was added');
+    await deliverOk(a, bounce(email, { at: '2026-01-01T10:00:00.001Z' }));
+    await expectEvents(email, 2, 'a different event is still kept');
+  });
+
+  test('an event stored through the shared webhook is not stored again after the link was removed', async () => {
+    const [a, b] = [await entry('a'), await entry('b')];
+    await link(b, a);
+    const email = await send(b);
+    const at = '2026-01-01T10:00:00.000Z';
+    await deliverOk(a, bounce(email, { at }));
+    await expectEvents(email, 1, 'while linked');
+
+    await link(b, null);
+    await deliverOk(b, bounce(email, { at }));
+    await expectEvents(email, 1, 'same event after the link was removed');
+    await deliverOk(b, bounce(email, { at: '2026-01-01T10:00:00.001Z' }));
+    await expectEvents(email, 2, 'a different event is still kept');
+  });
+
+  test('an email accepted for A but delivered by failover through B counts as B\'s', async () => {
+    const from = `${uid('failover')}@example.com`;
+    const a = await entry('a', { from_email: from, routing_policy: 'priority', priority: 1 });
+    const b = await entry('b', { from_email: from, routing_policy: 'priority', priority: 2 });
+    // The fake provider answers 500 to this key, so A fails and B delivers.
+    const broken = await update(a.id, {
+      credentials: { api_key: 'fail', webhook_secret: `whsec_${a.secret.toString('base64')}` },
+    });
+    assert.equal(broken.status, 200, broken.rawText);
+    // Routed by sender address: a send pinned with provider_id never fails over.
+    const res = await signedSend({ to: 'rcpt@example.com', subject: uid('mail'), html: '<p>hi</p>', from_email: from });
+    assert.equal(res.status, 202, res.rawText);
+    const email = await waitForEmailStatus(res.data.id, ['sent']);
+    const [row] = await localD1(`SELECT delivered_provider_id, failover_history FROM emails WHERE id = ${email.id}`);
+    assert.equal(row.delivered_provider_id, b.id);
+    assert.deepEqual(JSON.parse(row.failover_history).map((h) => h.provider), [a.name], 'A was tried first');
+
+    await deliverOk(a, bounce(email));
+    await expectEvents(email, 0, "A's webhook without a link");
+    await link(b, a);
+    await deliverOk(a, bounce(email));
+    await expectEvents(email, 1, "A's webhook with B linked to A");
+    assert.equal(forwardedFor(email)[0].data.provider.id, b.id);
+  });
+
   test('simultaneous deliveries of one event are stored and forwarded once', async () => {
     const [a, b] = [await entry('a'), await entry('b')];
     await link(b, a);

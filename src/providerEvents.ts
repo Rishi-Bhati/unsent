@@ -587,6 +587,35 @@ async function findLinkedEmail(
 }
 
 /**
+ * Whether this Resend event is already stored on the email under another svix-id, around a change
+ * of links: stored before the link existed (without a content_key, so compare the stored payload),
+ * or stored while the entry was linked and arriving again after the link was removed.
+ * For an entry that was never linked nothing can match, so it keeps deduplicating by svix-id only.
+ */
+async function isStoredAcrossLinkChange(
+  db: D1Database,
+  emailId: number,
+  linked: boolean,
+  ev: NormalizedProviderEvent,
+  contentKey: string
+): Promise<boolean> {
+  const { results } = await db.prepare(
+    `SELECT raw_json, content_key FROM email_events
+     WHERE email_id = ?1 AND type = ?2 AND (content_key = ?3 OR (?4 = 1 AND content_key IS NULL))`
+  )
+    .bind(emailId, ev.type, contentKey, linked ? 1 : 0)
+    .all<{ raw_json: string | null; content_key: string | null }>();
+  return results.some((row) => {
+    if (row.content_key) return true;
+    try {
+      return parseResendEvents(JSON.parse(row.raw_json || ''), '').events[0]?.content === ev.content;
+    } catch {
+      return false; // Payload was cut at MAX_RAW_EVENT_BYTES: cannot tell, so keep the event.
+    }
+  });
+}
+
+/**
  * Handle POST /api/provider-events/{provider_id}.
  * Returns null if the path does not match.
  */
@@ -705,7 +734,10 @@ export async function handleProviderEventsRoute(
 
     // A linked entry can get one event through two webhooks, each with its own svix-id, so its
     // events are also deduplicated by content. Unlinked entries keep deduplicating by id only.
-    const contentKey = entry.events_from_provider_id && ev.content ? await sha256Hex(ev.content) : null;
+    const linked = Boolean(entry.events_from_provider_id);
+    const eventKey = ev.content ? await sha256Hex(ev.content) : null;
+    if (eventKey && await isStoredAcrossLinkChange(env.DB, email.id, linked, ev, eventKey)) continue;
+    const contentKey = linked ? eventKey : null;
 
     const insertRes = await env.DB.prepare(`
       INSERT OR IGNORE INTO email_events (
