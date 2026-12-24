@@ -193,7 +193,7 @@ Once deployed, your live service URL will be displayed in the terminal:
 Before you upgrade an existing deployment, read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md). The main changes are:
 
 - Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
-- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
+- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, and `0011_shared_resend_webhook.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
 - Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
 - An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
 
@@ -347,6 +347,24 @@ Point your email provider's webhook at `POST /api/provider-events/<provider_id>`
 | `smtp` | — | Not supported (`404 not_found`) |
 
 Matched events (by `provider_message_id` or the `unsent_email_id` tag attached when sending) are saved on the email (`events` in `GET /api/emails/{id}` and in the dashboard) and forwarded to matching webhooks as `email.bounced`, `email.complained`, or `email.delivered`.
+
+An event is recorded only for emails sent through the provider in the URL, or through a Resend provider linked to it as described next. Other events get the same `200` reply and are ignored.
+
+#### One Resend webhook for several providers
+
+A Resend webhook reports events for the whole Resend account. If several of your Unsent providers use the same Resend account (for example one per sender address), they can share one webhook:
+
+1. Pick one of them as the main provider. In Resend, add a webhook for `email.bounced`, `email.complained` and `email.delivered` with the main provider's inbound URL, and save its signing secret on the main provider.
+2. Edit each of the other providers and set **Also accept events from** to the main provider. They need no webhook or signing secret of their own.
+3. Remove the other providers' old webhooks in Resend. While both exist, an event that arrives through both is stored and forwarded once.
+
+Things to know:
+
+- Link only providers of the same Resend account. They may use different API keys. If you move a provider to another account, remove its link.
+- The link works in one direction and for one step: the main provider's webhook can report events for the linked provider, not the other way round, and links of links are not followed. Point every provider at the main one.
+- Events of linked providers match on Resend's message ID only, never on the `unsent_email_id` tag. They are recorded and forwarded with the provider that sent the email, as if its own webhook had received them.
+- An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links.
+- Only Resend providers can be linked. In the API, the field is `events_from_provider_id` on `POST` and `PUT /api/providers` (admin session only): the main provider's ID, or `null` to remove the link.
 
 ## Idempotent Sends
 

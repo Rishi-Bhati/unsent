@@ -102,6 +102,7 @@ export UNSENT_E2E_ADMIN_PASSWORD=e2e-admin-password
 export UNSENT_E2E_MAILS_FILE=$dir/mails.jsonl
 export UNSENT_E2E_FAKE_PROVIDER_URL=http://127.0.0.1:$fake_port
 export UNSENT_E2E_PROVIDER_REQUESTS_FILE=$dir/provider-requests.jsonl
+export UNSENT_E2E_DIR=$dir
 EXPORTS
     exit 0
   fi

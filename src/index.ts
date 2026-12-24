@@ -323,6 +323,36 @@ function validateProviderCredentials(type: ProviderType, creds: Record<string, a
   return null;
 }
 
+/**
+ * Validate the optional `events_from_provider_id` of a provider: the other Resend entry whose
+ * webhook may also report events for this one (see findLinkedEmail). null or '' removes the link.
+ */
+async function parseEventsFromProviderId(
+  value: unknown,
+  entry: { id: string; type: ProviderType },
+  db: D1Database
+): Promise<string | null> {
+  if (value === undefined || value === null || value === '') return null;
+  if (entry.type !== 'resend') {
+    throw new ValidationError('"events_from_provider_id" is only supported for Resend providers');
+  }
+  const target = typeof value === 'string' && value !== entry.id
+    ? await db.prepare("SELECT id FROM providers WHERE id = ?1 AND type = 'resend'").bind(value).first<{ id: string }>()
+    : null;
+  if (!target) {
+    throw new ValidationError('"events_from_provider_id" must be the ID of another existing Resend provider');
+  }
+  return target.id;
+}
+
+/**
+ * Remove links to `id`. Used when that entry is deleted, stops being a Resend entry, or is
+ * created: provider IDs can be reused, and a new entry must not inherit links made to an old one.
+ */
+function unlinkEventsFrom(db: D1Database, id: string): D1PreparedStatement {
+  return db.prepare('UPDATE providers SET events_from_provider_id = NULL WHERE events_from_provider_id = ?1').bind(id);
+}
+
 const handlers = {
   async route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -1209,6 +1239,7 @@ const handlers = {
         if (credErr) {
           return jsonResponse({ error: credErr, code: 'validation_error' }, 400);
         }
+        const eventsFrom = await parseEventsFromProviderId(body.events_from_provider_id, { id, type: body.type }, env.DB);
         const credsJson = await encryptCredentials(credsToEncrypt, credentialKeys(env));
         
         const now = Date.now();
@@ -1219,13 +1250,13 @@ const handlers = {
           await env.DB.prepare('UPDATE providers SET is_default = 0 WHERE is_default = 1').run();
         }
 
-        await env.DB.prepare(`
+        await env.DB.batch([unlinkEventsFrom(env.DB, id), env.DB.prepare(`
           INSERT INTO providers (
             id, name, type, credentials_json, from_email, from_name,
             priority, routing_policy, is_default, daily_limit, daily_sent_count, last_reset_date,
-            is_active, created_at, updated_at
+            is_active, created_at, updated_at, events_from_provider_id
           )
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13, ?14)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13, ?14, ?15)
         `).bind(
           id,
           cleanName,
@@ -1240,8 +1271,9 @@ const handlers = {
           today,
           isActive,
           now,
-          now
-        ).run();
+          now,
+          eventsFrom
+        )]);
 
         const created = await getProviderById(env.DB, id);
         return jsonResponse(
@@ -1350,17 +1382,20 @@ const handlers = {
         const routingPolicy: RoutingPolicy = (body.routing_policy !== undefined && validPolicies.includes(body.routing_policy))
           ? body.routing_policy
           : (existing.routing_policy || 'priority');
+        const eventsFrom = body.events_from_provider_id !== undefined
+          ? await parseEventsFromProviderId(body.events_from_provider_id, { id, type }, env.DB)
+          : (type === 'resend' ? existing.events_from_provider_id ?? null : null);
 
         if (isDefault === 1 && existing.is_default !== 1) {
           await env.DB.prepare('UPDATE providers SET is_default = 0 WHERE is_default = 1').run();
         }
 
-        await env.DB.prepare(`
+        const update = env.DB.prepare(`
           UPDATE providers
           SET name = ?1, type = ?2, credentials_json = ?3, from_email = ?4,
               from_name = ?5, priority = ?6, routing_policy = ?7, is_default = ?8, daily_limit = ?9,
-              is_active = ?10, updated_at = ?11
-          WHERE id = ?12
+              is_active = ?10, updated_at = ?11, events_from_provider_id = ?12
+          WHERE id = ?13
         `).bind(
           name,
           type,
@@ -1373,8 +1408,10 @@ const handlers = {
           dailyLimit,
           isActive,
           Date.now(),
+          eventsFrom,
           id
-        ).run();
+        );
+        await env.DB.batch(type === 'resend' ? [update] : [update, unlinkEventsFrom(env.DB, id)]);
 
         const updated = await getProviderById(env.DB, id);
         return jsonResponse({
@@ -1398,7 +1435,10 @@ const handlers = {
           return jsonResponse({ error: 'Missing "id" query parameter' }, 400);
         }
 
-        const res = await env.DB.prepare('DELETE FROM providers WHERE id = ?1').bind(id).run();
+        await env.DB.batch([
+          unlinkEventsFrom(env.DB, id),
+          env.DB.prepare('DELETE FROM providers WHERE id = ?1').bind(id),
+        ]);
         return jsonResponse({
           success: true,
           message: `Provider "${id}" deleted successfully`,

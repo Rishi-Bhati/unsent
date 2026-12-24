@@ -9,6 +9,7 @@ import {
   credentialKeys,
   decryptCredentials,
   hmacSha256Hex,
+  sha256Hex,
   timingSafeEqual,
 } from './crypto';
 import { getProviderById, type ProviderRecord } from './providers';
@@ -44,6 +45,8 @@ interface NormalizedProviderEvent {
   providerMessageId: string | null;
   unsentEmailId: number | null;
   rawJson: string;
+  /** Resend only: what happened, to whom and when, without the per-delivery svix-id. */
+  content?: string;
 }
 
 type RouteResult = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
@@ -330,6 +333,9 @@ function parseResendEvents(payload: any, svixId: string): { received: number; ev
       providerMessageId,
       unsentEmailId: unsentId,
       rawJson: trimToMaxBytes(JSON.stringify(payload), MAX_RAW_EVENT_BYTES),
+      // `to` holds the recipients this event is about, so keep the whole list: events for
+      // different recipients of one email must stay separate.
+      content: JSON.stringify([rawType, payload.created_at, data.email_id, data.to, data.bounce]),
     }],
   };
 }
@@ -500,11 +506,13 @@ async function findMatchingEmail(
 ): Promise<EmailRow | null> {
   // Only match emails actually delivered through this provider (SEC-01).
   // New sends record delivered_provider_id; fall back to provider_id / provider_used for pre-0010 rows.
+  // provider_used is only a name, so it counts only while no other entry has the same name and type.
   const expectedProviderUsed = `${provider.name} (${provider.type})`;
   const providerScopeSql = `(
     delivered_provider_id = ?2
     OR (delivered_provider_id IS NULL AND provider_id = ?2 AND provider_used IS NOT NULL)
-    OR (delivered_provider_id IS NULL AND provider_id IS NULL AND provider_used = ?3)
+    OR (delivered_provider_id IS NULL AND provider_id IS NULL AND provider_used = ?3
+        AND (SELECT COUNT(*) FROM providers WHERE name || ' (' || type || ')' = ?3) = 1)
   )`;
 
   if (ev.providerMessageId) {
@@ -537,6 +545,45 @@ async function findMatchingEmail(
   }
 
   return null;
+}
+
+type EventEntry = Pick<ProviderRecord, 'id' | 'name' | 'type' | 'from_email' | 'events_from_provider_id'>;
+
+/**
+ * Find an email delivered through another Resend entry that an administrator linked to the
+ * signing entry (events_from_provider_id), so one Resend webhook can serve several entries.
+ *
+ * Deliberately narrower than findMatchingEmail:
+ * - only Resend's own message id matches. unsent_email_id is a small sequential number, and the
+ *   pre-0010 fallbacks do not prove which entry sent the email;
+ * - one hop: only entries that name the signer directly, never a link of a link;
+ * - Resend only: its signature covers the whole body, and its webhooks belong to the account.
+ */
+async function findLinkedEmail(
+  db: D1Database,
+  signer: ProviderRecord,
+  ev: NormalizedProviderEvent
+): Promise<{ email: EmailRow; entry: EventEntry } | null> {
+  if (signer.type !== 'resend' || !ev.providerMessageId) return null;
+  const row = await db.prepare(
+    `SELECT e.*, p.id AS entry_id, p.name AS entry_name, p.from_email AS entry_from_email
+     FROM emails e JOIN providers p ON p.id = e.delivered_provider_id
+     WHERE e.provider_message_id = ?1
+       AND p.events_from_provider_id = ?2 AND p.type = 'resend' AND p.is_active = 1
+     LIMIT 1`
+  )
+    .bind(ev.providerMessageId, signer.id)
+    .first<EmailRow & { entry_id: string; entry_name: string; entry_from_email: string }>();
+  return row && {
+    email: row,
+    entry: {
+      id: row.entry_id,
+      name: row.entry_name,
+      type: 'resend',
+      from_email: row.entry_from_email,
+      events_from_provider_id: signer.id,
+    },
+  };
 }
 
 /**
@@ -650,15 +697,22 @@ export async function handleProviderEventsRoute(
   let enqueuedTotal = 0;
 
   for (const ev of parsed.events) {
-    const email = await findMatchingEmail(env.DB, provider, ev);
-    if (!email) continue;
+    // `entry` is the one that delivered the email; it is recorded and reported whichever webhook signed.
+    const own = await findMatchingEmail(env.DB, provider, ev);
+    const match = own ? { email: own, entry: provider } : await findLinkedEmail(env.DB, provider, ev);
+    if (!match) continue;
+    const { email, entry } = match;
+
+    // A linked entry can get one event through two webhooks, each with its own svix-id, so its
+    // events are also deduplicated by content. Unlinked entries keep deduplicating by id only.
+    const contentKey = entry.events_from_provider_id && ev.content ? await sha256Hex(ev.content) : null;
 
     const insertRes = await env.DB.prepare(`
       INSERT OR IGNORE INTO email_events (
         email_id, type, recipient, reason, provider_event,
-        occurred_at, received_at, provider_id, raw_json, provider_event_id
+        occurred_at, received_at, provider_id, raw_json, provider_event_id, content_key
       )
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
     `).bind(
       email.id,
       ev.type,
@@ -667,12 +721,14 @@ export async function handleProviderEventsRoute(
       ev.providerEvent,
       ev.occurredAt,
       now,
-      provider.id,
+      entry.id,
       ev.rawJson,
-      ev.providerEventId
+      ev.providerEventId,
+      contentKey
     ).run();
 
     // Replay / duplicate delivery: return 200 without storing or forwarding again (SEC-03).
+    // Both unique indexes are enforced by the insert itself, so simultaneous deliveries are safe.
     if ((insertRes.meta?.changes ?? 0) === 0) continue;
 
     const webhookType = `email.${ev.type}` as WebhookEventType;
@@ -703,8 +759,8 @@ export async function handleProviderEventsRoute(
       email,
       status: email.status,
       attempts: Math.max(1, email.attempts || 0),
-      fromEmail: email.from_email || provider.from_email,
-      provider: { id: provider.id, name: provider.name, type: provider.type },
+      fromEmail: email.from_email || entry.from_email,
+      provider: { id: entry.id, name: entry.name, type: entry.type },
       providerMessageId: email.provider_message_id || ev.providerMessageId,
       error: email.error ?? null,
       event: eventDetail,

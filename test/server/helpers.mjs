@@ -1,5 +1,8 @@
+import { execFile } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 export function getEnv() {
   const baseUrl = process.env.UNSENT_E2E_BASE_URL;
@@ -180,4 +183,16 @@ export async function setFakeProviderControl(opts) {
     throw new Error(`setFakeProviderControl failed (${res.status}): ${await res.text()}`);
   }
   return res.json();
+}
+
+/** Run SQL on the test worker's local D1 database, for states the API cannot create (such as pre-migration rows). */
+export async function localD1(sql) {
+  const dir = process.env.UNSENT_E2E_DIR;
+  if (!dir) throw new Error('UNSENT_E2E_DIR is not set; start the worker with scripts/e2e-server.sh');
+  const { stdout } = await promisify(execFile)(
+    join(dir, 'server', 'node_modules', '.bin', 'wrangler'),
+    ['d1', 'execute', 'reportary-email-db', '--local', '--persist-to', join(dir, 'state'), '--json', '--command', sql],
+    { cwd: join(dir, 'server') }
+  );
+  return JSON.parse(stdout).at(-1).results;
 }

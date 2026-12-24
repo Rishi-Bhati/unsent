@@ -2963,6 +2963,11 @@ export function renderDashboard(): string {
               <label>Signing secret <span class="set-pill" id="pf-ev-set-webhook_secret"></span></label>
               <input class="mono" type="password" id="pf-ev-webhook_secret" placeholder="whsec_…" autocomplete="new-password" spellcheck="false">
             </div>
+            <div class="form-control" data-ev="resend">
+              <label>Also accept events from</label>
+              <select id="pf-ev-from"></select>
+              <div class="field-hint">For providers of the same Resend account. Pick the one whose webhook is set up in Resend; it then also reports events for emails sent through this provider, so this one needs no webhook of its own.</div>
+            </div>
             <div class="form-control" data-ev="sendgrid">
               <label>Verification public key <span class="set-pill" id="pf-ev-set-webhook_public_key"></span></label>
               <input class="mono" type="password" id="pf-ev-webhook_public_key" placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" autocomplete="new-password" spellcheck="false">
@@ -4161,6 +4166,7 @@ async function saveProv(ev) {
     daily_limit: parseInt(document.getElementById('pf-limit').value, 10) || 0,
     credentials: creds,
   };
+  if (type === 'resend') payload.events_from_provider_id = document.getElementById('pf-ev-from').value || null;
   if (!isEdit) payload.id = document.getElementById('pf-id').value.trim();
 
   try {
@@ -6415,7 +6421,7 @@ function renderApiReference() {
       ].join(NL)) + '</code></pre></div>' +
       '<p class="docs-sub">Headers: <code>Unsent-Webhook-Id</code> (same on every retry), <code>Unsent-Webhook-Timestamp</code> (Unix seconds) and <code>Unsent-Signature: v1=&lt;hex&gt;</code>, the HMAC-SHA256 of <code>id + "." + timestamp + "." + rawBody</code> with the full secret as key. During a rotation two signatures are sent, separated by a space; accept any match. Reject timestamps more than 300 s off and de-duplicate on the id.</p>' +
       '<div class="code-panel"><div class="code-panel-header"><span>verify.js (Node.js)</span><div class="code-panel-actions"><button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div></div><pre><code>' + esc(WEBHOOK_VERIFY_SNIPPET) + '</code></pre></div>' +
-      '<p class="docs-sub">Provider events: point the event webhook of each provider at <code>' + esc(window.location.origin) + '/api/provider-events/&lt;provider_id&gt;</code> and store its verification secret in the provider settings. Unsent then records bounces, complaints and deliveries on the email and forwards them to your endpoints.</p>' +
+      '<p class="docs-sub">Provider events: point the event webhook of each provider at <code>' + esc(window.location.origin) + '/api/provider-events/&lt;provider_id&gt;</code> and store its verification secret in the provider settings. Unsent then records bounces, complaints and deliveries on the email and forwards them to your endpoints. Resend providers of one account can share a webhook: set <b>Also accept events from</b> on the others.</p>' +
     '</section>';
 }
 
@@ -7232,6 +7238,15 @@ function resetProviderEventFields(creds, providerId) {
     }
     if (pill) pill.textContent = isSet ? '● Set' : '';
   });
+  const linked = providerId ? (provsCache.find(p => p.id === providerId) || {}).events_from_provider_id : '';
+  const from = document.getElementById('pf-ev-from');
+  from.innerHTML = '<option value="">No other provider (own webhook only)</option>'
+    + provsCache.filter(p => p.type === 'resend' && p.id !== providerId).map(p =>
+        '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')' + (p.is_active ? '' : ' [Disabled]') + '</option>'
+      ).join('');
+  from.value = linked || '';
+  initCustomSelect('pf-ev-from');
+  syncCustomSelect('pf-ev-from');
   const urlGroup = document.getElementById('pf-ev-url-group');
   const pending = document.getElementById('pf-ev-url-pending');
   if (providerId) {

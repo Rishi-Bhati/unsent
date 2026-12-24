@@ -57,6 +57,8 @@ export interface ProviderRecord {
   daily_sent_count: number;
   last_reset_date: string;
   is_active: number;
+  /** Resend only: also accept events signed by this other entry's webhook (migration 0011). */
+  events_from_provider_id?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -200,6 +202,7 @@ export async function sanitizeProvider(p: ProviderRecord, keys: CredentialKeys):
     daily_remaining: p.daily_limit > 0 ? Math.max(0, p.daily_limit - p.daily_sent_count) : null,
     last_reset_date: p.last_reset_date,
     is_active: p.is_active === 1,
+    events_from_provider_id: p.events_from_provider_id ?? null,
     created_at: p.created_at,
     updated_at: p.updated_at,
     credentials: maskedCreds,

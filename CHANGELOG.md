@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, and `0010_security_hardening.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
+- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, and `0011_shared_resend_webhook.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
 - Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
 - Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
 - If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **U4 (signed status webhooks and inbound provider events)**:
   - Admin webhook management (`/api/webhooks`, `/api/webhooks/{id}`, `/rotate-secret`, `/test`, `/deliveries`), HMAC-SHA256 signed deliveries (`Unsent-Webhook-Id`, `Unsent-Webhook-Timestamp`, `Unsent-Signature: v1=...`), 24-hour secret rotation overlap, and outbox retries (7 attempts up to 12 h) for `email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`, and `webhook.test`.
   - Inbound `POST /api/provider-events/{provider_id}` for Resend, SendGrid, Mailgun, and Postmark bounces, spam complaints, and deliveries (stored in `email_events`, exposed on `GET /api/emails/{id}` as `events`, and forwarded to matching webhooks). Emails also record `provider_message_id`.
+- **Shared Resend webhook**: Resend providers that use the same Resend account can share one webhook. Set `events_from_provider_id` on a provider (dashboard: **Also accept events from**, or `POST`/`PUT /api/providers`, admin session only) to the provider whose webhook is set up in Resend; events for emails sent through the linked provider are then recorded and forwarded as if its own webhook had received them. Links are explicit, one-way and one step deep, and match on Resend's message ID only. An event that arrives through both webhooks is stored and forwarded once, even with different `svix-id` values. Existing URLs, secrets and unlinked providers work as before. Adds migration `0011_shared_resend_webhook.sql`.
 - **U5 (`metadata`)**: `POST /api/send` accepts optional `metadata` (up to 20 keys, string values up to 256 chars, up to 4096 bytes JSON; `400 invalid_metadata` otherwise). Returned on email objects and webhook payloads, and filterable via `GET /api/emails?metadata.<key>=<value>` (exact, case-sensitive match; up to 5 filters ANDed).
 - **U6 (multiple API keys)**: admin-only `/api/api-keys*` endpoints to create, update, and revoke managed API keys (`unk_...` + `uns_...`) with `label` and optional `allowed_from` sender restrictions (`403 sender_not_allowed`). Managed keys sign requests with their own `secret`, see only their own emails on `GET /api/emails*`, and get `403 forbidden` on admin endpoints; emails record `api_key_id`.
 - Migrations `0007_send_options.sql`, `0008_api_keys.sql`, and `0009_webhooks.sql`.
@@ -62,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Inbound events no longer match an email from before migration `0010` by provider name when two providers have the same name and type, because the name does not show which of them sent it. Emails sent since then are not affected.
 - Passing an unknown, inactive, or revoked `X-API-Key` on `GET` endpoints now returns `401` with `code: "invalid_api_key"` (requests with no credentials still return `401 unauthorized`).
 - Idempotency keys are scoped per API key owner (`COALESCE(api_key_id, 'root')`): two different API keys using the same `idempotency_key` queue independent emails with no cross-key `409` or oracle, while same-key replays and conflicts keep their existing behavior. Optional send fields (`reply_to`, `headers`, `priority`, `metadata`) are included in the idempotency fingerprint only when present.
 - `GET /api/senders` lists the `SMTP_*` fallback sender only when no D1 provider is active (once a D1 provider is active, the environment SMTP account is only a silent failover path).
