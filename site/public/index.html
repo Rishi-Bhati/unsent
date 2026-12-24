@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unsent: a self-hosted email API on Cloudflare Workers</title>
+<meta name="description" content="Unsent is an open-source email API you deploy to your own Cloudflare account. Queue mail from any app, deliver it through SMTP, Resend, SendGrid, Mailgun or Postmark, and fail over when a provider goes down.">
+<meta property="og:title" content="Unsent: a self-hosted email API on Cloudflare Workers">
+<meta property="og:description" content="Queue mail from any app and deliver it through your own providers, with failover, signed requests and webhooks. Runs on Cloudflare's free tier. MIT licensed.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0e12" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232347d6'/%3E%3Cpath d='M7 11l9 6.5 9-6.5M7 10.5h18v12H7z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="/assets/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Bricolage Grotesque"; src: url("/assets/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/assets/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  --paper: #f3f4f6;
+  --surface: #ffffff;
+  --ink: #0e1116;
+  --ink-2: #3a404b;
+  --muted: #5f6672;
+  --line: #dfe2e8;
+  --line-2: #c9ced8;
+  --post: #2347d6;
+  --post-wash: rgb(35 71 214 / 0.08);
+  --amber: #b66a00;
+  --amber-wash: rgb(182 106 0 / 0.1);
+  --green: #0f7a55;
+  --green-wash: rgb(15 122 85 / 0.1);
+  --red: #c0392b;
+  --console: #0f1218;
+  --console-2: #161a22;
+  --console-line: #252b36;
+  --console-ink: #e6e9ef;
+  --console-muted: #8a93a3;
+  --font: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0c0e12;
+    --surface: #13161c;
+    --ink: #eceef2;
+    --ink-2: #c3c8d1;
+    --muted: #8d95a3;
+    --line: #20242d;
+    --line-2: #2f3541;
+    --post: #7d96ff;
+    --post-wash: rgb(125 150 255 / 0.12);
+    --amber: #f0a73a;
+    --amber-wash: rgb(240 167 58 / 0.12);
+    --green: #3ccf96;
+    --green-wash: rgb(60 207 150 / 0.12);
+    --red: #ff7b6b;
+    --console: #07080b;
+    --console-2: #0f1117;
+    --console-line: #1c2029;
+    color-scheme: dark;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font); font-size: 17.5px; line-height: 1.6; font-variation-settings: "opsz" 14; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--post); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+a:hover { color: var(--post); }
+:focus-visible { outline: 2px solid var(--post); outline-offset: 3px; border-radius: 4px; }
+code { font-family: var(--mono); font-size: 0.85em; }
+p code, li code, td code { padding: 1px 5px; border-radius: 4px; background: var(--post-wash); }
+.wrap { max-width: 1160px; margin: 0 auto; padding: 0 32px; }
+.skip { position: absolute; left: 16px; top: -60px; padding: 8px 14px; background: var(--ink); color: var(--paper); border-radius: 6px; z-index: 20; }
+.skip:focus { top: 12px; }
+h1, h2, h3 { margin: 0; font-weight: 600; color: var(--ink); }
+h2 { font-size: clamp(30px, 3.8vw, 46px); line-height: 1.05; letter-spacing: -0.03em; max-width: 20ch; font-variation-settings: "opsz" 96; }
+h3 { font-size: 20px; line-height: 1.3; letter-spacing: -0.01em; }
+.lede { font-size: 19px; line-height: 1.55; color: var(--ink-2); max-width: 58ch; margin: 18px 0 0; }
+
+/* Header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px 0; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 700; letter-spacing: -0.03em; text-decoration: none; color: var(--ink); }
+.logo svg { width: 28px; height: 28px; }
+.logo:hover { color: var(--ink); }
+.nav { display: flex; align-items: center; gap: 24px; font-size: 15.5px; }
+.nav a { text-decoration: none; color: var(--ink-2); }
+.nav a:hover { color: var(--post); }
+.nav .gh { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: var(--paper); }
+.nav .gh:hover { background: var(--post); color: #fff; }
+.nav .gh svg { width: 16px; height: 16px; }
+
+/* Hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr); gap: 56px; align-items: center; padding: 56px 0 40px; }
+.hero h1 { font-size: clamp(42px, 5.8vw, 76px); line-height: 0.98; letter-spacing: -0.045em; font-weight: 650; font-variation-settings: "opsz" 96; max-width: 12ch; }
+.hero .lede { margin-top: 24px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.btn { display: inline-flex; align-items: center; padding: 13px 20px; border-radius: 10px; font-size: 16px; font-weight: 600; text-decoration: none; border: 1px solid transparent; transition: background-color .15s, color .15s, border-color .15s; }
+.btn.primary { background: var(--post); color: #fff; }
+.btn.primary:hover { background: var(--ink); color: var(--paper); }
+.btn.quiet { border-color: var(--line-2); background: var(--surface); color: var(--ink); }
+.btn.quiet:hover { border-color: var(--post); color: var(--post); }
+.fine { margin-top: 20px; font-size: 14.5px; color: var(--muted); }
+
+/* The delivery log: the one moving thing on the page */
+.log { background: var(--console); color: var(--console-ink); border-radius: 16px; padding: 0; overflow: hidden; box-shadow: 0 40px 80px -40px rgb(14 17 22 / 0.55); font-family: var(--mono); font-size: 13.5px; }
+.log-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--console-line); color: var(--console-muted); font-size: 12.5px; }
+.log-head b { color: var(--console-ink); font-weight: 500; }
+.log ol { list-style: none; margin: 0; padding: 14px 20px 18px; display: grid; gap: 2px; }
+.log li { display: grid; grid-template-columns: 62px 96px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--console-line); }
+.log li:last-child { border-bottom: 0; }
+.log .t { color: var(--console-muted); }
+.log .st { font-weight: 600; }
+.log .q { color: #9db0ff; } .log .w { color: #f0a73a; } .log .ok { color: #3ccf96; } .log .x { color: #ff7b6b; }
+.log .msg { color: #c9ced8; overflow-wrap: anywhere; }
+.log.play li { opacity: 0; transform: translateY(4px); animation: line .35s ease-out forwards; }
+.log.play li:nth-child(1) { animation-delay: .2s; } .log.play li:nth-child(2) { animation-delay: .8s; } .log.play li:nth-child(3) { animation-delay: 1.5s; }
+.log.play li:nth-child(4) { animation-delay: 2.1s; } .log.play li:nth-child(5) { animation-delay: 2.8s; } .log.play li:nth-child(6) { animation-delay: 3.4s; }
+@keyframes line { to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .log.play li { animation: none; opacity: 1; transform: none; } }
+.log-foot { padding: 12px 20px 16px; border-top: 1px solid var(--console-line); color: var(--console-muted); font-family: var(--font); font-size: 14px; }
+
+/* Sections */
+section.block { padding-top: 112px; }
+.two { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 64px; align-items: start; }
+
+/* Providers / routing */
+.route { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.route li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.route li:last-child { border-bottom: 0; }
+.route .n { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.route .name { font-weight: 600; }
+.route .name small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
+.tag { font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.tag.ok { background: var(--green-wash); color: var(--green); }
+.tag.w { background: var(--amber-wash); color: var(--amber); }
+.tag.p { background: var(--post-wash); color: var(--post); }
+.route-note { margin-top: 14px; font-size: 14.5px; color: var(--muted); }
+.points { list-style: none; margin: 28px 0 0; padding: 0; display: grid; gap: 16px; }
+.points li { padding-left: 22px; position: relative; color: var(--ink-2); max-width: 54ch; }
+.points li::before { content: ""; position: absolute; left: 0; top: 11px; width: 8px; height: 8px; border-radius: 2px; background: var(--post); }
+.points strong { color: var(--ink); font-weight: 600; }
+
+/* Feature grid: uneven on purpose, biggest idea first */
+.features { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-top: 44px; }
+.feat { grid-column: span 2; padding: 26px 26px 28px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.feat.wide { grid-column: span 3; }
+.feat p { margin: 10px 0 0; color: var(--ink-2); font-size: 16.5px; }
+.feat .k { font-family: var(--mono); font-size: 12.5px; color: var(--post); margin-top: 14px; display: block; }
+
+/* SDK tabs */
+.tabs { margin-top: 40px; border-radius: 14px; overflow: hidden; background: var(--console); border: 1px solid var(--console-line); }
+.tablist { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--console-line); overflow-x: auto; scrollbar-width: none; background: var(--console-2); }
+.tablist::-webkit-scrollbar { display: none; }
+.tab { flex-shrink: 0; appearance: none; border: 0; background: none; color: var(--console-muted); font: 600 14.5px/1.2 var(--font); padding: 10px 15px; border-radius: 8px; cursor: pointer; }
+.tab:hover { color: var(--console-ink); }
+.tab[aria-selected="true"] { background: #232a38; color: #fff; }
+.panel { position: relative; padding: 20px 22px 22px; color: var(--console-ink); }
+.panel[hidden] { display: none; }
+.panel .inst { font-family: var(--mono); font-size: 13px; color: var(--console-muted); margin: 0 0 14px; }
+.panel .inst b { color: #9db0ff; font-weight: 500; }
+pre { margin: 0; overflow-x: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.7; color: #dfe3ea; }
+pre .k { color: #9db0ff; } pre .s { color: #8fdcb5; } pre .c { color: #6b7383; }
+.copy { position: absolute; right: 14px; top: 14px; appearance: none; border: 1px solid #2c3442; background: #141922; color: var(--console-muted); font: 600 12.5px/1 var(--font); padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+.copy:hover { color: #fff; border-color: #44506a; }
+.env { margin-top: 16px; font-size: 15px; color: var(--muted); max-width: 70ch; }
+
+/* Numbers band */
+.free { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 40px; border-top: 2px solid var(--ink); }
+.free div { padding: 22px 24px 4px 0; }
+.free div + div { padding-left: 24px; border-left: 1px solid var(--line); }
+.free strong { display: block; font-size: clamp(34px, 4vw, 52px); font-weight: 600; letter-spacing: -0.04em; line-height: 1; font-variation-settings: "opsz" 96; }
+.free span { display: block; margin-top: 8px; color: var(--ink-2); font-size: 15.5px; }
+
+/* Install */
+.steps { list-style: none; counter-reset: s; margin: 40px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.steps li { counter-increment: s; padding: 24px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.steps li::before { content: counter(s); display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--post); color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 14px; }
+.steps p { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; }
+.term { position: relative; margin-top: 18px; border-radius: 12px; background: var(--console); padding: 16px 18px; }
+.term pre { padding-right: 70px; }
+.agent { margin-top: 18px; font-size: 15.5px; color: var(--ink-2); max-width: 75ch; }
+
+/* Security */
+.sec-list { list-style: none; margin: 36px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.sec-list li { padding: 18px 0; border-top: 1px solid var(--line); }
+.sec-list p { margin: 6px 0 0; color: var(--ink-2); font-size: 16px; }
+
+/* Bydel note + closing */
+.pair { margin-top: 112px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px; align-items: center; padding: 30px 32px; border-radius: 16px; border: 1px solid var(--line-2); background: var(--surface); }
+.pair p { margin: 8px 0 0; color: var(--ink-2); max-width: 62ch; }
+.closing { padding: 112px 0 72px; }
+.foot { border-top: 1px solid var(--line); padding: 26px 0 40px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; font-size: 14px; color: var(--muted); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 20px; }
+.foot a { text-decoration: none; color: var(--ink-2); }
+.foot a:hover { color: var(--post); }
+
+@media (max-width: 980px) {
+  .hero, .two { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feat, .feat.wide { grid-column: span 1; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  body { font-size: 16.5px; }
+  .wrap { padding: 0 16px; }
+  .nav a:not(.gh) { display: none; }
+  .hero { padding-top: 28px; }
+  .log li { grid-template-columns: 54px minmax(0, 1fr); }
+  .log li .msg { grid-column: 1 / -1; }
+  .log ol, .log-head, .log-foot { padding-left: 14px; padding-right: 14px; }
+  section.block { padding-top: 80px; }
+  .features, .sec-list { grid-template-columns: minmax(0, 1fr); }
+  .free { grid-template-columns: minmax(0, 1fr); }
+  .free div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+  .route li { grid-template-columns: 28px minmax(0, 1fr); }
+  .route li .tag { grid-column: 2; justify-self: start; }
+  .pair { grid-template-columns: minmax(0, 1fr); padding: 24px 20px; }
+  .panel { padding: 16px 14px 18px; }
+  .panel .copy { display: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+  <header class="top">
+    <a class="logo" href="/" aria-label="Unsent home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--post)"/><path d="M7 11l9 6.5 9-6.5M7 10.5h18v12H7z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>unsent</a>
+    <nav class="nav" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#sdks">SDKs</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/Rishi-Bhati/unsent"><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    </nav>
+  </header>
+</div>
+
+<main id="main">
+<div class="wrap">
+  <section class="hero" aria-labelledby="hero-title">
+    <div>
+      <h1 id="hero-title">Your own email API, on your own Cloudflare.</h1>
+      <p class="lede">Unsent takes email from your apps, queues it in D1 and delivers it through the providers you already have. When one fails or hits its daily limit, the next one takes over.</p>
+      <div class="actions">
+        <a class="btn primary" href="#install">Install in one command</a>
+        <a class="btn quiet" href="https://github.com/Rishi-Bhati/unsent#readme">Read the docs</a>
+      </div>
+      <p class="fine">Open source under the MIT licence. Fits in Cloudflare's free tier.</p>
+    </div>
+
+    <figure class="log" id="log" aria-label="Example delivery log for one email" style="margin:0">
+      <div class="log-head"><span><b>email_7f3c</b> to sam@example.com</span><span>Welcome to Acme</span></div>
+      <ol>
+        <li><span class="t">09:14:02</span><span class="st q">queued</span><span class="msg">POST /api/send, signed, idempotency key order-1042</span></li>
+        <li><span class="t">09:14:03</span><span class="st q">sending</span><span class="msg">priority 1: Resend</span></li>
+        <li><span class="t">09:14:03</span><span class="st w">skipped</span><span class="msg">Resend reached its daily limit (100/100)</span></li>
+        <li><span class="t">09:14:03</span><span class="st q">failover</span><span class="msg">priority 2: Postmark</span></li>
+        <li><span class="t">09:14:04</span><span class="st ok">sent</span><span class="msg">accepted by Postmark, message id 3f1a…</span></li>
+        <li><span class="t">09:14:09</span><span class="st ok">delivered</span><span class="msg">event from Postmark, webhook email.delivered sent to your app</span></li>
+      </ol>
+      <figcaption class="log-foot">Every attempt is logged, and you see it in the dashboard.</figcaption>
+    </figure>
+  </section>
+
+  <section class="block" id="how" aria-labelledby="how-title">
+    <div class="two">
+      <div>
+        <h2 id="how-title">Put your providers in order. Unsent works down the list.</h2>
+        <p class="lede">Connect as many accounts as you like, each with its own sender addresses and daily limit. Mail goes to the first provider that can take it.</p>
+        <ul class="points">
+          <li><strong>Failover.</strong> A provider that errors or is out of quota is skipped, and the next one is tried right away.</li>
+          <li><strong>Sender rules.</strong> Mail from an address only goes through providers set up for that address, so nothing leaves from the wrong domain.</li>
+          <li><strong>Direct only.</strong> Keep a provider out of the rotation and use it only when a request names it.</li>
+        </ul>
+      </div>
+      <div>
+        <ol class="route" aria-label="Example provider order">
+          <li><span class="n">1</span><span class="name">Resend<small>hello@acme.example, 100 a day</small></span><span class="tag w">At limit</span></li>
+          <li><span class="n">2</span><span class="name">Postmark<small>hello@acme.example, 1,000 a day</small></span><span class="tag ok">Sending</span></li>
+          <li><span class="n">3</span><span class="name">Amazon SES via SMTP<small>any address on acme.example</small></span><span class="tag p">Standby</span></li>
+          <li><span class="n">—</span><span class="name">Mailgun<small>receipts@acme.example</small></span><span class="tag p">Direct only</span></li>
+        </ol>
+        <p class="route-note">Supported: SMTP, Resend, SendGrid, Mailgun and Postmark, plus an SMTP fallback from environment settings.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" aria-labelledby="feat-title">
+    <h2 id="feat-title">Built not to lose or double-send mail.</h2>
+    <div class="features">
+      <div class="feat wide"><h3>A real queue</h3><p>Requests return in milliseconds. A cron worker sends in the background with atomic locks, so a message is never sent twice or left stuck.</p><code class="k">202 Accepted, id: email_7f3c</code></div>
+      <div class="feat wide"><h3>Safe retries</h3><p>Send the same idempotency key twice and you get the first message back, not a second email.</p><code class="k">Idempotent-Replayed: true</code></div>
+      <div class="feat"><h3>One key per app</h3><p>Give each app its own API key, limited to the sender addresses it may use. Each key sees only its own mail.</p></div>
+      <div class="feat"><h3>Signed webhooks</h3><p>Get sent, failed, bounced, complained and delivered events at your own endpoint, signed so you can verify them.</p></div>
+      <div class="feat"><h3>Provider events</h3><p>Bounces and complaints from Resend, SendGrid, Mailgun and Postmark come back in, checked against each provider's signature.</p></div>
+      <div class="feat"><h3>Attachments</h3><p>PDFs, images and files, with type and size checks on both the client and the server.</p></div>
+      <div class="feat"><h3>Priority and metadata</h3><p>Let password resets jump the queue, and tag mail with your own fields to filter the log later.</p></div>
+      <div class="feat"><h3>Dashboard</h3><p>Queue health, delivery logs with every attempt, providers, keys and webhooks, behind its own login.</p></div>
+    </div>
+  </section>
+
+  <section class="block" id="sdks" aria-labelledby="sdk-title">
+    <h2 id="sdk-title">Send from whatever your app is written in.</h2>
+    <p class="lede">The SDKs sign each request, add nonces and idempotency keys, retry when it's safe and encode attachments. They behave the same in every language.</p>
+    <div class="tabs">
+      <div class="tablist" role="tablist" aria-label="SDK examples">
+        <button class="tab" role="tab" id="t-js" aria-controls="p-js" aria-selected="true">JavaScript</button>
+        <button class="tab" role="tab" id="t-py" aria-controls="p-py" aria-selected="false" tabindex="-1">Python</button>
+        <button class="tab" role="tab" id="t-go" aria-controls="p-go" aria-selected="false" tabindex="-1">Go</button>
+        <button class="tab" role="tab" id="t-rb" aria-controls="p-rb" aria-selected="false" tabindex="-1">Ruby</button>
+        <button class="tab" role="tab" id="t-rs" aria-controls="p-rs" aria-selected="false" tabindex="-1">Rust</button>
+      </div>
+      <div class="panel" role="tabpanel" id="p-js" aria-labelledby="t-js" tabindex="0">
+        <p class="inst"><b>npm install unsent-sdk</b> for Node, Bun, Deno, Workers and Next.js</p>
+<pre><code><span class="k">import</span> { Unsent } <span class="k">from</span> <span class="s">'unsent-sdk'</span>;
+
+<span class="k">const</span> unsent = <span class="k">new</span> Unsent(); <span class="c">// reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET</span>
+<span class="k">await</span> unsent.send({ to: <span class="s">'sam@example.com'</span>, subject: <span class="s">'Welcome'</span>, html: <span class="s">'&lt;p&gt;Hello!&lt;/p&gt;'</span> });</code></pre>
+        <button class="copy" type="button">Copy</button>
+      </div>
+      <div class="panel" role="tabpanel" id="p-py" aria-labelledby="t-py" tabindex="0" hidden>
+        <p class="inst"><b>pip install unsent-sdk</b> with sync and asyncio clients, a Django email backend and FastAPI helpers</p>
+<pre><code><span class="k">from</span> unsent <span class="k">import</span> Unsent
+
+unsent = Unsent()  <span class="c"># reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET</span>
+unsent.send(to=<span class="s">"sam@example.com"</span>, subject=<span class="s">"Welcome"</span>, html=<span class="s">"&lt;p&gt;Hello!&lt;/p&gt;"</span>)</code></pre>
+        <button class="copy" type="button">Copy</button>
+      </div>
+      <div class="panel" role="tabpanel" id="p-go" aria-labelledby="t-go" tabindex="0" hidden>
+        <p class="inst"><b>go get github.com/Rishi-Bhati/unsent/sdk-go@main</b>, standard library only</p>
+<pre><code>client, _ := unsent.NewFromEnv()
+client.Send(ctx, unsent.SendParams{To: []<span class="k">string</span>{<span class="s">"sam@example.com"</span>}, Subject: <span class="s">"Welcome"</span>, HTML: <span class="s">"&lt;p&gt;Hello!&lt;/p&gt;"</span>})</code></pre>
+        <button class="copy" type="button">Copy</button>
+      </div>
+      <div class="panel" role="tabpanel" id="p-rb" aria-labelledby="t-rb" tabindex="0" hidden>
+        <p class="inst">Install from GitHub with your Gemfile. Includes an ActionMailer delivery method for Rails.</p>
+<pre><code>client = <span class="k">Unsent::Client</span>.new   <span class="c"># reads UNSENT_BASE_URL, UNSENT_API_KEY, UNSENT_API_SECRET</span>
+client.send_email(to: <span class="s">'sam@example.com'</span>, subject: <span class="s">'Welcome'</span>, html: <span class="s">'&lt;p&gt;Hello!&lt;/p&gt;'</span>)</code></pre>
+        <button class="copy" type="button">Copy</button>
+      </div>
+      <div class="panel" role="tabpanel" id="p-rs" aria-labelledby="t-rs" tabindex="0" hidden>
+        <p class="inst"><b>cargo add unsent-sdk --git https://github.com/Rishi-Bhati/unsent</b>, async on tokio</p>
+<pre><code><span class="k">let</span> client = unsent::Unsent::from_env()?;
+client.emails().send(
+    unsent::SendEmail::builder().to(<span class="s">"sam@example.com"</span>).subject(<span class="s">"Welcome"</span>).html(<span class="s">"&lt;p&gt;Hello!&lt;/p&gt;"</span>),
+).<span class="k">await</span>?;</code></pre>
+        <button class="copy" type="button">Copy</button>
+      </div>
+    </div>
+    <p class="env">Not using an SDK? It's one signed HTTP request to <code>POST /api/send</code>. The README documents the signature.</p>
+  </section>
+
+  <section class="block" aria-labelledby="free-title">
+    <h2 id="free-title">Costs nothing until you're big.</h2>
+    <p class="lede">Unsent runs inside Cloudflare's free plan. You pay only your email providers, at their prices.</p>
+    <div class="free">
+      <div><strong>100,000</strong><span>Worker requests a day</span></div>
+      <div><strong>100,000</strong><span>D1 writes a day</span></div>
+      <div><strong>5 million</strong><span>D1 reads a day</span></div>
+    </div>
+  </section>
+
+  <section class="block" id="install" aria-labelledby="inst-title">
+    <h2 id="inst-title">Install it in a few minutes.</h2>
+    <p class="lede">You need Node.js 18 or later and a Cloudflare account. The installer creates the database, generates your secrets and deploys.</p>
+    <div class="term"><pre><code>curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash</code></pre><button class="copy" type="button">Copy</button></div>
+    <ol class="steps">
+      <li><h3>Run the installer</h3><p>Pick a Worker name, an optional custom domain and a dashboard username. Secrets are saved to <code>.env</code> and never printed.</p></li>
+      <li><h3>Add a provider</h3><p>Sign in to the dashboard, connect SMTP, Resend, SendGrid, Mailgun or Postmark, and send a test email.</p></li>
+      <li><h3>Send from your app</h3><p>Install the SDK, set three environment variables and call <code>send</code>.</p></li>
+    </ol>
+    <p class="agent">Using an AI coding agent? The <a href="https://github.com/Rishi-Bhati/unsent#let-your-ai-agent-set-it-up">README has a setup prompt</a> that deploys Unsent and connects your project without putting secrets in the chat.</p>
+  </section>
+
+  <section class="block" aria-labelledby="sec-title">
+    <h2 id="sec-title">Secure by default.</h2>
+    <ul class="sec-list">
+      <li><h3>Signed requests</h3><p>HMAC-SHA256 over a timestamp, a nonce and the body hash. Replays and stale requests are rejected.</p></li>
+      <li><h3>Encrypted credentials</h3><p>Provider keys, API key secrets and webhook secrets are stored with AES-256-GCM, under a key only the Worker holds.</p></li>
+      <li><h3>No open relays</h3><p>Outbound calls and webhook URLs are checked against private and metadata addresses, and redirects are not followed.</p></li>
+      <li><h3>Clean headers</h3><p>Recipients, subjects and sender names are validated, so nobody can inject extra headers.</p></li>
+    </ul>
+  </section>
+
+  <aside class="pair" aria-labelledby="pair-title">
+    <div>
+      <h3 id="pair-title">Need newsletters and signups too?</h3>
+      <p>Bydel is a self-hosted engine for mailing lists, consent, campaigns and sequences across all your projects. It sends through Unsent out of the box.</p>
+    </div>
+    <a class="btn quiet" href="https://bydel.rishibhati.in">See Bydel</a>
+  </aside>
+
+  <section class="closing" aria-labelledby="end-title">
+    <h2 id="end-title">Stop renting your email pipeline.</h2>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/Rishi-Bhati/unsent">Get Unsent on GitHub</a>
+      <a class="btn quiet" href="https://www.npmjs.com/package/unsent-sdk">unsent-sdk on npm</a>
+    </div>
+  </section>
+</div>
+</main>
+
+<div class="wrap">
+  <footer class="foot">
+    <span>Unsent is free software under the MIT licence.</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/Rishi-Bhati/unsent">GitHub</a>
+      <a href="https://www.npmjs.com/package/unsent-sdk">npm</a>
+      <a href="https://pypi.org/project/unsent-sdk/">PyPI</a>
+      <a href="https://github.com/Rishi-Bhati/unsent/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Rishi-Bhati/unsent/issues">Issues</a>
+    </nav>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const log = document.getElementById("log");
+  if (log && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { log.classList.add("play"); io.disconnect(); }
+    }, { threshold: 0.3 });
+    io.observe(log);
+  }
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const select = (tab, focus) => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+    }
+    if (focus) tab.focus();
+  };
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => select(tab, false));
+    tab.addEventListener("keydown", (e) => {
+      const n = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (n) { e.preventDefault(); select(tabs[(i + n + tabs.length) % tabs.length], true); }
+    });
+  });
+  for (const btn of document.querySelectorAll(".copy")) {
+    btn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(btn.parentElement.querySelector("pre").innerText); btn.textContent = "Copied"; }
+      catch { btn.textContent = "Select and copy"; }
+      setTimeout(() => { btn.textContent = "Copy"; }, 1800);
+    });
+  }
+})();
+</script>
+</body>
+</html>

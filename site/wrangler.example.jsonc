@@ -1,0 +1,15 @@
+// Unsent's product page on Workers static assets. Copy to wrangler.jsonc (gitignored), add your own
+// "routes" (custom domain), and optionally a service binding named UNSENT to your Unsent Worker so
+// /api/* on this host keeps reaching it. Deploy with `npx wrangler deploy` from this folder.
+{
+  "name": "unsent-site",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api", "/api/*"]
+  }
+  // "services": [{ "binding": "UNSENT", "service": "unsent" }]
+}

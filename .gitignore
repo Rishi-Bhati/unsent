@@ -20,3 +20,6 @@ worker-configuration.d.ts
 # Editor / tooling state
 .commandcode/
 .DS_Store
+
+# Product page deploy config (copy from site/wrangler.example.jsonc)
+site/wrangler.jsonc
