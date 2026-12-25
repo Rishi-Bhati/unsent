@@ -93,6 +93,10 @@ describe('Notices for received mail', () => {
     return res.data.inbound_address;
   }
 
+  /** Add a row that the API would refuse, as older code or a race could leave it. */
+  const forceRow = (address, provider, webhook) => localD1(`INSERT INTO inbound_addresses
+    (address, provider_id, webhook_id, created_at, updated_at) VALUES ('${address}', '${provider.id}', '${webhook.id}', 1, 1)`);
+
   /** An entry, a webhook and one listed address. */
   async function setup(extra = {}, local) {
     const [e, w, address] = [await entry(), await hook(), addr(local)];
@@ -266,7 +270,7 @@ describe('Notices for received mail', () => {
     await deliverOk(other, event);
     await deliverOk(linked, event);
     const viaLink = addr();
-    await list(linked, w, viaLink);
+    await forceRow(viaLink, linked, w); // the API refuses this
     await deliverOk(e, received({ to: [viaLink] }));
 
     for (const res of [
@@ -531,6 +535,117 @@ describe('Notices for received mail', () => {
     await notices(w2, 1);
   });
 
+  // ── Daily limit and shared queue ────────────────────────────────────────
+
+  const LIMIT_LINE = 'Received-mail notices dropped: daily limit for this provider reached';
+  const countOf = async (e) =>
+    (await localD1(`SELECT COALESCE(SUM(count), 0) AS n FROM rate_limits WHERE bucket = 'inbound:${e.id}'`))[0].n;
+  const setCount = (e, count) => {
+    const start = Math.floor(Date.now() / DAY) * DAY;
+    return localD1(`INSERT OR REPLACE INTO rate_limits (bucket, window_start, count, expires_at)
+      VALUES ('inbound:${e.id}', ${start}, ${count}, ${start + DAY})`);
+  };
+
+  test('above 500 notices per entry and day the reply stays 200, nothing is stored and one line is logged', async () => {
+    const { e, w, address } = await setup();
+    const [w2, second] = [await hook(), `z${addr()}`];
+    await list(e, w2, second);
+    const other = await setup();
+    await setCount(e, 498);
+    const logBefore = workerLog().length;
+    const logged = () => workerLog().slice(logBefore).split(LIMIT_LINE).length - 1;
+
+    await deliverOk(e, received({ to: [address] })); // 499
+    await deliverOk(e, received({ to: [address, second] })); // 500 for the first webhook, none left for the second
+    await notices(w, 2);
+    await none(w2, 'over the limit');
+    const dropped = received({ to: [address, second] });
+    await Promise.all(Array.from({ length: 8 }, () => deliverOk(e, dropped)));
+    await notices(w, 2);
+    await none(w2, 'over the limit');
+    await until(() => logged() === 1, 'one log line');
+    assert.equal(logged(), 1);
+    const log = workerLog().slice(logBefore);
+    assert.ok(!log.includes(address) && !log.includes(dropped.data.email_id));
+
+    await deliverOk(other.e, received({ to: [other.address] }));
+    await notices(other.w, 1); // the limit is per entry
+    await setCount(e, 0);
+    await deliverOk(e, dropped);
+    await notices(w, 3); // a replay on another day works
+  });
+
+  test('only stored notices count towards the limit, and a failing counter gives a 503', async () => {
+    const { e, w, address } = await setup();
+    await deliverOk(e, received({ to: [addr('other')] }));
+    await deliverOk(e, received({ to: [address], email_id: 'not usable' }));
+    assert.deepEqual(await localD1(`SELECT * FROM rate_limits WHERE bucket = 'inbound:${e.id}'`), [], 'no write without a notice');
+
+    answers.set(w.path, 500);
+    const event = received({ to: [address] });
+    for (let i = 0; i < 3; i++) await deliverOk(e, event);
+    assert.equal(await countOf(e), 1, 'repeats of a waiting notice');
+
+    const trigger = uid('trg');
+    await localD1(`CREATE TRIGGER ${trigger} BEFORE INSERT ON webhook_deliveries WHEN NEW.webhook_id = '${w.id}'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    try {
+      for (let i = 0; i < 2; i++) assert.equal((await deliver(e, received({ to: [address] }))).status, 503);
+    } finally {
+      await localD1(`DROP TRIGGER ${trigger}`);
+    }
+    assert.equal(await countOf(e), 1, 'notices that could not be stored');
+
+    await localD1('ALTER TABLE rate_limits RENAME TO rate_limits_away');
+    try {
+      const res = await deliver(e, received({ to: [address] }));
+      assert.equal(res.status, 503, res.rawText);
+      assert.equal(res.data.code, 'storage_unavailable');
+    } finally {
+      await localD1('ALTER TABLE rate_limits_away RENAME TO rate_limits');
+    }
+    assert.equal((await rowsOf(w)).length, 1);
+  });
+
+  /** Add `count` due rows, the first one due the longest, starting `age` ms ago. */
+  const addDue = (w, type, count, age) => localD1(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+    INSERT INTO webhook_deliveries (webhook_id, event_id, event_type, payload_json, status, attempts, next_attempt_at, created_at, updated_at)
+    SELECT '${w.id}', '${type}-' || i, '${type}', '{"n":' || i || '}', 'pending', 0, ${Date.now() - age} + i, ${Date.now()}, 1 FROM n`);
+  /** Rows left waiting would take the places of the next test. */
+  const clearQueue = () => localD1("DELETE FROM webhook_deliveries WHERE status = 'pending'");
+  const sentTo = (w) => requestsTo(w).map((r) => JSON.parse(r.raw).n);
+  const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+
+  test('a backlog of notices does not delay other events', async () => {
+    await clearQueue();
+    const [failing, healthy] = [await hook(), await hook()];
+    answers.set(failing.path, 500);
+    await addDue(failing, 'email.received', 100, 60_000);
+    await addDue(healthy, 'email.delivered', 1, 1_000);
+    await cron();
+    await until(() => requestsTo(failing).length >= 5, 'first run');
+    await sleep(500);
+    assert.deepEqual(sentTo(healthy), [1], 'delivered in the first run');
+    assert.deepEqual(sentTo(failing), upTo(5), 'at most 5 notices per run, oldest first');
+  });
+
+  test('a due notice still goes out when more than 20 other events are due', async () => {
+    await clearQueue();
+    const [other, w] = [await hook(), await hook()];
+    await addDue(other, 'email.sent', 30, 60_000);
+    await addDue(w, 'email.received', 3, 1_000);
+    await cron();
+    await until(() => requestsTo(w).length >= 1, 'first run');
+    await sleep(500);
+    assert.deepEqual(sentTo(w), [1]);
+    assert.deepEqual(sentTo(other), upTo(19), '20 rows in all, other events in their usual order');
+    await cron();
+    await until(() => requestsTo(w).length >= 3, 'second run');
+    await sleep(500);
+    assert.deepEqual(sentTo(w), upTo(3));
+    assert.deepEqual(sentTo(other), upTo(30));
+  });
+
   // ── Stored payloads and clean-up ────────────────────────────────────────
 
   test('the payload is blanked on delivery, for these notices only, and the deliveries view copes', async () => {
@@ -573,6 +688,31 @@ describe('Notices for received mail', () => {
     await sleep(500);
     assert.deepEqual((await rowsOf(w)).map((r) => r.status), ['delivered']);
     assert.equal(requestsTo(w).length, 1);
+  });
+
+  test('nor does a switched-off webhook or an unreadable secret', async () => {
+    await clearQueue();
+    for (const [change, status] of [["is_active = 0", 'failed'], ["secret_encrypted = 'broken'", 'pending']]) {
+      const [w, control] = [await hook(), await hook()];
+      await localD1(`UPDATE webhooks SET ${change} WHERE id IN ('${w.id}', '${control.id}')`);
+      await addDue(w, 'email.received', 1, 1_000);
+      await addDue(control, 'email.received', 1, 1_000);
+      // Another run finishes the notice right after this run has claimed it.
+      const trigger = uid('trg');
+      await localD1(`CREATE TRIGGER ${trigger} AFTER UPDATE OF next_attempt_at ON webhook_deliveries
+        WHEN NEW.webhook_id = '${w.id}' AND NEW.status = 'pending' AND NEW.attempts = 0
+        BEGIN UPDATE webhook_deliveries SET status = 'delivered', payload_json = '' WHERE id = NEW.id; END`);
+      try {
+        await cron();
+        await until(async () => (await rowsOf(control))[0].last_error, 'failure recorded');
+        assert.equal((await rowsOf(control))[0].status, status);
+        const [row] = await rowsOf(w);
+        assert.equal(row.status, 'delivered', change);
+        assert.equal(row.last_error, null);
+      } finally {
+        await localD1(`DROP TRIGGER ${trigger}`);
+      }
+    }
   });
 
   test('the cron deletes notices older than 7 days in batches, and no other rows', async () => {
@@ -734,6 +874,54 @@ describe('Notices for received mail', () => {
     assert.equal((await inbound('DELETE', `/${row.id}`)).status, 404);
     await deliverOk(e, received({ to: [address] }));
     await none(w, 'deleted row');
+  });
+
+  test('an address cannot be listed under a linked entry, and an entry with addresses cannot be linked', async () => {
+    const [main, w] = [await entry(), await hook()];
+    const linked = await entry({ events_from_provider_id: main.id });
+    const refusedFor = async (res, ...parts) => {
+      assert.equal(res.status, 400, res.rawText);
+      assert.equal(res.data.code, 'validation_error');
+      for (const part of parts) assert.ok(res.data.error.includes(part), res.data.error);
+    };
+    await refusedFor(await inbound('POST', '', { address: addr(), provider_id: linked.id, webhook_id: w.id }), main.id);
+    const row = await list(main, w, addr());
+    await refusedFor(await inbound('PATCH', `/${row.id}`, { provider_id: linked.id }), main.id);
+
+    const [target, marker] = [await entry(), await entry({ is_default: true })];
+    await refusedFor(await updateEntry(main.id, { events_from_provider_id: target.id, is_default: true }), 'Move them', 'delete them');
+    const providers = async () => (await apiRequest('GET', '/api/providers', { token })).data.providers;
+    assert.equal((await providers()).find((p) => p.id === main.id).events_from_provider_id, null);
+    assert.equal((await providers()).find((p) => p.is_default).id, marker.id, 'a refused save changes nothing');
+
+    // An address added while the entry is being linked: the trigger runs between the check and the write.
+    const late = await entry();
+    const trigger = uid('trg');
+    await localD1(`CREATE TRIGGER ${trigger} AFTER UPDATE OF is_default ON providers WHEN NEW.id = '${marker.id}'
+      BEGIN INSERT INTO inbound_addresses (address, provider_id, webhook_id, created_at, updated_at)
+        VALUES ('${addr()}', '${late.id}', '${w.id}', 1, 1); END`);
+    try {
+      await refusedFor(await updateEntry(late.id, { events_from_provider_id: target.id, is_default: true }), 'Move them');
+      assert.equal((await providers()).find((p) => p.id === late.id).events_from_provider_id, null);
+    } finally {
+      await localD1(`DROP TRIGGER ${trigger}`);
+    }
+
+    // A row whose entry became linked in some other way can still be changed, switched off and deleted.
+    await localD1(`UPDATE providers SET events_from_provider_id = '${target.id}' WHERE id = '${main.id}'`);
+    const next = addr('next');
+    for (const change of [{ is_active: false }, { forward_subject: true }, { address: next, provider_id: main.id, webhook_id: w.id }]) {
+      const res = await inbound('PATCH', `/${row.id}`, change);
+      assert.equal(res.status, 200, res.rawText);
+    }
+    const saved = (await inbound('GET')).data.inbound_addresses.find((r) => r.id === row.id);
+    assert.deepEqual([saved.address, saved.is_active, saved.forward_subject], [next, false, true]);
+    assert.equal((await updateEntry(main.id, { events_from_provider_id: target.id, name: 'Renamed' })).status, 200, 'link unchanged');
+    assert.equal((await inbound('PATCH', `/${row.id}`, { provider_id: target.id })).status, 200, 'moved to the main entry');
+    assert.equal((await inbound('DELETE', `/${row.id}`)).status, 200);
+
+    await updateEntry(main.id, { events_from_provider_id: null });
+    assert.equal((await updateEntry(main.id, { events_from_provider_id: target.id })).status, 200, 'no addresses left');
   });
 
   test('a provider can have at most 50 addresses', async () => {

@@ -3197,7 +3197,7 @@ export function renderDashboard(): string {
         <div class="form-control">
           <label>Provider *</label>
           <select id="if-provider" tabindex="-1"></select>
-          <div class="field-hint">Pick the Resend provider whose own webhook is set up in Resend.</div>
+          <div class="field-hint">The Resend provider whose own webhook is set up in Resend. Providers that accept events from another one are not listed.</div>
         </div>
         <div class="form-control">
           <label>Webhook *</label>
@@ -6500,6 +6500,7 @@ function renderApiReference() {
         ['email.bounced', 'The provider reported a bounce. <code>data.event</code> has <code>kind</code> (hard, soft, unknown), <code>recipient</code> and <code>reason</code>.'],
         ['email.complained', 'The recipient marked it as spam.'],
         ['email.delivered', 'The provider reported delivery (where available).'],
+        ['email.received', 'A notice that a mail arrived for one of your listed addresses. Set it up under Received Mail on the Keys &amp; Webhooks page; endpoints cannot subscribe to it. Its <code>data</code> differs from the payload below, see the README.'],
         ['webhook.test', 'Sent by the dashboard "Send test" button.']
       ]) +
       '<div class="code-panel"><div class="code-panel-header"><span>Payload</span></div><pre><code>' + esc([
@@ -7231,7 +7232,10 @@ function inboundLoadFailed(message) {
   document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;">Could not load the addresses: ' + esc(message) + '</div></div></td></tr>';
 }
 
-function resendProviders() { return provsCache.filter(p => p.type === 'resend'); }
+// A linked provider gets its events through the main one, so an address listed under it would never raise a notice.
+function resendProviders(keepId) {
+  return provsCache.filter(p => p.type === 'resend' && (!p.events_from_provider_id || p.id === keepId));
+}
 
 function renderInbound() {
   const noProvider = provsLoaded && !resendProviders().length;
@@ -7290,7 +7294,7 @@ function openInboundModal(id) {
   const off = x => x.is_active ? '' : ' [Disabled]';
   // Entries that can work come first, so the preselected one is not a disabled entry.
   const activeFirst = list => list.filter(x => x.is_active).concat(list.filter(x => !x.is_active));
-  fillInboundSelect('if-provider', activeFirst(resendProviders()).map(p => [p.id, p.name + ' (' + p.id + ')' + off(p)]), a && a.provider_id);
+  fillInboundSelect('if-provider', activeFirst(resendProviders(a && a.provider_id)).map(p => [p.id, p.name + ' (' + p.id + ')' + off(p)]), a && a.provider_id);
   fillInboundSelect('if-webhook', activeFirst(webhooksCache).map(w => [w.id, w.url + (w.description ? ' (' + w.description + ')' : '') + off(w)]), a && a.webhook_id);
   openModal('inbound-modal');
   setTimeout(() => document.getElementById('if-address').focus(), 30);

@@ -34,6 +34,12 @@ const DELIVERY_TIMEOUT_MS = 10_000;
 const ROTATION_GRACE_MS = 24 * 60 * 60 * 1000;
 const DELIVERY_LEASE_MS = 30_000;
 const MAX_ATTEMPTS = 7;
+/**
+ * Condition for status updates after a failure: a received-mail notice that another run has finished
+ * meanwhile must not become pending again, because its payload is gone.
+ */
+const NOT_FINISHED_NOTICE = "(event_type <> 'email.received' OR status = 'pending')";
+const MAX_RECEIVED_NOTICES_PER_RUN = 5;
 const RECEIVED_NOTICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RECEIVED_NOTICE_CLEANUP_BATCH = 500;
 
@@ -462,6 +468,31 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
 }
 
 /**
+ * Up to `limit` due deliveries, oldest first. Anyone can cause received-mail notices by sending mail,
+ * so other events go first and notices take at most 5 of the places left. One place is kept for a
+ * due notice, so that other events cannot hold notices back for ever either.
+ */
+async function findDueDeliveries(db: D1Database, now: number, limit: number): Promise<DueDeliveryRow[]> {
+  const due = (types: string, max: string) => `SELECT * FROM (
+    SELECT d.*, w.url, w.secret_encrypted, w.previous_secret_encrypted,
+           w.previous_secret_expires_at, w.is_active AS webhook_is_active
+    FROM webhook_deliveries d
+    JOIN webhooks w ON w.id = d.webhook_id
+    WHERE d.status = 'pending' AND d.next_attempt_at <= ?1 AND d.event_type ${types}
+    ORDER BY d.next_attempt_at ASC, d.id ASC
+    LIMIT ${max}
+  )`;
+  const { results } = await db.prepare(`
+    ${due("<> 'email.received'", '?2')} UNION ALL ${due("= 'email.received'", '?3')}
+    ORDER BY next_attempt_at ASC, id ASC
+  `).bind(now, limit, MAX_RECEIVED_NOTICES_PER_RUN).all<DueDeliveryRow>();
+  const isNotice = (row: DueDeliveryRow) => row.event_type === 'email.received';
+  const others = results.filter(row => !isNotice(row));
+  const notices = results.filter(isNotice).slice(0, Math.max(1, limit - others.length));
+  return [...others.slice(0, limit - notices.length), ...notices];
+}
+
+/**
  * Dispatch due pending webhook deliveries (bounded work per run).
  * Safe to invoke concurrently from `ctx.waitUntil` and `scheduled`: each row is
  * leased atomically before sending.
@@ -470,16 +501,7 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
   const now = Date.now();
   let due: DueDeliveryRow[];
   try {
-    const res = await env.DB.prepare(`
-      SELECT d.*, w.url, w.secret_encrypted, w.previous_secret_encrypted,
-             w.previous_secret_expires_at, w.is_active AS webhook_is_active
-      FROM webhook_deliveries d
-      JOIN webhooks w ON w.id = d.webhook_id
-      WHERE d.status = 'pending' AND d.next_attempt_at <= ?1
-      ORDER BY d.next_attempt_at ASC, d.id ASC
-      LIMIT ?2
-    `).bind(now, limit).all<DueDeliveryRow>();
-    due = res.results || [];
+    due = await findDueDeliveries(env.DB, now, limit);
   } catch (err) {
     console.error('Failed to scan due webhook deliveries:', err);
     return 0;
@@ -502,7 +524,7 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
       await env.DB.prepare(`
         UPDATE webhook_deliveries
         SET status = 'failed', last_error = 'Webhook disabled', updated_at = ?1
-        WHERE id = ?2
+        WHERE id = ?2 AND ${NOT_FINISHED_NOTICE}
       `).bind(Date.now(), row.id).run();
       continue;
     }
@@ -518,7 +540,7 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
       await env.DB.prepare(`
         UPDATE webhook_deliveries
         SET status = ?1, attempts = ?2, next_attempt_at = ?3, last_status = NULL, last_error = ?4, updated_at = ?5
-        WHERE id = ?6
+        WHERE id = ?6 AND ${NOT_FINISHED_NOTICE}
       `).bind(isFinal ? 'failed' : 'pending', newAttempts, nextAt, err?.message || 'Secret decryption failed', doneAt, row.id).run();
       continue;
     }
@@ -541,11 +563,10 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
       const newAttempts = row.attempts + 1;
       const isFinal = newAttempts >= MAX_ATTEMPTS;
       const nextAt = isFinal ? doneAt : doneAt + retryDelayMs(row.attempts, env);
-      // A notice that another run has delivered meanwhile must not become pending again: its payload is gone.
       await env.DB.prepare(`
         UPDATE webhook_deliveries
         SET status = ?1, attempts = ?2, next_attempt_at = ?3, last_status = ?4, last_error = ?5, updated_at = ?6
-        WHERE id = ?7 AND (event_type <> 'email.received' OR status = 'pending')
+        WHERE id = ?7 AND ${NOT_FINISHED_NOTICE}
       `).bind(
         isFinal ? 'failed' : 'pending',
         newAttempts,

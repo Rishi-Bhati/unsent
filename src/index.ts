@@ -1395,9 +1395,20 @@ const handlers = {
         // A type change ends links in both directions, and an entry that is not Resend has none.
         // Otherwise the link is written only when requested, so an unrelated save cannot bring back
         // one that was removed since `existing` was read.
-        const dropLinks = type !== existing.type || type !== 'resend';
+        const typeChanged = type !== existing.type;
+        const dropLinks = typeChanged || type !== 'resend';
         const writeEventsFrom = body.events_from_provider_id !== undefined || dropLinks;
         const eventsFrom = await parseEventsFromProviderId(body.events_from_provider_id, { id, type }, env.DB);
+
+        // Received mail of a linked entry arrives through the main one, so its own addresses would
+        // never raise a notice. A type change removes them anyway.
+        const linking = eventsFrom !== null && !typeChanged && eventsFrom !== existing.events_from_provider_id;
+        const hasAddresses = new ValidationError(
+          'This provider still has addresses under Received Mail. Move them to the main provider or delete them before you link it'
+        );
+        if (linking && await env.DB.prepare('SELECT 1 FROM inbound_addresses WHERE provider_id = ?1').bind(id).first()) {
+          throw hasAddresses;
+        }
 
         if (isDefault === 1 && existing.is_default !== 1) {
           await env.DB.prepare('UPDATE providers SET is_default = 0 WHERE is_default = 1').run();
@@ -1410,6 +1421,7 @@ const handlers = {
               is_active = ?10, updated_at = ?11,
               events_from_provider_id = CASE WHEN ?12 = 1 THEN ?13 ELSE events_from_provider_id END
           WHERE id = ?14
+            AND (?15 = 0 OR NOT EXISTS (SELECT 1 FROM inbound_addresses WHERE provider_id = ?14))
         `).bind(
           name,
           type,
@@ -1424,11 +1436,14 @@ const handlers = {
           Date.now(),
           writeEventsFrom ? 1 : 0,
           eventsFrom,
-          id
+          id,
+          linking ? 1 : 0
         );
-        await env.DB.batch(dropLinks
+        const [saved] = await env.DB.batch(dropLinks
           ? [update, unlinkEventsFrom(env.DB, id), deleteInboundAddressesOf(env.DB, id)]
           : [update]);
+        // An address was added since the check above.
+        if (linking && !saved.meta?.changes) throw hasAddresses;
 
         const updated = await getProviderById(env.DB, id);
         return jsonResponse({

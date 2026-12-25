@@ -8,12 +8,16 @@
  */
 import type { Env } from './queue';
 import { sha256Hex } from './crypto';
+import { hitRateLimit, undoRateLimitHit, type RateLimitHit } from './ratelimit';
 import { WebhookInputError, readJsonObject } from './webhooks';
 
 const MAX_SUBJECT_CHARS = 512;
 /** The id becomes part of an HTTP header (Unsent-Webhook-Id). */
 const RESEND_EMAIL_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Anyone can send mail to a listed address, so notices per signing entry and day (UTC) are limited. */
+const MAX_NOTICES_PER_PROVIDER_PER_DAY = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** Every received mail loads the entry's rows, so their number is limited. */
 const MAX_ADDRESSES_PER_PROVIDER = 50;
 const MAX_ADDRESS_LENGTH = 254;
@@ -60,7 +64,9 @@ function cutSubject(subject: string): string {
 
 /**
  * Queue one notice per webhook for a verified `email.received` event and return how many were added.
- * Throws if the notices could not be stored: the caller must then ask Resend to send the event again.
+ * Above the daily limit notices are dropped, because an error would make Resend repeat the event and
+ * could disable the webhook. Throws if the notices could not be stored: the caller must then ask
+ * Resend to send the event again.
  */
 export async function queueReceivedMailNotices(env: Env, providerId: string, event: any): Promise<number> {
   const data = event.data;
@@ -92,8 +98,29 @@ export async function queueReceivedMailNotices(env: Env, providerId: string, eve
     .map(value => (typeof value === 'string' ? Date.parse(value) : NaN))
     .find(Number.isFinite) ?? now;
 
+  const bucket = `inbound:${providerId}`;
+  const hits: RateLimitHit[] = [];
+  // Give back what was counted for a notice that was not stored: only notices use up the limit.
+  const giveBack = (unused: RateLimitHit[]) =>
+    Promise.all(unused.map(hit => undoRateLimitHit(env.DB, bucket, hit).catch(() => {})));
+
   const inserts: D1PreparedStatement[] = [];
   for (const [webhookId, matched] of byWebhook) {
+    let hit: RateLimitHit;
+    try {
+      hit = await hitRateLimit(env.DB, bucket, DAY_MS);
+    } catch (err) {
+      await giveBack(hits);
+      throw err;
+    }
+    if (hit.count > MAX_NOTICES_PER_PROVIDER_PER_DAY) {
+      // Logged once a day, so that a flood does not fill the log as well.
+      if (hit.count === MAX_NOTICES_PER_PROVIDER_PER_DAY + 1) {
+        console.warn('Received-mail notices dropped: daily limit for this provider reached');
+      }
+      break;
+    }
+    hits.push(hit);
     const addresses = matched.map(row => row.address).sort();
     const hash = (await sha256Hex(addresses.join('\n'))).slice(0, 12);
     const eventId = `rcv_${data.email_id}_${hash}`;
@@ -121,8 +148,17 @@ export async function queueReceivedMailNotices(env: Env, providerId: string, eve
     `).bind(webhookId, eventId, JSON.stringify(payload), now));
   }
   // One transaction: after a failure nothing is stored, and the repeated event adds all of them.
-  const stored = await env.DB.batch(inserts);
-  return stored.reduce((sum, res) => sum + (res.meta?.changes ?? 0), 0);
+  if (inserts.length === 0) return 0;
+  let stored: D1Result[];
+  try {
+    stored = await env.DB.batch(inserts);
+  } catch (err) {
+    await giveBack(hits);
+    throw err;
+  }
+  const unused = hits.filter((_, i) => !stored[i].meta?.changes);
+  await giveBack(unused);
+  return hits.length - unused.length;
 }
 
 /**
@@ -161,8 +197,11 @@ function booleanInput(value: unknown, field: string): number | null {
   return value ? 1 : 0;
 }
 
-/** The checked fields of a request body as column values; null where the body does not mention a field. */
-async function parseInput(body: Record<string, any>, db: D1Database) {
+/**
+ * The checked fields of a request body as column values; null where the body does not change a field.
+ * An unchanged provider or webhook is not checked again, so an existing row can always be edited.
+ */
+async function parseInput(body: Record<string, any>, db: D1Database, existing?: InboundAddressRow) {
   let address: string | null = null;
   if (body.address !== undefined) {
     address = String(body.address).includes('<') ? null : bareAddress(body.address);
@@ -170,27 +209,36 @@ async function parseInput(body: Record<string, any>, db: D1Database) {
       throw new WebhookInputError('"address" must be one plain email address (ASCII, no display name, no wildcard)');
     }
   }
-  if (body.provider_id !== undefined) {
+  const newProvider = body.provider_id !== undefined && body.provider_id !== existing?.provider_id;
+  if (newProvider) {
     const found = typeof body.provider_id === 'string'
-      && await db.prepare("SELECT id FROM providers WHERE id = ?1 AND type = 'resend'").bind(body.provider_id).first();
+      ? await db.prepare("SELECT events_from_provider_id AS main FROM providers WHERE id = ?1 AND type = 'resend'")
+        .bind(body.provider_id).first<{ main: string | null }>()
+      : null;
     if (!found) throw new WebhookInputError('"provider_id" must be the ID of an existing Resend provider');
+    if (found.main) {
+      throw new WebhookInputError(
+        `This provider accepts events from "${found.main}", so received mail arrives there. Use "${found.main}" as "provider_id"`
+      );
+    }
   }
-  if (body.webhook_id !== undefined) {
+  const newWebhook = body.webhook_id !== undefined && body.webhook_id !== existing?.webhook_id;
+  if (newWebhook) {
     const found = typeof body.webhook_id === 'string'
       && await db.prepare('SELECT id FROM webhooks WHERE id = ?1').bind(body.webhook_id).first();
     if (!found) throw new WebhookInputError('"webhook_id" must be the ID of an existing webhook');
   }
   return {
     address,
-    providerId: (body.provider_id ?? null) as string | null,
-    webhookId: (body.webhook_id ?? null) as string | null,
+    providerId: (newProvider ? body.provider_id : null) as string | null,
+    webhookId: (newWebhook ? body.webhook_id : null) as string | null,
     forwardSubject: booleanInput(body.forward_subject, 'forward_subject'),
     isActive: booleanInput(body.is_active, 'is_active'),
   };
 }
 
-/** Why a write would be refused, for the row `id` (0 for a new one). */
-async function findConflict(db: D1Database, address: string, providerId: string, id: number): Promise<RouteResult | null> {
+/** Why writing these values (null: not changed) would be refused, for the row `id` (0 for a new one). */
+async function findConflict(db: D1Database, address: string | null, providerId: string | null, id: number): Promise<RouteResult | null> {
   const row = await db.prepare(`
     SELECT (SELECT COUNT(*) FROM inbound_addresses WHERE address = ?1 AND id <> ?3) AS taken,
            (SELECT COUNT(*) FROM inbound_addresses WHERE provider_id = ?2 AND id <> ?3) AS used
@@ -234,7 +282,7 @@ export async function handleInboundAddressAdminRoute(
       const row = await db.prepare(`
         INSERT INTO inbound_addresses (address, provider_id, webhook_id, forward_subject, is_active, created_at, updated_at)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6
-        WHERE EXISTS (SELECT 1 FROM providers WHERE id = ?2 AND type = 'resend')
+        WHERE EXISTS (SELECT 1 FROM providers WHERE id = ?2 AND type = 'resend' AND events_from_provider_id IS NULL)
           AND EXISTS (SELECT 1 FROM webhooks WHERE id = ?3)
           AND (SELECT COUNT(*) FROM inbound_addresses WHERE provider_id = ?2) < ?7
         ON CONFLICT(address) DO NOTHING
@@ -256,8 +304,8 @@ export async function handleInboundAddressAdminRoute(
 
       const existing = await db.prepare('SELECT * FROM inbound_addresses WHERE id = ?1').bind(id).first<InboundAddressRow>();
       if (!existing) return NOT_FOUND;
-      const input = await parseInput(await readJsonObject(request), db);
-      const refused = await findConflict(db, input.address ?? existing.address, input.providerId ?? existing.provider_id, id);
+      const input = await parseInput(await readJsonObject(request), db, existing);
+      const refused = await findConflict(db, input.address, input.providerId, id);
       if (refused) return refused;
       // Only the fields in the request are written. OR IGNORE skips the row if the address was taken meanwhile.
       const row = await db.prepare(`
@@ -266,10 +314,11 @@ export async function handleInboundAddressAdminRoute(
             webhook_id = COALESCE(?3, webhook_id), forward_subject = COALESCE(?4, forward_subject),
             is_active = COALESCE(?5, is_active), updated_at = ?6
         WHERE id = ?7
-          AND EXISTS (SELECT 1 FROM providers WHERE id = COALESCE(?2, provider_id) AND type = 'resend')
-          AND EXISTS (SELECT 1 FROM webhooks WHERE id = COALESCE(?3, webhook_id))
-          AND (SELECT COUNT(*) FROM inbound_addresses o
-               WHERE o.provider_id = COALESCE(?2, inbound_addresses.provider_id) AND o.id <> ?7) < ?8
+          AND (?2 IS NULL OR EXISTS (
+            SELECT 1 FROM providers WHERE id = ?2 AND type = 'resend' AND events_from_provider_id IS NULL
+          ))
+          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM webhooks WHERE id = ?3))
+          AND (?2 IS NULL OR (SELECT COUNT(*) FROM inbound_addresses o WHERE o.provider_id = ?2 AND o.id <> ?7) < ?8)
         RETURNING *
       `).bind(
         input.address, input.providerId, input.webhookId, input.forwardSubject, input.isActive,
