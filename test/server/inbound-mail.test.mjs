@@ -252,7 +252,7 @@ describe('Notices for received mail', () => {
 
     assert.ok(!databaseBytes().includes(marker), 'nothing in the database');
     const lines = workerLog().slice(logBefore).split('\n')
-      .filter((l) => l.trim() && !/(POST|GET) \/api\/\S+ .*200/.test(l));
+      .filter((l) => l.trim() && !/\[wrangler:inf\] [A-Z]+ \/\S* \d{3} /.test(l));
     assert.deepEqual(lines, [], 'no log line besides the request lines of wrangler dev');
 
     await deliverOk(e, received({ to: [address] }));

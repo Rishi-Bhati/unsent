@@ -193,7 +193,7 @@ Once deployed, your live service URL will be displayed in the terminal:
 Before you upgrade an existing deployment, read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md). The main changes are:
 
 - Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
-- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, and `0011_shared_resend_webhook.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
+- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, and `0012_inbound_addresses.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
 - Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
 - An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
 
@@ -286,7 +286,7 @@ The environment `API_KEY` and `API_SECRET` remain the unrestricted **root** key 
 - **Labels and sender restrictions**: each key has a `label` (1–100 characters) and an optional `allowed_from` list of up to 50 bare addresses (`null` allows any active sender).
 - **Signing**: in `signed` and `full` security modes, requests made with a managed key are signed with that key's `secret` using the same HMAC scheme as the root key.
 - **Send rules**: when `allowed_from` is set, `from` (or the `from_email` of an explicit `provider_id`) must be in the list (`403 sender_not_allowed` otherwise). If both are omitted, the email is pinned to the key's first allowed address (`400 unauthorized_sender` if no active provider serves it).
-- **Visibility**: managed keys see only the emails queued with that key on `GET /api/emails` and `GET /api/emails/{id}` (other emails return `404 not_found`). `GET /api/status` remains global (counts only), `GET /api/senders` is filtered to `allowed_from`, and admin endpoints (`/api/keys`, `/api/api-keys*`, `/api/webhooks*`, `/api/providers*`, `DELETE /api/emails/{id}`) return `403 forbidden`.
+- **Visibility**: managed keys see only the emails queued with that key on `GET /api/emails` and `GET /api/emails/{id}` (other emails return `404 not_found`). `GET /api/status` remains global (counts only), `GET /api/senders` is filtered to `allowed_from`, and admin endpoints (`/api/keys`, `/api/api-keys*`, `/api/webhooks*`, `/api/inbound-addresses*`, `/api/providers*`, `DELETE /api/emails/{id}`) return `403 forbidden`.
 
 ## Signed Webhooks and Provider Events
 
@@ -296,7 +296,7 @@ Configure webhook endpoints in the dashboard (or `/api/webhooks`, admin session 
 
 Every delivery is `POST <url>` with JSON body and these headers:
 
-- `Unsent-Webhook-Id`: `evt_<32 hex>` (constant across retries of the same event—use it to de-duplicate)
+- `Unsent-Webhook-Id`: `evt_<32 hex>`, or `rcv_...` for [received mail](#notices-for-received-mail) (constant across retries of the same event—use it to de-duplicate)
 - `Unsent-Webhook-Timestamp`: Unix timestamp in seconds for this attempt
 - `Unsent-Signature`: `v1=<hex>` (space-separated `v1=<new> v1=<old>` during the 24-hour window after `rotate-secret`)
 - `User-Agent`: `Unsent-Webhooks/1`
@@ -369,6 +369,48 @@ Things to know:
 - An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links. A provider that changes type loses its own link too.
 - Only Resend providers can be linked. In the API, the field is `events_from_provider_id` on `POST` and `PUT /api/providers` (admin session only): the main provider's ID, or `null` to remove the link.
 
+### Notices for Received Mail
+
+If you receive mail with Resend, Unsent can tell your app when a mail for one of your addresses arrives. The notice says which mail it is and which of your addresses it was sent to. It does not contain the mail, so fetch that from Resend if you need it.
+
+Resend reports mail to *every* address of the domain. Unsent acts only on the addresses you list. Mail to any other address gets the same `200` reply, and Unsent stores and logs nothing about it.
+
+1. In Resend, add `email.received` to the webhook that already points at your provider's inbound URL (or create one, see [Inbound Provider Events](#inbound-provider-events)).
+2. Create an outgoing webhook, or pick an existing one. It gets the notices whatever its event list and `api_key_id` filter say. You cannot subscribe to `email.received`, and no other webhook gets it.
+3. List each address, in the dashboard under **Received mail** (on the page with API keys and webhooks) or through the API (admin session only):
+
+```http
+POST /api/inbound-addresses
+{ "address": "mail@example.com", "provider_id": "resend_main", "webhook_id": "wh_0123456789abcdef", "forward_subject": false }
+```
+
+`provider_id` is the Resend provider whose inbound URL receives the event. `forward_subject` (default `false`) and `is_active` (default `true`) are optional. `GET /api/inbound-addresses` lists the rows, and `PATCH` and `DELETE /api/inbound-addresses/{id}` change or remove one.
+
+The webhook then receives, signed like every other delivery:
+
+```json
+{
+  "id": "rcv_f429a517-f9f0-49d4-97e3-649b5b074eac_81df589b1dce",
+  "type": "email.received",
+  "created_at": 1798192805250,
+  "data": {
+    "provider_email_id": "f429a517-f9f0-49d4-97e3-649b5b074eac",
+    "addresses": ["mail@example.com"],
+    "received_at": 1798192801126
+  }
+}
+```
+
+- `provider_email_id` is Resend's ID, not Unsent's `email_id`. `addresses` names only your listed addresses that belong to this webhook. Times are in milliseconds.
+- `data.subject` (at most 512 characters) is there only if `forward_subject` is on for every address in the notice. The sender, other recipients, message ID and attachment details are never included.
+- **Matching**: the whole address in `to`, `cc`, `bcc` or `received_for` must match; upper and lower case are the same. There are no wildcards, and `mail+tag@example.com` does not match `mail@example.com`. Addresses must be plain ASCII. A provider can have up to 50, and each address can be listed once.
+- **Duplicates**: a repeated event adds no second notice while the first one still waits. After that, a repeat or a manual replay in Resend sends a notice with the same `id` again, so ignore IDs you have already handled.
+- **Failures**: if Unsent cannot store a notice, it answers `503` and Resend sends the event again. Delivery to your webhook is retried like any other.
+- **No notice** is raised while the address, the webhook or the provider is switched off, or if the event is over 1 MB. Unsent does not catch up later; look in Resend for mail from that time.
+- **Removed with its provider or webhook**: deleting the provider, changing its type, creating it again under the same ID, or deleting the webhook also deletes the listed addresses that use it. Mail to them then raises no notice until you list them again.
+- **Kept for**: the stored notice is emptied once it has been delivered, and the entry in the webhook's delivery list disappears after 7 days, even if it was never delivered.
+- The recipient fields come from the mail itself and can be forged, so a notice does not prove who sent the mail or that it is wanted.
+
 ## Idempotent Sends
 
 `POST /api/send` accepts an optional idempotency key, so a request retried after a timeout or network error never sends the same email twice.
@@ -396,11 +438,13 @@ Every error response has the same JSON shape:
 | 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata`, `invalid_webhook_url`, `bad_request` | The request is malformed, a send/webhook option failed validation, or the sender/provider is not configured |
 | 401 | `invalid_api_key`, `invalid_header`, `timestamp_skew`, `invalid_nonce`, `missing_signature`, `invalid_signature`, `nonce_reused`, `unauthorized` | Authentication or inbound provider signature verification failed |
 | 403 | `forbidden`, `sender_not_allowed` | Requires an admin dashboard session, or the sender is not in the managed API key's `allowed_from` list |
-| 404 | `not_found` | Unknown route, email, webhook, API key, or provider |
+| 404 | `not_found` | Unknown route, email, webhook, API key, provider, or inbound address |
 | 409 | `idempotency_key_conflict` | Idempotency key reused with different content or held by another API key |
+| 409 | `conflict` | The inbound address is already listed, the provider has 50 already, or something changed at the same time |
 | 413 | `payload_too_large` | Body or attachments exceed the size limits |
 | 500 | `internal_error`, `server_misconfigured` | Server-side failure. Details are written to the Worker log only and are not returned in the response. Safe to retry with the same idempotency key |
 | 502 | `provider_error` | The provider rejected a provider test from the dashboard (`POST /api/providers/test`). The provider's error message is returned |
+| 503 | `storage_unavailable` | A notice for received mail could not be stored. The provider sends the event again |
 
 ## Official SDKs
 
