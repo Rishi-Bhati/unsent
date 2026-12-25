@@ -366,6 +366,7 @@ Things to know:
 - Link only providers of the same Resend account. They may use different API keys. If you move a linked provider to another account, remove its link. If you move the main provider, remove the links of all providers that point to it.
 - The link works in one direction and for one step: the main provider's webhook can report events for the linked provider, not the other way round, and links of links are not followed. Point every provider at the main one.
 - Events of linked providers match on Resend's message ID only, never on the `unsent_email_id` tag. They are recorded and forwarded with the provider that sent the email, as if its own webhook had received them.
+- A provider with addresses for [received mail](#notices-for-received-mail) cannot be linked. Move the addresses to the main provider first.
 - An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links. A provider that changes type loses its own link too.
 - Only Resend providers can be linked. In the API, the field is `events_from_provider_id` on `POST` and `PUT /api/providers` (admin session only): the main provider's ID, or `null` to remove the link.
 
@@ -375,16 +376,16 @@ If you receive mail with Resend, Unsent can tell your app when a mail for one of
 
 Resend reports mail to *every* address of the domain. Unsent acts only on the addresses you list. Mail to any other address gets the same `200` reply, and Unsent stores and logs nothing about it.
 
-1. In Resend, add `email.received` to the webhook that already points at your provider's inbound URL (or create one, see [Inbound Provider Events](#inbound-provider-events)).
-2. Create an outgoing webhook, or pick an existing one. It gets the notices whatever its event list and `api_key_id` filter say. You cannot subscribe to `email.received`, and no other webhook gets it.
-3. List each address, in the dashboard under **Received mail** (on the page with API keys and webhooks) or through the API (admin session only):
+1. Create an outgoing webhook, or pick an existing one. It gets the notices whatever its event list and `api_key_id` filter say. You cannot subscribe to `email.received`, and no other webhook gets it.
+2. List each address, in the dashboard under **Received Mail** (on the page with API keys and webhooks) or through the API (admin session only):
 
-```http
-POST /api/inbound-addresses
-{ "address": "mail@example.com", "provider_id": "resend_main", "webhook_id": "wh_0123456789abcdef", "forward_subject": false }
-```
+   ```http
+   POST /api/inbound-addresses
+   { "address": "mail@example.com", "provider_id": "resend_main", "webhook_id": "wh_0123456789abcdef", "forward_subject": false }
+   ```
 
-`provider_id` is the Resend provider whose inbound URL receives the event. `forward_subject` (default `false`) and `is_active` (default `true`) are optional. `GET /api/inbound-addresses` lists the rows, and `PATCH` and `DELETE /api/inbound-addresses/{id}` change or remove one.
+   `provider_id` is the Resend provider whose inbound URL receives the event. `forward_subject` (default `false`) and `is_active` (default `true`) are optional. `GET /api/inbound-addresses` lists the rows, and `PATCH` and `DELETE /api/inbound-addresses/{id}` change or remove one.
+3. Last, in Resend, add `email.received` to the webhook that already points at your provider's inbound URL (or create one, see [Inbound Provider Events](#inbound-provider-events)). Mail that arrives before its address is listed raises no notice.
 
 The webhook then receives, signed like every other delivery:
 
@@ -406,7 +407,11 @@ The webhook then receives, signed like every other delivery:
 - **Matching**: the whole address in `to`, `cc`, `bcc` or `received_for` must match; upper and lower case are the same. There are no wildcards, and `mail+tag@example.com` does not match `mail@example.com`. Addresses must be plain ASCII. A provider can have up to 50, and each address can be listed once.
 - **Duplicates**: a repeated event adds no second notice while the first one still waits. After that, a repeat or a manual replay in Resend sends a notice with the same `id` again, so ignore IDs you have already handled.
 - **Failures**: if Unsent cannot store a notice, it answers `503` and Resend sends the event again. Delivery to your webhook is retried like any other.
-- **No notice** is raised while the address, the webhook or the provider is switched off, or if the event is over 1 MB. Unsent does not catch up later; look in Resend for mail from that time.
+- **Limit**: at most 500 notices per provider and day (UTC), because anyone can send mail to a public address. Above that, Unsent answers `200`, drops the notice and writes one line a day to the Worker log. Other webhook events are sent first, and each run sends at most 5 notices, so many mails cannot hold up delivery events.
+- **No notice** is raised while the address or the webhook is switched off, above the limit, or if the event is over 1 MB. Switching off a webhook also fails the notices that are still waiting for it.
+- **Missed notices**: the mail is still in Resend. If your receiver was down for longer than the retries last (about 20 hours), or notices were dropped for one of the reasons above, replay the events in Resend once the cause is fixed. Events over 1 MB are dropped again.
+- **Linked providers**: if a provider [accepts events from another one](#one-resend-webhook-for-several-providers), received mail arrives through the main provider, so list the address under that one. Unsent refuses an address under a linked provider, and refuses to link a provider that still has addresses.
+- **Changes** to an address, including `forward_subject`, apply to new mail. Notices already waiting keep the settings they were made with, so a subject can still be sent for about 20 hours, and a failed notice keeps it until it is deleted.
 - **Removed with its provider or webhook**: deleting the provider, changing its type, creating it again under the same ID, or deleting the webhook also deletes the listed addresses that use it. Mail to them then raises no notice until you list them again.
 - **Kept for**: the stored notice is emptied once it has been delivered, and the entry in the webhook's delivery list disappears after 7 days, even if it was never delivered.
 - The recipient fields come from the mail itself and can be forged, so a notice does not prove who sent the mail or that it is wanted.
