@@ -2401,11 +2401,10 @@ export function renderDashboard(): string {
       .card-header { flex-wrap: wrap; gap: 10px; }
       .notice-box { margin: 12px; }
       .webhook-sig { padding: 4px 14px 6px; }
-      .inbound-note { padding: 12px 14px; }
       /* Each row becomes a block, so the table needs no sideways scrolling. */
       .stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; }
       .stack-table thead { display: none; }
-      .stack-table tr { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); }
+      .stack-table tr { padding: 10px 20px; border-bottom: 1px solid var(--border-subtle); }
       .stack-table tr:last-child { border-bottom: none; }
       .stack-table td { height: auto; padding: 5px 0; border-bottom: none; }
       .stack-table td[data-label] { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: baseline; }
@@ -3197,17 +3196,17 @@ export function renderDashboard(): string {
         </div>
         <div class="form-control">
           <label>Provider *</label>
-          <select id="if-provider"></select>
+          <select id="if-provider" tabindex="-1"></select>
           <div class="field-hint">Pick the Resend provider whose own webhook is set up in Resend.</div>
         </div>
         <div class="form-control">
           <label>Webhook *</label>
-          <select id="if-webhook"></select>
+          <select id="if-webhook" tabindex="-1"></select>
           <div class="field-hint">The notice goes to this endpoint, whatever events and scope are set for it.</div>
         </div>
         <div class="form-control">
           <label class="check-opt check-text"><input type="checkbox" id="if-subject" aria-describedby="if-subject-hint">Include the subject</label>
-          <div class="field-hint" id="if-subject-hint">Subjects can be personal. They are then stored until the notice is delivered, or up to 7 days if it is not.</div>
+          <div class="field-hint" id="if-subject-hint">Subjects can be personal. If included, they are stored until the notice is delivered, or up to 7 days if it is not.</div>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn-subtle" onclick="closeModal('inbound-modal')">Cancel</button>
@@ -7240,9 +7239,9 @@ function renderInbound() {
   document.getElementById('btn-new-inbound').disabled = !inboundCache || !resendProviders().length || !webhooksCache.length;
   const missing = document.getElementById('inbound-missing');
   const first = [];
-  if (noProvider) first.push('a Resend provider under <a href="javascript:void(0)" data-view="v-prov" onclick="switchView(this.dataset.view)">Providers</a>');
+  if (noProvider) first.push('a Resend provider under <a href="javascript:void(0)" style="color:var(--text-primary)" data-view="v-prov" onclick="switchView(this.dataset.view)">Providers</a>');
   if (noWebhook) first.push('a webhook endpoint under Status Webhooks above');
-  missing.innerHTML = first.length ? '<div><b>Add this first:</b> ' + first.join(', and ') + '.</div>' : '';
+  missing.innerHTML = first.length ? '<div><b>Add this first:</b> ' + first.join(' and ') + '.</div>' : '';
   missing.style.display = first.length ? '' : 'none';
   if (!inboundCache) return;
 
