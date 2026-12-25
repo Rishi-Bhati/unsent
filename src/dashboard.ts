@@ -2361,6 +2361,14 @@ export function renderDashboard(): string {
     }
 
     .modal-card.wide { max-width: 760px; }
+    .inbound-note {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+    .form-control .check-opt.check-text { font-family: var(--font-sans); font-size: 13px; margin-bottom: 0; }
 
     /* ── SMALL SCREENS ───────────────────────────────────────── */
     @media (max-width: 860px) {
@@ -2393,6 +2401,16 @@ export function renderDashboard(): string {
       .card-header { flex-wrap: wrap; gap: 10px; }
       .notice-box { margin: 12px; }
       .webhook-sig { padding: 4px 14px 6px; }
+      .inbound-note { padding: 12px 14px; }
+      /* Each row becomes a block, so the table needs no sideways scrolling. */
+      .stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; }
+      .stack-table thead { display: none; }
+      .stack-table tr { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); }
+      .stack-table tr:last-child { border-bottom: none; }
+      .stack-table td { height: auto; padding: 5px 0; border-bottom: none; }
+      .stack-table td[data-label] { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+      .stack-table td[data-label]::before { content: attr(data-label); font-size: 12px; color: var(--text-muted); }
+      .stack-table .url-cell { max-width: none; }
     }
     @media (max-width: 768px) {
       .drawer-body {
@@ -2806,6 +2824,37 @@ export function renderDashboard(): string {
           </div>
         </details>
       </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Received Mail</h2>
+            <p class="card-sub">Unsent sends a signed notice to a webhook when Resend receives mail for an address listed here.</p>
+          </div>
+          <div class="card-header-actions">
+            <button class="btn-subtle" onclick="fetchInbound(this)">Refresh</button>
+            <button class="btn-subtle btn-primary-sm" id="btn-new-inbound" onclick="openInboundModal()" disabled>+ Add Address</button>
+          </div>
+        </div>
+        <div class="inbound-note">Only listed addresses raise a notice, and it never contains the sender or the text of the mail. In Resend, <code class="mono">email.received</code> must also be switched on for the webhook that points to Unsent.</div>
+        <div id="inbound-missing" class="notice-box" style="display:none"></div>
+        <div class="table-container">
+          <table class="int-table stack-table">
+            <thead>
+              <tr>
+                <th>Address</th>
+                <th>Provider</th>
+                <th>Webhook</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="inbound-body">
+              <tr><td colspan="5"><div class="empty-state">Loading…</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
@@ -3132,6 +3181,43 @@ export function renderDashboard(): string {
   </div>
 </div>
 
+<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ────────────────── -->
+<div class="modal-overlay" id="inbound-modal" role="dialog" aria-modal="true" aria-labelledby="inbound-modal-title">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 class="modal-title" id="inbound-modal-title">Add Address</h3>
+      <button type="button" class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('inbound-modal')" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <form onsubmit="saveInbound(event)">
+        <div class="form-control">
+          <label for="if-address">Address *</label>
+          <input class="mono" type="email" id="if-address" placeholder="support@example.com" required maxlength="254" autocomplete="off" spellcheck="false" aria-describedby="if-address-hint">
+          <div class="field-hint" id="if-address-hint">One full address. Wildcards are not supported.</div>
+        </div>
+        <div class="form-control">
+          <label>Provider *</label>
+          <select id="if-provider"></select>
+          <div class="field-hint">Pick the Resend provider whose own webhook is set up in Resend.</div>
+        </div>
+        <div class="form-control">
+          <label>Webhook *</label>
+          <select id="if-webhook"></select>
+          <div class="field-hint">The notice goes to this endpoint, whatever events and scope are set for it.</div>
+        </div>
+        <div class="form-control">
+          <label class="check-opt check-text"><input type="checkbox" id="if-subject" aria-describedby="if-subject-hint">Include the subject</label>
+          <div class="field-hint" id="if-subject-hint">Subjects can be personal. They are then stored until the notice is delivered, or up to 7 days if it is not.</div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-subtle" onclick="closeModal('inbound-modal')">Cancel</button>
+          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="if-save-btn">Add Address</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
 <div class="modal-overlay" id="whd-modal">
   <div class="modal-card wide">
@@ -3218,6 +3304,7 @@ let logsPage = 0, logsPerPage = 20, logsTotal = 0;
 let activeLogEmailId = null;
 let logsFetchSeq = 0;
 let provsCache = [];
+let provsLoaded = false;
 let currentLogsCache = [];
 
 // ── Helpers ────────────────────────────────────────────────
@@ -3970,7 +4057,9 @@ async function fetchProviders(btn) {
   try {
     const r = await api('/api/providers');
     provsCache = r.providers || [];
+    provsLoaded = !r.error;
     renderProvs(provsCache);
+    renderInbound();
     fillTestSelect(provsCache);
     document.getElementById('qr-provs').textContent = provsCache.filter(p => p.is_active).length + ' Active';
     if (activeDocsSubTab === 'sdks') renderDocCodeSnippets();
@@ -4202,7 +4291,9 @@ async function setDefault(id) {
 }
 
 async function deleteProv(id) {
-  if (!confirm('Are you sure you want to delete provider "' + id + '"?')) return;
+  const p = provsCache.find(x => x.id === id);
+  const inboundNote = p && p.type === 'resend' ? ' Its addresses under Received Mail are removed too.' : '';
+  if (!confirm('Are you sure you want to delete provider "' + id + '"?' + inboundNote)) return;
   try {
     const r = await api('/api/providers?id=' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast('Error: ' + r.error, false);
@@ -6694,12 +6785,16 @@ function activeTag(on) {
 // ── Keys & Webhooks view ──────────────────────────────────
 let apiKeysCache = [];
 let webhooksCache = [];
+let webhooksLoaded = false;
+let inboundCache = null; // null until the first successful load
+let inboundEditing = null; // the row as it was when the form was opened
 let sendersCache = null;
 const WEBHOOK_EVENTS = ['email.sent', 'email.failed', 'email.bounced', 'email.complained', 'email.delivered'];
 
 function fetchIntegrations() {
   fetchApiKeys();
   fetchWebhooks();
+  fetchInbound();
 }
 
 async function fetchApiKeys(btn, quiet) {
@@ -6953,7 +7048,9 @@ async function fetchWebhooks(btn) {
     setWebhooksSupported(true);
     if (r.error) { toast('Error loading webhooks: ' + errText(r), false); return; }
     webhooksCache = r.webhooks || [];
+    webhooksLoaded = true;
     renderWebhooks();
+    renderInbound();
   } catch (e) {
     toast('Error loading webhooks: ' + e.message, false);
   } finally {
@@ -7098,7 +7195,7 @@ async function deleteWebhook(id) {
   if (!w) return;
   const ok = await showConfirmModal({
     title: 'Delete Webhook Endpoint',
-    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped.',
+    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped, and its addresses under Received Mail are removed.',
     confirmLabel: 'Delete Webhook',
     danger: true
   });
@@ -7106,7 +7203,159 @@ async function deleteWebhook(id) {
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast('Error: ' + errText(r), false);
-    else { toast('Webhook deleted'); fetchWebhooks(); }
+    else { toast('Webhook deleted'); fetchWebhooks(); fetchInbound(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  }
+}
+
+// ── Received mail ─────────────────────────────────────────
+async function fetchInbound(btn) {
+  setBtnBusy(btn, true);
+  // The Refresh button also reloads what the section needs from the other lists.
+  if (btn) { fetchProviders(); fetchWebhooks(); }
+  try {
+    const r = await api('/api/inbound-addresses');
+    if (!Array.isArray(r.inbound_addresses)) { inboundLoadFailed(errText(r)); return; }
+    inboundCache = r.inbound_addresses;
+    renderInbound();
+  } catch (e) {
+    inboundLoadFailed(e.message);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+function inboundLoadFailed(message) {
+  toast('Error loading received-mail addresses: ' + message, false);
+  if (inboundCache) return;
+  document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;">Could not load the addresses: ' + esc(message) + '</div></div></td></tr>';
+}
+
+function resendProviders() { return provsCache.filter(p => p.type === 'resend'); }
+
+function renderInbound() {
+  const noProvider = provsLoaded && !resendProviders().length;
+  const noWebhook = webhooksLoaded && !webhooksCache.length;
+  document.getElementById('btn-new-inbound').disabled = !inboundCache || !resendProviders().length || !webhooksCache.length;
+  const missing = document.getElementById('inbound-missing');
+  const first = [];
+  if (noProvider) first.push('a Resend provider under <a href="javascript:void(0)" data-view="v-prov" onclick="switchView(this.dataset.view)">Providers</a>');
+  if (noWebhook) first.push('a webhook endpoint under Status Webhooks above');
+  missing.innerHTML = first.length ? '<div><b>Add this first:</b> ' + first.join(', and ') + '.</div>' : '';
+  missing.style.display = first.length ? '' : 'none';
+  if (!inboundCache) return;
+
+  const tb = document.getElementById('inbound-body');
+  if (!inboundCache.length) {
+    tb.innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No addresses listed</div><div style="font-size:12.5px;">Mail that Resend receives raises no notice until you add its address here.</div></div></td></tr>';
+    return;
+  }
+  tb.innerHTML = inboundCache.map(a => {
+    const p = provsCache.find(x => x.id === a.provider_id);
+    const w = webhooksCache.find(x => x.id === a.webhook_id);
+    const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
+    return '<tr>'
+      + '<td data-label="Address"><div><div class="url-cell">' + esc(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
+      + '<td data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub">' + esc(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td data-label="Webhook"><div><div class="url-cell">' + esc(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
+      + '<td><div class="row-actions">'
+        + button('Edit', 'openInboundModal(this.dataset.id)')
+        + button(a.is_active ? 'Disable' : 'Enable', 'toggleInbound(this.dataset.id, this)')
+        + button('Delete', 'deleteInbound(this.dataset.id)', ' btn-subtle-danger')
+      + '</div></td>'
+    + '</tr>';
+  }).join('');
+}
+
+function findInbound(id) { return (inboundCache || []).find(x => String(x.id) === String(id)); }
+
+function fillInboundSelect(id, options, current) {
+  const sel = document.getElementById(id);
+  if (current && !options.some(o => o[0] === current)) options.push([current, current]);
+  sel.innerHTML = options.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
+  sel.value = current || (options.length ? options[0][0] : '');
+  initCustomSelect(id);
+  syncCustomSelect(id);
+}
+
+function openInboundModal(id) {
+  const a = id ? findInbound(id) : null;
+  if (id && !a) return;
+  inboundEditing = a;
+  document.getElementById('inbound-modal-title').textContent = a ? 'Edit Address' : 'Add Address';
+  document.getElementById('if-save-btn').textContent = a ? 'Save Changes' : 'Add Address';
+  document.getElementById('if-address').value = a ? a.address : '';
+  document.getElementById('if-subject').checked = Boolean(a && a.forward_subject);
+  const off = x => x.is_active ? '' : ' [Disabled]';
+  // Entries that can work come first, so the preselected one is not a disabled entry.
+  const activeFirst = list => list.filter(x => x.is_active).concat(list.filter(x => !x.is_active));
+  fillInboundSelect('if-provider', activeFirst(resendProviders()).map(p => [p.id, p.name + ' (' + p.id + ')' + off(p)]), a && a.provider_id);
+  fillInboundSelect('if-webhook', activeFirst(webhooksCache).map(w => [w.id, w.url + (w.description ? ' (' + w.description + ')' : '') + off(w)]), a && a.webhook_id);
+  openModal('inbound-modal');
+  setTimeout(() => document.getElementById('if-address').focus(), 30);
+}
+
+async function saveInbound(ev) {
+  ev.preventDefault();
+  const old = inboundEditing;
+  const body = {
+    address: document.getElementById('if-address').value.trim().toLowerCase(),
+    provider_id: document.getElementById('if-provider').value,
+    webhook_id: document.getElementById('if-webhook').value,
+    forward_subject: document.getElementById('if-subject').checked
+  };
+  if (old) {
+    Object.keys(body).forEach(k => { if (body[k] === old[k]) delete body[k]; });
+    if (!Object.keys(body).length) { closeModal('inbound-modal'); return; }
+  }
+  const btn = document.getElementById('if-save-btn');
+  setBtnBusy(btn, true, 'Saving…');
+  try {
+    const r = old
+      ? await api('/api/inbound-addresses/' + encodeURIComponent(old.id), { method: 'PATCH', body: body })
+      : await api('/api/inbound-addresses', { method: 'POST', body: body });
+    if (!r.inbound_address) { toast('Error: ' + errText(r), false); return; }
+    closeModal('inbound-modal');
+    toast(old ? 'Address updated' : 'Address added');
+    fetchInbound();
+  } catch (e) {
+    toast('Save error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function toggleInbound(id, btn) {
+  const a = findInbound(id);
+  if (!a) return;
+  setBtnBusy(btn, true, '…');
+  try {
+    const r = await api('/api/inbound-addresses/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !a.is_active } });
+    if (!r.inbound_address) toast('Error: ' + errText(r), false);
+    else { toast(a.is_active ? 'Address disabled' : 'Address enabled'); fetchInbound(); }
+  } catch (e) {
+    toast('Error: ' + e.message, false);
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function deleteInbound(id) {
+  const a = findInbound(id);
+  if (!a) return;
+  const ok = await showConfirmModal({
+    title: 'Delete Address',
+    message: 'Delete ' + a.address + ' from the list? Mail to it no longer raises a notice.',
+    confirmLabel: 'Delete Address',
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const r = await api('/api/inbound-addresses/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (!r.success) toast('Error: ' + errText(r), false);
+    else { toast('Address deleted'); fetchInbound(); }
   } catch (e) {
     toast('Error: ' + e.message, false);
   }
