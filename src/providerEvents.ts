@@ -19,6 +19,7 @@ import {
   type WebhookEventType,
   type WebhookEmailEventDetail,
 } from './webhooks';
+import { queueReceivedMailNotices } from './inboundMail';
 import {
   extractClientIp,
   hitRateLimit,
@@ -771,6 +772,21 @@ export async function handleProviderEventsRoute(
     } catch {
       return { status: 400, body: { error: 'Invalid JSON body', code: 'invalid_json' } };
     }
+  }
+
+  if (provider.type === 'resend' && parsedBody?.type === 'email.received') {
+    let queued: number;
+    try {
+      queued = await queueReceivedMailNotices(env, provider.id, parsedBody);
+    } catch {
+      // A lost notice means a lost mail, so make Resend send the event again. The error is not logged:
+      // no part of a received mail may reach the log.
+      console.error('Received-mail notice could not be stored; asked the provider to retry');
+      return { status: 503, body: { error: 'Service temporarily unavailable', code: 'storage_unavailable' } };
+    }
+    if (queued > 0) ctx.waitUntil(dispatchDueWebhookDeliveries(env));
+    // The same reply whether or not an address matched.
+    return { status: 200, body: { received: 1 } };
   }
 
   const parsed =

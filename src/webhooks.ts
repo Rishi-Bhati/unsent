@@ -34,6 +34,8 @@ const DELIVERY_TIMEOUT_MS = 10_000;
 const ROTATION_GRACE_MS = 24 * 60 * 60 * 1000;
 const DELIVERY_LEASE_MS = 30_000;
 const MAX_ATTEMPTS = 7;
+const RECEIVED_NOTICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const RECEIVED_NOTICE_CLEANUP_BATCH = 500;
 
 // Backoff after attempts 1..6 (7 attempts total): ~1m, 5m, 30m, 2h, 6h, 12h
 const RETRY_DELAYS_MS = [
@@ -124,7 +126,7 @@ export interface EmitEmailWebhookInput {
 }
 
 class WebhookUrlError extends Error {}
-class WebhookInputError extends Error {}
+export class WebhookInputError extends Error {}
 
 function randomHex(bytes: number): string {
   const buf = crypto.getRandomValues(new Uint8Array(bytes));
@@ -525,9 +527,11 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
     const doneAt = Date.now();
 
     if (result.delivered) {
+      // Notices for received mail are not kept once they have arrived.
       await env.DB.prepare(`
         UPDATE webhook_deliveries
-        SET status = 'delivered', attempts = attempts + 1, last_status = ?1, last_error = NULL, updated_at = ?2
+        SET status = 'delivered', attempts = attempts + 1, last_status = ?1, last_error = NULL, updated_at = ?2,
+            payload_json = CASE WHEN event_type = 'email.received' THEN '' ELSE payload_json END
         WHERE id = ?3
       `).bind(result.status, doneAt, row.id).run();
       await env.DB.prepare(
@@ -537,10 +541,11 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
       const newAttempts = row.attempts + 1;
       const isFinal = newAttempts >= MAX_ATTEMPTS;
       const nextAt = isFinal ? doneAt : doneAt + retryDelayMs(row.attempts, env);
+      // A notice that another run has delivered meanwhile must not become pending again: its payload is gone.
       await env.DB.prepare(`
         UPDATE webhook_deliveries
         SET status = ?1, attempts = ?2, next_attempt_at = ?3, last_status = ?4, last_error = ?5, updated_at = ?6
-        WHERE id = ?7
+        WHERE id = ?7 AND (event_type <> 'email.received' OR status = 'pending')
       `).bind(
         isFinal ? 'failed' : 'pending',
         newAttempts,
@@ -559,11 +564,25 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
   return processed;
 }
 
+/**
+ * Delete notices for received mail that are older than 7 days, whatever their status. Rows of other
+ * event types are kept. Bounded per run; the cron calls this every minute.
+ */
+export async function deleteOldReceivedMailNotices(env: Env): Promise<void> {
+  await env.DB.prepare(`
+    DELETE FROM webhook_deliveries WHERE id IN (
+      SELECT id FROM webhook_deliveries
+      WHERE event_type = 'email.received' AND created_at < ?1
+      ORDER BY created_at LIMIT ?2
+    )
+  `).bind(Date.now() - RECEIVED_NOTICE_MAX_AGE_MS, RECEIVED_NOTICE_CLEANUP_BATCH).run();
+}
+
 // ── Admin endpoints (/api/webhooks*, admin session only) ───────────────────
 
 type RouteResult = { status: number; body: Record<string, unknown> };
 
-async function readJsonObject(request: Request): Promise<Record<string, any>> {
+export async function readJsonObject(request: Request): Promise<Record<string, any>> {
   const body: unknown = await request.json();
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new WebhookInputError('JSON body must be an object');
@@ -642,8 +661,11 @@ export async function handleWebhookAdminRoute(
       if (!existing) return { status: 404, body: { error: 'Webhook not found', code: 'not_found' } };
 
       if (request.method === 'DELETE') {
-        await env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?1').bind(id).run();
-        await env.DB.prepare('DELETE FROM webhooks WHERE id = ?1').bind(id).run();
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM inbound_addresses WHERE webhook_id = ?1').bind(id),
+          env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?1').bind(id),
+          env.DB.prepare('DELETE FROM webhooks WHERE id = ?1').bind(id),
+        ]);
         return { status: 200, body: { success: true } };
       }
 

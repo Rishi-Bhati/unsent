@@ -42,7 +42,8 @@ import {
   parseJsonRecord,
   normalizePriorityValue,
 } from './sendOptions';
-import { handleWebhookAdminRoute, dispatchDueWebhookDeliveries } from './webhooks';
+import { handleWebhookAdminRoute, deleteOldReceivedMailNotices, dispatchDueWebhookDeliveries } from './webhooks';
+import { deleteInboundAddressesOf, handleInboundAddressAdminRoute } from './inboundMail';
 import { handleProviderEventsRoute } from './providerEvents';
 import { SERVER_VERSION, SERVER_FEATURES } from './version';
 
@@ -884,6 +885,15 @@ const handlers = {
       if (webhookRoute) return jsonResponse(webhookRoute.body, webhookRoute.status);
     }
 
+    // 4a1b. Addresses that raise a notice for received mail (admin session only; API keys get 403 forbidden)
+    if (url.pathname === '/api/inbound-addresses' || url.pathname.startsWith('/api/inbound-addresses/')) {
+      if (!isAdminSession) {
+        return jsonResponse({ error: 'Forbidden: Admin session required to manage inbound addresses', code: 'forbidden' }, 403);
+      }
+      const inboundRoute = await handleInboundAddressAdminRoute(request, url.pathname, env);
+      if (inboundRoute) return jsonResponse(inboundRoute.body, inboundRoute.status);
+    }
+
     // 4a2. GET /api/senders — From addresses the caller may send from
     if (url.pathname === '/api/senders' && request.method === 'GET') {
       try {
@@ -1250,7 +1260,7 @@ const handlers = {
           await env.DB.prepare('UPDATE providers SET is_default = 0 WHERE is_default = 1').run();
         }
 
-        await env.DB.batch([unlinkEventsFrom(env.DB, id), env.DB.prepare(`
+        await env.DB.batch([unlinkEventsFrom(env.DB, id), deleteInboundAddressesOf(env.DB, id), env.DB.prepare(`
           INSERT INTO providers (
             id, name, type, credentials_json, from_email, from_name,
             priority, routing_policy, is_default, daily_limit, daily_sent_count, last_reset_date,
@@ -1416,7 +1426,9 @@ const handlers = {
           eventsFrom,
           id
         );
-        await env.DB.batch(dropLinks ? [update, unlinkEventsFrom(env.DB, id)] : [update]);
+        await env.DB.batch(dropLinks
+          ? [update, unlinkEventsFrom(env.DB, id), deleteInboundAddressesOf(env.DB, id)]
+          : [update]);
 
         const updated = await getProviderById(env.DB, id);
         return jsonResponse({
@@ -1442,6 +1454,7 @@ const handlers = {
 
         await env.DB.batch([
           unlinkEventsFrom(env.DB, id),
+          deleteInboundAddressesOf(env.DB, id),
           env.DB.prepare('DELETE FROM providers WHERE id = ?1').bind(id),
         ]);
         return jsonResponse({
@@ -1576,6 +1589,9 @@ const handlers = {
     ctx.waitUntil(processQueue(env));
     ctx.waitUntil(dispatchDueWebhookDeliveries(env).catch(err => {
       console.error('Scheduled webhook dispatch failed:', err);
+    }));
+    ctx.waitUntil(deleteOldReceivedMailNotices(env).catch(err => {
+      console.error('Clean-up of old received-mail notices failed:', err);
     }));
     // Move provider credentials off the API_SECRET-derived key once ENCRYPTION_KEY is set.
     ctx.waitUntil((async () => {
