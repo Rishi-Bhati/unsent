@@ -29,7 +29,7 @@ run('live worker', () => {
   it('health and authenticated status', async () => {
     expect((await unsent.health()).status).toBe('ok');
     const s = await unsent.status();
-    expect(Object.keys(s).sort()).toEqual(['failed', 'queued', 'sent', 'sending'].sort());
+    expect(Object.keys(s).sort()).toEqual(['failed', 'queued', 'queuedByPriority', 'sent', 'sending'].sort());
   });
 
   it('sends a text-only email and sees it delivered', async () => {
