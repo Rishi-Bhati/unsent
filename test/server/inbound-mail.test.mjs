@@ -675,6 +675,29 @@ describe('Notices for received mail', () => {
     assert.deepEqual(sentTo(failing), upTo(5), 'at most 5 notices per run, oldest first');
   });
 
+  test('webhooks take turns, so a backlog of one does not delay the notices of another', async () => {
+    await clearQueue();
+    const [failing, healthy] = [await hook(), await hook()];
+    answers.set(failing.path, 500);
+    await addDue(failing, 'email.received', 500, 60_000);
+    await addDue(healthy, 'email.received', 2, 1_000);
+    await cron();
+    await until(() => requestsTo(failing).length + requestsTo(healthy).length >= 5, 'first run');
+    await sleep(500);
+    assert.deepEqual(sentTo(healthy), upTo(2), 'delivered in the first run');
+    assert.deepEqual(sentTo(failing), upTo(3), 'at most 5 notices per run in all, oldest first');
+
+    // With 20 other events due there is one place for a notice. It goes to the webhook whose turn it is.
+    await clearQueue();
+    const other = await hook();
+    await addDue(other, 'email.sent', 20, 60_000);
+    await addDue(failing, 'email.received', 5, 1_000);
+    await addDue(healthy, 'email.received', 1, 30_000);
+    await cron();
+    await until(() => requestsTo(healthy).length >= 3, 'second run');
+    await clearQueue();
+  });
+
   test('a due notice still goes out when more than 20 other events are due', async () => {
     await clearQueue();
     const [other, w] = [await hook(), await hook()];
