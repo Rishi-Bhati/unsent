@@ -76,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Blind-copied recipients were disclosed in the delivered message. `worker-mailer` 1.2.x writes a literal `BCC:` header into the SMTP message containing every blind recipient, so anyone receiving (or later reading) the email could see the bcc list. `src/mailer.ts` now owns the `worker-mailer` import and disables the one method that emits that header; delivery is unchanged, because blind recipients are still offered in the SMTP `RCPT TO` envelope. Add `npm run test:bcc` (`scripts/test-bcc.mjs`) as a regression test. It asserts the bcc address reaches the envelope but appears in no header, and it fails if the shim is removed. `scripts/smtp-sink.mjs` now also records envelope recipients (`rcpt`).
+- Dashboard messages (toasts) no longer cover the tabs or buttons, go away when you change tab, wrap long text, and stay longer when they are long or report an error. Long web and email addresses now break after `/`, `.`, `-` and similar characters instead of in the middle of a word.
 
 ## [1.2.1] - 2026-11-03
 

@@ -2315,6 +2315,7 @@ export function renderDashboard(): string {
       font-size: 13px;
       margin-bottom: 14px;
       line-height: 1.45;
+      overflow-wrap: anywhere;
     }
     .result-banner.ok {
       background: rgba(5, 150, 105, 0.08);
@@ -3268,7 +3269,7 @@ export function renderDashboard(): string {
       <button type="button" class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="resolveConfirm(false)" aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
-      <p id="confirm-message" style="font-size:13.5px;color:var(--text-primary);line-height:1.5;margin:0;"></p>
+      <p id="confirm-message" style="font-size:13.5px;color:var(--text-primary);line-height:1.5;margin:0;overflow-wrap:anywhere;"></p>
       <div class="modal-actions">
         <button type="button" class="btn-subtle" id="confirm-cancel-btn" onclick="resolveConfirm(false)">Cancel</button>
         <button type="button" class="btn-subtle btn-danger-solid" id="confirm-ok-btn" onclick="resolveConfirm(true)">Confirm</button>
@@ -3316,7 +3317,7 @@ let currentLogsCache = [];
 function toast(msg, ok = true) {
   const el = document.getElementById('toast');
   hideToast();
-  el.textContent = msg;
+  el.innerHTML = escWrap(msg);
   el.style.top = '';
   placeToast();
   el.className = 'show ' + (ok ? 'tok' : 'terr');
@@ -4634,7 +4635,7 @@ function renderLogRow(e, pfx, cols) {
       + '</div>'
       + drawerExtraSections(e, bid)
       + (e.error_message || e.error
-          ? '<div style="background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.25);border-radius:6px;padding:10px 14px;color:var(--status-failed);font-family:var(--font-mono);font-size:12px;"><b>Error:</b> ' + esc(e.error_message || e.error) + '</div>'
+          ? '<div style="background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.25);border-radius:6px;padding:10px 14px;color:var(--status-failed);font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere;"><b>Error:</b> ' + escWrap(e.error_message || e.error) + '</div>'
           : '')
       + '<div>'
         + '<div class="drawer-tabs">'
@@ -6773,7 +6774,7 @@ function showConfirmModal(opts) {
     if (confirmResolver) confirmResolver(false);
     confirmResolver = resolve;
     document.getElementById('confirm-title').textContent = (opts && opts.title) || 'Confirm Action';
-    document.getElementById('confirm-message').textContent = (opts && opts.message) || '';
+    document.getElementById('confirm-message').innerHTML = escWrap(opts && opts.message);
     const okBtn = document.getElementById('confirm-ok-btn');
     okBtn.textContent = (opts && opts.confirmLabel) || 'Confirm';
     okBtn.className = (opts && opts.danger !== false) ? 'btn-subtle btn-danger-solid' : 'btn-action-primary';
@@ -7441,7 +7442,7 @@ async function testWebhook(id) {
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/test', { method: 'POST', body: {} });
     if (r.error && r.delivered === undefined) {
-      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + esc(errText(r)) + '</div></div>';
+      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(errText(r)) + '</div></div>';
     } else if (r.delivered) {
       res.innerHTML = '<div class="result-banner ok"><span class="rb-mark">✓</span><div><b>Test event delivered.</b> The endpoint answered HTTP ' + esc(r.status) + '.</div></div>';
     } else {
@@ -7450,7 +7451,7 @@ async function testWebhook(id) {
         + (r.error ? '<span class="mono" style="font-size:12px">' + esc(r.error) + '</span>' : '') + '</div></div>';
     }
   } catch (e) {
-    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + esc(e.message) + '</div></div>';
+    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(e.message) + '</div></div>';
   }
   loadDeliveries();
   fetchWebhooks();
@@ -7485,7 +7486,7 @@ async function loadDeliveries() {
             + '<td>' + deliveryStatusTag(d) + '</td>'
             + '<td class="mono" style="font-size:12px">' + (http === null || http === undefined ? '—' : esc(String(http))) + '</td>'
             + '<td class="mono" style="font-size:12px">' + (attempts === undefined || attempts === null ? '—' : esc(String(attempts))) + '</td>'
-            + '<td class="mono" style="font-size:11.5px;color:var(--text-muted);word-break:break-word;max-width:240px">' + esc([err, next].filter(Boolean).join(' · ') || '—') + '</td></tr>';
+            + '<td class="mono" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere;max-width:240px">' + escWrap([err, next].filter(Boolean).join(' · ') || '—') + '</td></tr>';
         }).join('')
       + '</tbody></table></div>';
   } catch (e) {
