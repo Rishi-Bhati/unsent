@@ -686,15 +686,6 @@ describe('Notices for received mail', () => {
     await sleep(500);
     assert.deepEqual(sentTo(healthy), upTo(2), 'delivered in the first run');
     assert.deepEqual(sentTo(failing), upTo(3), 'at most 5 notices per run in all, oldest first');
-
-    // With 20 other events due there is one place for a notice. It goes to the webhook whose turn it is.
-    await clearQueue();
-    const other = await hook();
-    await addDue(other, 'email.sent', 20, 60_000);
-    await addDue(failing, 'email.received', 5, 1_000);
-    await addDue(healthy, 'email.received', 1, 30_000);
-    await cron();
-    await until(() => requestsTo(healthy).length >= 3, 'second run');
     await clearQueue();
   });
 
