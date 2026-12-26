@@ -40,6 +40,7 @@ export function renderDashboard(receivedMail: boolean): string {
     }
 
     :root[data-theme="dark"] {
+      color-scheme: dark;
       --bg-base: #0e1013;
       --bg-surface: #16191e;
       --bg-subtle: #1d2127;
@@ -3231,7 +3232,7 @@ ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ───�
 
 ` : ''}<!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
 <div class="modal-overlay" id="whd-modal">
-  <div class="modal-card wide">
+  <div class="modal-card wide" style="max-width:960px">
     <div class="modal-header">
       <div style="min-width:0;">
         <h3 class="modal-title">Recent Deliveries</h3>
