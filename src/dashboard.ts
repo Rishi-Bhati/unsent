@@ -7448,7 +7448,7 @@ async function testWebhook(id) {
     } else {
       res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div><b>Test event not delivered.</b> '
         + (r.status ? 'The endpoint answered HTTP ' + esc(r.status) + '. ' : '')
-        + (r.error ? '<span class="mono" style="font-size:12px">' + esc(r.error) + '</span>' : '') + '</div></div>';
+        + (r.error ? '<span class="mono" style="font-size:12px">' + escWrap(r.error) + '</span>' : '') + '</div></div>';
     }
   } catch (e) {
     res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(e.message) + '</div></div>';
