@@ -11,6 +11,11 @@ import { sha256Hex } from './crypto';
 import { hitRateLimit, undoRateLimitHit, type RateLimitHit } from './ratelimit';
 import { WebhookInputError, readJsonObject } from './webhooks';
 
+/** Off unless RECEIVED_MAIL_ENABLED is exactly 'true'. */
+export function receivedMailEnabled(env: Env): boolean {
+  return env.RECEIVED_MAIL_ENABLED === 'true';
+}
+
 const MAX_SUBJECT_CHARS = 512;
 /** The id becomes part of an HTTP header (Unsent-Webhook-Id). */
 const RESEND_EMAIL_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;

@@ -25,6 +25,7 @@ export interface Env {
   NONCE_TTL_SECONDS?: string; // How long to keep used nonces in D1 (default: '300' = 5 minutes)
   ALLOWED_ORIGINS?: string;   // Comma-separated origins allowed to call the SDK/API-key endpoints from a browser (default: any, "*"). Admin endpoints are never cross-origin.
   PUBLIC_BASE_URL?: string;   // Optional public base URL returned by GET /api/keys (defaults to request origin)
+  RECEIVED_MAIL_ENABLED?: string; // 'true' = notices for received mail and /api/inbound-addresses* (default: off)
   SEND_RATE_LIMIT_PER_MINUTE?: string; // Max POST /api/send requests per minute across all clients; 429 rate_limited beyond it (default: unset/0 = unlimited)
   SMTP_HOST?: string;
   SMTP_PORT?: string;

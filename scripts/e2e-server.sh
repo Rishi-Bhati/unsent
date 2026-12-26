@@ -9,6 +9,7 @@
 #
 # `start` prints shell `export` lines; use:  eval "$(scripts/e2e-server.sh start 8811)"
 # Extra wrangler --var NAME:value pairs may be passed via UNSENT_E2E_EXTRA_VARS (space separated).
+# Notices for received mail are switched on; UNSENT_E2E_RECEIVED_MAIL=false starts the worker without them.
 # State lives in $E2E_ROOT/unsent-e2e-<port> (default /tmp).
 set -euo pipefail
 
@@ -82,6 +83,7 @@ nohup npx wrangler dev --port "$port" --persist-to "$dir/state" --test-scheduled
   --var SMTP_HOST:127.0.0.1 --var "SMTP_PORT:$sink_port" --var SMTP_SECURE:false --var SMTP_STARTTLS:false \
   --var SMTP_USERNAME:u --var SMTP_PASSWORD:p --var SMTP_FROM_EMAIL:noreply@e2e.test --var SMTP_THROTTLE_DELAY_MS:0 \
   --var ALLOW_PRIVATE_SMTP_HOST:true \
+  --var "RECEIVED_MAIL_ENABLED:${UNSENT_E2E_RECEIVED_MAIL:-true}" \
   --var ALLOW_PRIVATE_WEBHOOK_URLS:true --var WEBHOOK_RETRY_DELAY_MS:300 \
   --var "TEST_PROVIDER_BASE_URL:http://127.0.0.1:$fake_port" --var ALLOW_TEST_PROVIDER_BASE_URL:true \
   "${extra_args[@]}" \

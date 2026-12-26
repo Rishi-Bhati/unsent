@@ -167,6 +167,7 @@ Optional settings, one line each:
 
 - `PUBLIC_BASE_URL`: public base URL returned by `GET /api/keys` and shown in the dashboard code snippets (defaults to the request origin).
 - `ALLOWED_ORIGINS`: comma-separated origins allowed to call the SDK and API-key endpoints from a browser. Unset allows any origin.
+- `RECEIVED_MAIL_ENABLED`: `true` switches on [notices for received mail](#notices-for-received-mail). Off by default.
 - `SEND_RATE_LIMIT_PER_MINUTE`: maximum `POST /api/send` requests per minute across all clients. Unset means unlimited.
 - `ALLOW_LEGACY_CREDENTIAL_KEY`: `true` lets you save provider credentials without `ENCRYPTION_KEY`, using a key derived from `API_SECRET`. Not recommended.
 - `ALLOW_PRIVATE_SMTP_HOST`: `true` allows the `SMTP_HOST` fallback to be a private or loopback address. For local development only.
@@ -372,6 +373,8 @@ Things to know:
 
 ### Notices for Received Mail
 
+This is off by default. Set the variable `RECEIVED_MAIL_ENABLED` to `true` to switch it on. While it is off, `/api/inbound-addresses*` answers `404 received_mail_disabled`, the dashboard does not show the section, and received-mail events get `200 {"received":0}` and store nothing.
+
 If you receive mail with Resend, Unsent can tell your app when a mail for one of your addresses arrives. The notice says which mail it is and which of your addresses it was sent to. It does not contain the mail, so fetch that from Resend if you need it.
 
 Resend reports mail to *every* address of the domain. Unsent acts only on the addresses you list. Mail to any other address gets the same `200` reply, and Unsent stores and logs nothing about it.
@@ -443,6 +446,7 @@ Every error response has the same JSON shape:
 | 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata`, `invalid_webhook_url`, `bad_request` | The request is malformed, a send/webhook option failed validation, or the sender/provider is not configured |
 | 401 | `invalid_api_key`, `invalid_header`, `timestamp_skew`, `invalid_nonce`, `missing_signature`, `invalid_signature`, `nonce_reused`, `unauthorized` | Authentication or inbound provider signature verification failed |
 | 403 | `forbidden`, `sender_not_allowed` | Requires an admin dashboard session, or the sender is not in the managed API key's `allowed_from` list |
+| 404 | `received_mail_disabled` | Notices for received mail are switched off on this server |
 | 404 | `not_found` | Unknown route, email, webhook, API key, provider, or inbound address |
 | 409 | `idempotency_key_conflict` | Idempotency key reused with different content or held by another API key |
 | 409 | `conflict` | The inbound address is already listed, the provider has 50 already, or something changed at the same time |

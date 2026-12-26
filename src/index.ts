@@ -43,7 +43,7 @@ import {
   normalizePriorityValue,
 } from './sendOptions';
 import { handleWebhookAdminRoute, deleteOldReceivedMailNotices, dispatchDueWebhookDeliveries } from './webhooks';
-import { deleteInboundAddressesOf, handleInboundAddressAdminRoute } from './inboundMail';
+import { deleteInboundAddressesOf, handleInboundAddressAdminRoute, receivedMailEnabled } from './inboundMail';
 import { handleProviderEventsRoute } from './providerEvents';
 import { SERVER_VERSION, SERVER_FEATURES } from './version';
 
@@ -363,7 +363,7 @@ const handlers = {
       (url.pathname === '/' || url.pathname === '/dashboard' || url.pathname === '/index.html') &&
       (request.method === 'GET' || request.method === 'HEAD')
     ) {
-      return new Response(request.method === 'HEAD' ? null : renderDashboard(), {
+      return new Response(request.method === 'HEAD' ? null : renderDashboard(receivedMailEnabled(env)), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'X-Frame-Options': 'DENY',
@@ -887,6 +887,9 @@ const handlers = {
 
     // 4a1b. Addresses that raise a notice for received mail (admin session only; API keys get 403 forbidden)
     if (url.pathname === '/api/inbound-addresses' || url.pathname.startsWith('/api/inbound-addresses/')) {
+      if (!receivedMailEnabled(env)) {
+        return jsonResponse({ error: 'Received mail is switched off on this server (RECEIVED_MAIL_ENABLED)', code: 'received_mail_disabled' }, 404);
+      }
       if (!isAdminSession) {
         return jsonResponse({ error: 'Forbidden: Admin session required to manage inbound addresses', code: 'forbidden' }, 403);
       }

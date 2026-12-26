@@ -14,6 +14,7 @@ compatibility_flags = [ "nodejs_compat" ]
 # Optional: public base URL returned by GET /api/keys and the dashboard (defaults to request origin)
 # [vars]
 # PUBLIC_BASE_URL = "https://unsent.example.com"
+# RECEIVED_MAIL_ENABLED = "true" # optional: notices for received mail (off by default)
 
 [[d1_databases]]
 binding = "DB"

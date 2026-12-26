@@ -1,4 +1,5 @@
-export function renderDashboard(): string {
+/** `receivedMail`: show the Received Mail section and its row in the API docs. */
+export function renderDashboard(receivedMail: boolean): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2835,7 +2836,7 @@ export function renderDashboard(): string {
         </details>
       </div>
 
-      <div class="card">
+${receivedMail ? `      <div class="card">
         <div class="card-header">
           <div>
             <h2 class="card-title">Received Mail</h2>
@@ -2865,7 +2866,7 @@ export function renderDashboard(): string {
           </table>
         </div>
       </div>
-    </div>
+` : ''}    </div>
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
     <div id="v-docs" class="view">
@@ -3191,7 +3192,7 @@ export function renderDashboard(): string {
   </div>
 </div>
 
-<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ────────────────── -->
+${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ────────────────── -->
 <div class="modal-overlay" id="inbound-modal" role="dialog" aria-modal="true" aria-labelledby="inbound-modal-title">
   <div class="modal-card">
     <div class="modal-header">
@@ -3228,7 +3229,7 @@ export function renderDashboard(): string {
   </div>
 </div>
 
-<!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
+` : ''}<!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
 <div class="modal-overlay" id="whd-modal">
   <div class="modal-card wide">
     <div class="modal-header">
@@ -4356,7 +4357,7 @@ async function setDefault(id) {
 
 async function deleteProv(id) {
   const p = provsCache.find(x => x.id === id);
-  const inboundNote = p && p.type === 'resend' ? ' Its addresses under Received Mail are removed too.' : '';
+  const inboundNote = RECEIVED_MAIL && p && p.type === 'resend' ? ' Its addresses under Received Mail are removed too.' : '';
   if (!confirm('Are you sure you want to delete provider "' + id + '"?' + inboundNote)) return;
   try {
     const r = await api('/api/providers?id=' + encodeURIComponent(id), { method: 'DELETE' });
@@ -6565,8 +6566,8 @@ function renderApiReference() {
         ['email.bounced', 'The provider reported a bounce. <code>data.event</code> has <code>kind</code> (hard, soft, unknown), <code>recipient</code> and <code>reason</code>.'],
         ['email.complained', 'The recipient marked it as spam.'],
         ['email.delivered', 'The provider reported delivery (where available).'],
-        ['email.received', 'A notice that a mail arrived for one of your listed addresses. Set it up under Received Mail on the Keys &amp; Webhooks page; endpoints cannot subscribe to it. Its <code>data</code> differs from the payload below, see the README.'],
-        ['webhook.test', 'Sent by the dashboard "Send test" button.']
+${receivedMail ? `        ['email.received', 'A notice that a mail arrived for one of your listed addresses. Set it up under Received Mail on the Keys &amp; Webhooks page; endpoints cannot subscribe to it. Its <code>data</code> differs from the payload below, see the README.'],
+` : ''}        ['webhook.test', 'Sent by the dashboard "Send test" button.']
       ]) +
       '<div class="code-panel"><div class="code-panel-header"><span>Payload</span></div><pre><code>' + esc([
         '{ "id": "evt_9f2c…", "type": "email.bounced", "created_at": 1765700000000,',
@@ -6851,6 +6852,7 @@ function activeTag(on) {
 let apiKeysCache = [];
 let webhooksCache = [];
 let webhooksLoaded = false;
+const RECEIVED_MAIL = ${receivedMail};
 let inboundCache = null; // null until the first successful load
 let inboundEditing = null; // the row as it was when the form was opened
 let sendersCache = null;
@@ -7260,7 +7262,7 @@ async function deleteWebhook(id) {
   if (!w) return;
   const ok = await showConfirmModal({
     title: 'Delete Webhook Endpoint',
-    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped, and its addresses under Received Mail are removed.',
+    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped' + (RECEIVED_MAIL ? ', and its addresses under Received Mail are removed.' : '.'),
     confirmLabel: 'Delete Webhook',
     danger: true
   });
@@ -7276,6 +7278,7 @@ async function deleteWebhook(id) {
 
 // ── Received mail ─────────────────────────────────────────
 async function fetchInbound(btn) {
+  if (!RECEIVED_MAIL) return;
   setBtnBusy(btn, true);
   // The Refresh button also reloads what the section needs from the other lists.
   if (btn) { fetchProviders(); fetchWebhooks(); }
@@ -7303,6 +7306,7 @@ function resendProviders(keepId) {
 }
 
 function renderInbound() {
+  if (!RECEIVED_MAIL) return;
   const noProvider = provsLoaded && !resendProviders().length;
   const noWebhook = webhooksLoaded && !webhooksCache.length;
   document.getElementById('btn-new-inbound').disabled = !inboundCache || !resendProviders().length || !webhooksCache.length;

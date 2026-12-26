@@ -19,7 +19,7 @@ import {
   type WebhookEventType,
   type WebhookEmailEventDetail,
 } from './webhooks';
-import { queueReceivedMailNotices } from './inboundMail';
+import { queueReceivedMailNotices, receivedMailEnabled } from './inboundMail';
 import {
   extractClientIp,
   hitRateLimit,
@@ -775,6 +775,7 @@ export async function handleProviderEventsRoute(
   }
 
   if (provider.type === 'resend' && parsedBody?.type === 'email.received') {
+    if (!receivedMailEnabled(env)) return { status: 200, body: { received: 0 } };
     let queued: number;
     try {
       queued = await queueReceivedMailNotices(env, provider.id, parsedBody);
