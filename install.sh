@@ -12,7 +12,7 @@
 #   --domain HOST        custom domain to serve from; pass '' to use the *.workers.dev URL
 #   --admin-user NAME    dashboard login name, default "admin"
 #   --db-name NAME       D1 database name, default "reportary-email-db"
-#   --ref REF            git tag or branch to clone, default "main" (or REPO_REF env var);
+#   --ref REF            git tag or branch to install, default "main" (or REPO_REF env var);
 #                        pinning to a release tag is recommended
 #   --show-secrets       print credentials at the end (only when stdout is a TTY)
 #
@@ -24,6 +24,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/Rishi-Bhati/unsent.git"
+REF_SET=0; [ -z "${REPO_REF:-}" ] || REF_SET=1
 REPO_REF="${REPO_REF:-main}"
 DB_NAME="reportary-email-db"
 LOCAL_ONLY=0
@@ -36,6 +37,7 @@ OPT_WORKER_NAME_SET=0
 OPT_ADMIN_USER=""
 OPT_ADMIN_USER_SET=0
 CUSTOM_DOMAIN=""
+KEEP_ROUTES=0
 WORKER_NAME=""
 ACCOUNT_ID=""
 
@@ -119,7 +121,7 @@ while [ $# -gt 0 ]; do
     --worker-name) [ $# -ge 2 ] || die "--worker-name needs a value"; OPT_WORKER_NAME="$2"; OPT_WORKER_NAME_SET=1; shift ;;
     --domain) [ $# -ge 2 ] || die "--domain needs a value (use --domain '' for none)"; OPT_DOMAIN="$2"; shift ;;
     --admin-user) [ $# -ge 2 ] || die "--admin-user needs a value"; OPT_ADMIN_USER="$2"; OPT_ADMIN_USER_SET=1; shift ;;
-    --ref) [ $# -ge 2 ] || die "--ref needs a value"; REPO_REF="$2"; shift ;;
+    --ref) [ $# -ge 2 ] || die "--ref needs a value"; REPO_REF="$2"; REF_SET=1; shift ;;
     -h|--help) usage ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
@@ -194,6 +196,12 @@ bootstrap() {
   WORKDIR="$(pwd)/unsent"
   if [ -d "$WORKDIR/.git" ]; then
     info "Using the existing checkout at $WORKDIR"
+    if [ "$REF_SET" -eq 1 ]; then
+      git -C "$WORKDIR" fetch --depth 1 origin "$REPO_REF" && git -C "$WORKDIR" checkout --detach FETCH_HEAD \
+        || die "Could not switch $WORKDIR to $REPO_REF. Nothing was changed on Cloudflare. If git names files you changed, move them away and try again."
+      cd "$WORKDIR"
+      return
+    fi
     git -C "$WORKDIR" pull --ff-only || warn "Could not update the existing checkout; continuing with it as is."
   else
     info "Cloning into $WORKDIR (ref: $REPO_REF)"
@@ -259,6 +267,9 @@ configure_env() {
   if [ -f .env ]; then
     warn "An .env already exists and was left untouched, so your current credentials are unchanged."
     info "To generate a fresh .env, move the old one away (mv .env .env.old) and run this script again."
+    # A second run keeps the Worker name and domain in wrangler.toml unless new ones were passed.
+    WORKER_NAME="$OPT_WORKER_NAME"
+    if [ "${OPT_DOMAIN+set}" = set ]; then CUSTOM_DOMAIN="$OPT_DOMAIN"; else KEEP_ROUTES=1; fi
     return
   fi
 
@@ -388,11 +399,11 @@ patch_wrangler_toml() {
   [ -n "$account_id" ] && validate_account_id "$account_id"
   [ -n "${CUSTOM_DOMAIN:-}" ] && validate_domain "$CUSTOM_DOMAIN"
 
-  DB_ID="$db_id" WORKER_NAME="$worker_name" ACCOUNT_ID="$account_id" CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}" node - <<'NODE'
+  DB_ID="$db_id" WORKER_NAME="$worker_name" ACCOUNT_ID="$account_id" CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}" KEEP_ROUTES="$KEEP_ROUTES" node - <<'NODE'
 const fs = require('fs');
 const path = 'wrangler.toml';
 let text = fs.readFileSync(path, 'utf8');
-const { DB_ID, WORKER_NAME, ACCOUNT_ID, CUSTOM_DOMAIN } = process.env;
+const { DB_ID, WORKER_NAME, ACCOUNT_ID, CUSTOM_DOMAIN, KEEP_ROUTES } = process.env;
 
 if (WORKER_NAME) {
   const val = JSON.stringify(WORKER_NAME);
@@ -409,14 +420,16 @@ if (ACCOUNT_ID) {
   else text = text.replace(/^(name\s*=.*)$/m, (_m, p1) => `${p1}\naccount_id = ${val}`);
 }
 
-// `routes` names a zone the operator must own. The checked-in value points at this repository's own
-// domain, which would fail for everyone else, so replace it: keep a domain the operator supplied and
-// otherwise remove the block so the Worker uses its *.workers.dev URL.
+// `routes` names a zone the operator must own: set the domain they supplied, or remove the block so the
+// Worker uses its *.workers.dev URL. A second run without --domain leaves it as it is.
 const routeBlock = /^routes\s*=\s*\[[\s\S]*?^\]\s*\n?/m;
 if (CUSTOM_DOMAIN) {
   const block = `routes = [\n  { pattern = ${JSON.stringify(CUSTOM_DOMAIN)}, custom_domain = true }\n]\n`;
-  text = routeBlock.test(text) ? text.replace(routeBlock, () => block) : text + '\n' + block;
-} else if (routeBlock.test(text)) {
+  text = text.replace(routeBlock, '');
+  // Before the first [table]: below one it would belong to that table and be ignored.
+  const at = text.search(/^\[/m);
+  text = at < 0 ? text + '\n' + block : text.slice(0, at) + block + '\n' + text.slice(at);
+} else if (KEEP_ROUTES !== '1' && routeBlock.test(text)) {
   text = text.replace(routeBlock, '');
 }
 text = text.replace(/\n{3,}/g, '\n\n');
@@ -427,6 +440,8 @@ NODE
   [ -n "$worker_name" ] && info "Worker name set to $worker_name"
   if [ -n "${CUSTOM_DOMAIN:-}" ]; then
     info "Custom domain set to $CUSTOM_DOMAIN"
+  elif [ "$KEEP_ROUTES" -eq 1 ]; then
+    dim "Custom domain left as it is in wrangler.toml"
   else
     dim "No custom domain: the Worker will be served from its *.workers.dev URL"
   fi
@@ -515,6 +530,12 @@ apply_migrations() {
   if [ "$LOCAL_ONLY" -eq 1 ]; then
     npm run db:migrate:local
     info "Local database ready (.wrangler/state)"
+    # wrangler dev reads .dev.vars, not .env. Without it nobody can sign in.
+    if [ -f .dev.vars ]; then
+      warn "A .dev.vars already exists and was left untouched; it holds the login for the local copy."
+    else
+      npm run secrets:deploy
+    fi
   else
     npm run db:migrate:local
     npm run db:migrate:prod
@@ -566,6 +587,7 @@ main() {
   if root=$(find_project_root); then
     cd "$root"
     dim "Using the checkout at $root"
+    [ "$REF_SET" -eq 0 ] || warn "--ref is not used here: this installs the version that is checked out. Switch with git checkout."
   else
     bootstrap
   fi
