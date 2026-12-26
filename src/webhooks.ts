@@ -472,24 +472,26 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
  * Up to `limit` due deliveries, oldest first. Anyone can cause received-mail notices by sending mail,
  * so other events go first and notices take at most 5 of the places left. One place is kept for a
  * due notice, so that other events cannot hold notices back for ever either. Webhooks take turns with
- * their notices, so that the backlog of one does not delay the others. No notice is returned unless
- * `withNotices` is set.
+ * the places for notices, so that the backlog of one does not delay the others; if there is only one
+ * place, the oldest notice gets it. No notice is returned unless `withNotices` is set.
  */
 async function findDueDeliveries(db: D1Database, now: number, limit: number, withNotices: boolean): Promise<DueDeliveryRow[]> {
-  const due = (types: string, max: string, turn: string) => `SELECT * FROM (
+  // Other events have no `turn` in their ORDER BY: SQLite then reads them in index order and stops at the
+  // limit, instead of reading and sorting everything that is due.
+  const due = (types: string, max: string, turn: string, order: string) => `SELECT * FROM (
     SELECT d.*, w.url, w.secret_encrypted, w.previous_secret_encrypted,
            w.previous_secret_expires_at, w.is_active AS webhook_is_active,
            ${turn} AS turn
     FROM webhook_deliveries d
     JOIN webhooks w ON w.id = d.webhook_id
     WHERE d.status = 'pending' AND d.next_attempt_at <= ?1 AND d.event_type ${types}
-    ORDER BY turn ASC, d.next_attempt_at ASC, d.id ASC
+    ORDER BY ${order}d.next_attempt_at ASC, d.id ASC
     LIMIT ${max}
   )`;
   const { results } = await db.prepare(`
-    ${due("<> 'email.received'", '?2', '0')}
+    ${due("<> 'email.received'", '?2', '0', '')}
     UNION ALL
-    ${due("= 'email.received'", '?3', 'ROW_NUMBER() OVER (PARTITION BY d.webhook_id ORDER BY d.next_attempt_at, d.id)')}
+    ${due("= 'email.received'", '?3', 'ROW_NUMBER() OVER (PARTITION BY d.webhook_id ORDER BY d.next_attempt_at, d.id)', 'turn ASC, ')}
     ORDER BY turn ASC, next_attempt_at ASC, id ASC
   `).bind(now, limit, withNotices ? MAX_RECEIVED_NOTICES_PER_RUN : 0).all<DueDeliveryRow>();
   const isNotice = (row: DueDeliveryRow) => row.event_type === 'email.received';
@@ -500,11 +502,13 @@ async function findDueDeliveries(db: D1Database, now: number, limit: number, wit
 
 /** Fail and empty every waiting notice for received mail, so that none is sent after a later switch-on. */
 async function failWaitingNotices(db: D1Database, now: number): Promise<void> {
+  // `+status` and `created_at > 0` make SQLite use the index that holds received-mail rows only. By
+  // status it would read every waiting event in each run.
   try {
     await db.prepare(`
       UPDATE webhook_deliveries
       SET status = 'failed', last_error = 'Received mail is switched off', payload_json = '', updated_at = ?1
-      WHERE event_type = 'email.received' AND status = 'pending'
+      WHERE event_type = 'email.received' AND +status = 'pending' AND created_at > 0
     `).bind(now).run();
   } catch {
     // Tried again in the next run; other events still go out.
