@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 
 const envPath = path.join(__dirname, '.env');
 if (!fs.existsSync(envPath)) {
-  console.error("Error: .env file not found! Please copy .env.example or create a .env file.");
+  console.error("Error: .env file not found! Create it first: see Step 5 in README.md.");
   process.exit(1);
 }
 

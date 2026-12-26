@@ -26,7 +26,7 @@ describe('install.sh run again', () => {
     script('node_modules/.bin/wrangler', `echo "wrangler $*" >> calls.log
 case "$1 $2" in
   "whoami ") echo "You are logged in: ${'a'.repeat(32)}, ${'b'.repeat(32)}" ;;
-  "d1 list") echo "99999999-2222-3333-4444-555555555555 reportary-email-db-old"; echo "11111111-2222-3333-4444-555555555555 reportary-email-db" ;;
+  "d1 list") echo "22222222-2222-3333-4444-555555555555 my-other-db"; echo "99999999-2222-3333-4444-555555555555 reportary-email-db-old"; echo "11111111-2222-3333-4444-555555555555 reportary-email-db" ;;
 esac`);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -67,5 +67,12 @@ esac`);
     writeFileSync(join(dir, 'wrangler.toml'), file('wrangler.toml').replace('a'.repeat(32), 'b'.repeat(32)));
     install();
     assert.match(file('wrangler.toml'), /^account_id = "b{32}"$/m);
+  });
+
+  test('the npm migration scripts work with any database name', () => {
+    install('--db-name', 'my-other-db');
+    assert.match(file('wrangler.toml'), /^binding = "DB"$/m);
+    const { scripts } = JSON.parse(file('package.json'));
+    for (const name of ['db:migrate:local', 'db:migrate:prod']) assert.match(scripts[name], /migrations apply DB /);
   });
 });
