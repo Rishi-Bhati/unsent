@@ -59,7 +59,7 @@ For production, pin a release tag instead of piping `main`. The `--ref` flag clo
 curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/main/install.sh | bash -s -- --ref <tag>
 ```
 
-Replace `<tag>` with a release tag from the repository's Releases or tags list. `main` may contain unreleased changes.
+Replace `<tag>` with a release tag from the repository's Releases or tags list. Choose one newer than 1.2.1: older releases were not made for this installer. `main` may contain unreleased changes.
 
 It asks for the dashboard username, Worker name and (optionally) a custom domain and fallback SMTP account. Anything you skip takes a safe default. Useful flags:
 
@@ -151,17 +151,20 @@ ADMIN_PASSWORD=your_dashboard_password
 # Optional: hours that idempotency keys are remembered (default 24, range 1-720)
 # IDEMPOTENCY_TTL_HOURS=24
 
-# Optional legacy/fallback SMTP credentials
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_STARTTLS=true
-SMTP_USERNAME=your_email@gmail.com
-SMTP_PASSWORD=your_app_password
-SMTP_FROM_EMAIL=your_email@gmail.com
-SMTP_FROM_NAME=Email Service
-SMTP_THROTTLE_DELAY_MS=1000
+# Optional fallback SMTP account, used when no provider in the dashboard can send.
+# Leave these commented out if you add your provider in the dashboard.
+# SMTP_HOST=smtp.gmail.com
+# SMTP_PORT=587
+# SMTP_SECURE=false
+# SMTP_STARTTLS=true
+# SMTP_USERNAME=your_email@gmail.com
+# SMTP_PASSWORD=your_app_password
+# SMTP_FROM_EMAIL=your_email@gmail.com
+# SMTP_FROM_NAME=Email Service
+# SMTP_THROTTLE_DELAY_MS=1000
 ```
+
+Keep a copy of `ENCRYPTION_KEY` somewhere safe. Without it the saved provider logins, API keys and webhook secrets in the database cannot be read again.
 
 Optional settings, one line each:
 
@@ -171,6 +174,13 @@ Optional settings, one line each:
 - `SEND_RATE_LIMIT_PER_MINUTE`: maximum `POST /api/send` requests per minute across all clients. Unset means unlimited.
 - `ALLOW_LEGACY_CREDENTIAL_KEY`: `true` lets you save provider credentials without `ENCRYPTION_KEY`, using a key derived from `API_SECRET`. Not recommended.
 - `ALLOW_PRIVATE_SMTP_HOST`: `true` allows the `SMTP_HOST` fallback to be a private or loopback address. For local development only.
+
+To run it on your own computer first, copy the settings to `.dev.vars` and start it. The dashboard is then at http://localhost:8787:
+
+```bash
+npm run secrets:deploy
+npm run dev
+```
 
 Deploy secrets to Cloudflare:
 
@@ -189,9 +199,70 @@ npm run deploy
 Once deployed, your live service URL will be displayed in the terminal:
 `https://<name in wrangler.toml>.<your-subdomain>.workers.dev`
 
+### Send your first email
+
+1. Open the service URL and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD` from `.env`.
+2. Under **Providers**, choose **+ Add Provider** and enter an account with an email service (Resend, SendGrid, Mailgun, Postmark or SMTP). The From address must be one that service lets you send from.
+3. Choose **Test** next to the provider and send a test email to yourself.
+4. Under **Keys & Webhooks**, choose **+ New Key**. The signing secret is shown only once, so save it now.
+5. Under **API Docs**, copy the example for your language, put in the key and the secret, and run it. The email appears under **Logs**, first as **Staged** and shortly after as **Dispatched**.
+
 ## Upgrading
 
-Before you upgrade an existing deployment, read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md). The main changes are:
+Run these steps in the checkout you deployed from, in this order. Pick a quiet moment: between the database update and the new code going live, and for longer if that deploy fails, the old code can answer sends with `500`. A send that got a `500` was not accepted and can be repeated.
+
+1. Read the Upgrade notes for the release you are installing in [CHANGELOG.md](CHANGELOG.md), and the list at the end of this section.
+2. Back up the database and your settings, outside the checkout. The backup contains the text of your emails, so keep it private. Without the `ENCRYPTION_KEY` from `.env`, the saved provider logins in it cannot be read.
+
+   ```bash
+   npx wrangler d1 export DB --remote --output=../unsent-backup.sql
+   cp .env ../unsent-backup.env
+   cp wrangler.toml ../unsent-backup.wrangler.toml
+   ```
+
+3. Get the new version. Releases up to 1.2.1 included a `wrangler.toml`, which newer ones do not, so when you leave one of those, set yours aside and put it back:
+
+   ```bash
+   git fetch --tags
+   git checkout -- wrangler.toml   # only when you are on 1.2.1 or older
+   git checkout <tag>
+   cp ../unsent-backup.wrangler.toml wrangler.toml
+   npm install
+   ```
+
+4. Update the database and deploy. This one command does both, in the right order:
+
+   ```bash
+   npm run deploy
+   ```
+
+5. Check it: `https://<your-service>/api/health` answers with `"status":"ok"`, you can sign in, and a test email arrives.
+
+### If an upgrade goes wrong
+
+- **The database update failed**: the new code was not deployed. Fix the reported problem and run `npm run deploy` again. Migrations that were already applied are skipped.
+- **The database was updated but the deploy failed**: run `npm run deploy` again soon, because the old code may not be able to send with the new database.
+- **You want the old version back**: the database stays as it is, only the code goes back. Versions up to 1.2.1 need an index that migration `0010` removed, and without it every send fails with `500`. Put it back first:
+
+  ```bash
+  npx wrangler d1 execute DB --remote --command "CREATE UNIQUE INDEX IF NOT EXISTS idx_emails_idempotency_key ON emails(idempotency_key)"
+  npx wrangler rollback
+  ```
+
+  This is refused if two API keys have used the same idempotency key. Remove the index again when you next upgrade, just before `npm run deploy`:
+
+  ```bash
+  npx wrangler d1 execute DB --remote --command "DROP INDEX IF EXISTS idx_emails_idempotency_key"
+  ```
+
+- **The data itself is damaged**: load the backup into a new, empty database with the commands below, then put its name and ID into `wrangler.toml` and run `npm run deploy`. Everything since the backup is missing, and emails that were still queued in it are sent, even if they went out after the backup was made.
+
+  ```bash
+  npx wrangler d1 create unsent-restored
+  npx wrangler d1 execute unsent-restored --remote --file=../unsent-backup.sql
+  ```
+
+### What changes for existing deployments
 
 - Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
 - Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, and `0012_inbound_addresses.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
@@ -428,6 +499,7 @@ The webhook then receives, signed like every other delivery:
 - An empty or whitespace-only key (an empty `idempotency_key` field, or an `Idempotency-Key` header that is present but empty) is rejected with `400` and code `invalid_idempotency_key`. It is not ignored.
 - The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header. When `reply_to`, `headers`, `priority`, or `metadata` are provided, they are included in the fingerprint; replays of pre-upgrade requests without them still match.
 - Idempotency keys are scoped per API key: reusing a key with a different message, or reusing a key held by another API key, returns `409` with code `idempotency_key_conflict`.
+- After an email has finally failed (three attempts), repeating the request with the same key returns that failed email and does not send it again. To try again, send it with a new key. A `failed` email with fewer than three `attempts` is still being retried.
 - Each retry still needs a fresh `X-Nonce` and `X-Timestamp` in `signed`/`full` mode; only the idempotency key stays the same.
 - Keys are remembered for 24 hours by default, counted from when the original email was created. Set `IDEMPOTENCY_TTL_HOURS` (1 to 720) to change this. After a key expires, sending with it creates a new email and the key moves to that email. An invalid `IDEMPOTENCY_TTL_HOURS` makes sends that carry a key fail with `500` and code `server_misconfigured`.
 

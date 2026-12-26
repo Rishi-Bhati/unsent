@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
+- Follow the new step-by-step guide under "Upgrading" in the README: it covers the backup, the order and going back.
+- Leaving 1.2.1 or older: `git checkout` refuses to replace a `wrangler.toml` you edited, because those releases included the file. Copy it out of the checkout first and put it back afterwards.
+- Versions up to 1.2.1 cannot send with the updated database (every `POST /api/send` answers `500`), because migration `0010` replaces an index they need. `wrangler rollback` alone is therefore not enough: put the index back first, as described in the README.
 - Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, and `0012_inbound_addresses.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
 - Apply `0012_inbound_addresses.sql` before the new Worker code runs and before you add `email.received` to a Resend webhook. Without the table, and with `RECEIVED_MAIL_ENABLED=true`, every received-mail event is answered with `503`. List the addresses first and switch on `email.received` last. If you roll back to an older version, check or empty the `inbound_addresses` table before you deploy this one again: the older version does not remove the addresses of a provider that is deleted or created again.
 - Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
@@ -75,6 +78,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `install.sh`, when run again: it keeps a custom domain and the chosen Cloudflare account, writes `routes` above the first table (below one, Wrangler ignored it), picks the database with exactly the given name, and `--local-only` writes `.dev.vars` so you can sign in locally. `--ref` also switches a clone that already exists.
+- `--db-name` works: the migration scripts in `package.json` use the binding `DB` instead of the default database name, so installing and `npm run deploy` no longer fail with another name.
+- Dashboard: clearer wording for errors, attempts and times, the whole deliveries table fits its dialog, and scrollbars follow the dark theme.
 - Blind-copied recipients were disclosed in the delivered message. `worker-mailer` 1.2.x writes a literal `BCC:` header into the SMTP message containing every blind recipient, so anyone receiving (or later reading) the email could see the bcc list. `src/mailer.ts` now owns the `worker-mailer` import and disables the one method that emits that header; delivery is unchanged, because blind recipients are still offered in the SMTP `RCPT TO` envelope. Add `npm run test:bcc` (`scripts/test-bcc.mjs`) as a regression test. It asserts the bcc address reaches the envelope but appears in no header, and it fails if the shim is removed. `scripts/smtp-sink.mjs` now also records envelope recipients (`rcpt`).
 - Dashboard messages (toasts) no longer cover the tabs or buttons, go away when you change tab, wrap long text, and stay longer when they are long or report an error. Long web and email addresses now break after `/`, `.`, `-` and similar characters instead of in the middle of a word.
 
