@@ -80,7 +80,7 @@ describe('Received mail switched off', () => {
     assert.deepEqual([res.status, res.data], [200, { received: 0 }]);
     assert.equal((await deliver(event, randomBytes(24))).status, 401);
     const [counts] = await localD1(`SELECT (SELECT COUNT(*) FROM webhook_deliveries) AS deliveries,
-      (SELECT COUNT(*) FROM email_events) AS events, (SELECT COUNT(*) FROM rate_limits WHERE bucket LIKE 'inbound:%') AS hits`);
+      (SELECT COUNT(*) FROM email_events) AS events, (SELECT COUNT(*) FROM rate_limits WHERE bucket LIKE 'inbound%') AS hits`);
     assert.deepEqual(counts, { deliveries: 0, events: 0, hits: 0 });
   });
 

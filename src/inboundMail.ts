@@ -22,6 +22,8 @@ const RESEND_EMAIL_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Anyone can send mail to a listed address, so notices per signing entry and day (UTC) are limited. */
 const MAX_NOTICES_PER_PROVIDER_PER_DAY = 500;
+/** Lower than the limit above, so that mail to one address cannot use up the notices of all others. */
+const MAX_NOTICES_PER_ADDRESS_PER_DAY = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Every received mail loads the entry's rows, so their number is limited. */
 const MAX_ADDRESSES_PER_PROVIDER = 50;
@@ -30,9 +32,16 @@ const MAX_ADDRESS_LENGTH = 254;
 const ADDRESS_RE = /^[a-z0-9!#$%&'+/=?^_`{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
 interface MatchRow {
+  id: number;
   address: string;
   webhook_id: string;
   forward_subject: number;
+}
+
+/** One hit in the daily limit `bucket`, kept so that it can be given back. */
+interface CountedHit {
+  bucket: string;
+  hit: RateLimitHit;
 }
 
 /**
@@ -69,7 +78,7 @@ function cutSubject(subject: string): string {
 
 /**
  * Queue one notice per webhook for a verified `email.received` event and return how many were added.
- * Above the daily limit notices are dropped, because an error would make Resend repeat the event and
+ * Above the daily limits notices are dropped, because an error would make Resend repeat the event and
  * could disable the webhook. Throws if the notices could not be stored: the caller must then ask
  * Resend to send the event again.
  */
@@ -79,7 +88,7 @@ export async function queueReceivedMailNotices(env: Env, providerId: string, eve
 
   // Rows whose webhook is missing or switched off are left out, like webhooks for other events.
   const { results: rows } = await env.DB.prepare(`
-    SELECT a.address, a.webhook_id, a.forward_subject
+    SELECT a.id, a.address, a.webhook_id, a.forward_subject
     FROM inbound_addresses a JOIN webhooks w ON w.id = a.webhook_id
     WHERE a.provider_id = ?1 AND a.is_active = 1 AND w.is_active = 1
     ORDER BY a.address
@@ -103,29 +112,43 @@ export async function queueReceivedMailNotices(env: Env, providerId: string, eve
     .map(value => (typeof value === 'string' ? Date.parse(value) : NaN))
     .find(Number.isFinite) ?? now;
 
-  const bucket = `inbound:${providerId}`;
-  const hits: RateLimitHit[] = [];
-  // Give back what was counted for a notice that was not stored: only notices use up the limit.
-  const giveBack = (unused: RateLimitHit[]) =>
-    Promise.all(unused.map(hit => undoRateLimitHit(env.DB, bucket, hit).catch(() => {})));
+  /** What was counted for each notice in `inserts`, in the same order. */
+  const counted: CountedHit[][] = [];
+  // Give back what was counted for a notice that was not stored: only notices use up the limits.
+  const giveBack = (unused: CountedHit[][]) =>
+    Promise.all(unused.flat().map(({ bucket, hit }) => undoRateLimitHit(env.DB, bucket, hit).catch(() => {})));
+  /** Count one notice. False above the limit, which is logged once a day, so that a flood does not fill the log. */
+  const countNotice = async (hits: CountedHit[], bucket: string, limit: number, subject: string): Promise<boolean> => {
+    const hit = await hitRateLimit(env.DB, bucket, DAY_MS);
+    if (hit.count === limit + 1) console.warn(`Received-mail notices dropped: daily limit for ${subject} reached`);
+    if (hit.count > limit) return false;
+    hits.push({ bucket, hit });
+    return true;
+  };
 
   const inserts: D1PreparedStatement[] = [];
   for (const [webhookId, matched] of byWebhook) {
-    let hit: RateLimitHit;
+    const hits: CountedHit[] = [];
+    counted.push(hits);
+    let providerFull = false;
     try {
-      hit = await hitRateLimit(env.DB, bucket, DAY_MS);
+      // The addresses come first, so that a dropped notice does not count for the provider. One address
+      // below its limit is enough. The bucket has the row id: no address may end up in `rate_limits`.
+      for (const row of matched) {
+        await countNotice(hits, `inbound-address:${row.id}`, MAX_NOTICES_PER_ADDRESS_PER_DAY, 'one address');
+      }
+      if (hits.length > 0) {
+        providerFull = !await countNotice(hits, `inbound:${providerId}`, MAX_NOTICES_PER_PROVIDER_PER_DAY, 'this provider');
+      }
     } catch (err) {
-      await giveBack(hits);
+      await giveBack(counted);
       throw err;
     }
-    if (hit.count > MAX_NOTICES_PER_PROVIDER_PER_DAY) {
-      // Logged once a day, so that a flood does not fill the log as well.
-      if (hit.count === MAX_NOTICES_PER_PROVIDER_PER_DAY + 1) {
-        console.warn('Received-mail notices dropped: daily limit for this provider reached');
-      }
-      break;
+    if (hits.length === 0 || providerFull) {
+      await giveBack([counted.pop()!]);
+      if (providerFull) break;
+      continue;
     }
-    hits.push(hit);
     const addresses = matched.map(row => row.address).sort();
     const hash = (await sha256Hex(addresses.join('\n'))).slice(0, 12);
     const eventId = `rcv_${data.email_id}_${hash}`;
@@ -158,12 +181,12 @@ export async function queueReceivedMailNotices(env: Env, providerId: string, eve
   try {
     stored = await env.DB.batch(inserts);
   } catch (err) {
-    await giveBack(hits);
+    await giveBack(counted);
     throw err;
   }
-  const unused = hits.filter((_, i) => !stored[i].meta?.changes);
+  const unused = counted.filter((_, i) => !stored[i].meta?.changes);
   await giveBack(unused);
-  return hits.length - unused.length;
+  return counted.length - unused.length;
 }
 
 /**
@@ -177,7 +200,6 @@ export function deleteInboundAddressesOf(db: D1Database, providerId: string): D1
 // ── Admin endpoints (/api/inbound-addresses*, admin session only) ──────────
 
 interface InboundAddressRow extends MatchRow {
-  id: number;
   provider_id: string;
   is_active: number;
   created_at: number;

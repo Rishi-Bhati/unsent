@@ -575,16 +575,58 @@ describe('Notices for received mail', () => {
     await notices(w, 3); // a replay on another day works
   });
 
-  test('only stored notices count towards the limit, and a failing counter gives a 503', async () => {
-    const { e, w, address } = await setup();
+  const ADDRESS_LINE = 'Received-mail notices dropped: daily limit for one address reached';
+  const addressCount = async (row) =>
+    (await localD1(`SELECT COALESCE(SUM(count), 0) AS n FROM rate_limits WHERE bucket = 'inbound-address:${row.id}'`))[0].n;
+  const setAddressCount = (row, count) => {
+    const start = Math.floor(Date.now() / DAY) * DAY;
+    return localD1(`INSERT OR REPLACE INTO rate_limits (bucket, window_start, count, expires_at)
+      VALUES ('inbound-address:${row.id}', ${start}, ${count}, ${start + DAY})`);
+  };
+
+  test('above the limit of 200 notices per address and day, other addresses of the entry still get theirs', async () => {
+    const { e, w, address, row } = await setup();
+    const [w2, second, third] = [await hook(), addr('second'), addr('third')];
+    const row2 = await list(e, w2, second);
+    const row3 = await list(e, w, third);
+    await setAddressCount(row, 199);
+    const logBefore = workerLog().length;
+    const logged = () => workerLog().slice(logBefore).split(ADDRESS_LINE).length - 1;
+
+    await deliverOk(e, received({ to: [address] })); // 200
+    await notices(w, 1);
+    const dropped = received({ to: [address] });
+    await Promise.all(Array.from({ length: 8 }, () => deliverOk(e, dropped)));
+    await notices(w, 1);
+    assert.equal(await countOf(e), 1, 'dropped notices do not use up the limit of the entry');
+    await until(() => logged() === 1, 'one log line');
+
+    await deliverOk(e, received({ to: [address, second] })); // full and free, different webhooks
+    assert.deepEqual((await notices(w2, 1))[0].data.addresses, [second]);
+    await notices(w, 1);
+    await deliverOk(e, received({ to: [address, third] })); // full and free, same webhook
+    assert.deepEqual((await notices(w, 2))[1].data.addresses, [address, third].sort());
+    assert.deepEqual([await countOf(e), await addressCount(row2), await addressCount(row3)], [3, 1, 1]);
+
+    assert.equal(logged(), 1);
+    assert.ok(!workerLog().slice(logBefore).includes(address));
+    assert.deepEqual(await localD1("SELECT bucket FROM rate_limits WHERE bucket LIKE '%@%'"), [], 'no address in the counters');
+    await setAddressCount(row, 0);
+    await deliverOk(e, dropped);
+    await notices(w, 3); // a replay on another day works
+  });
+
+  test('only stored notices count towards the limits, and a failing counter gives a 503', async () => {
+    const { e, w, address, row } = await setup();
+    const counts = async () => [await countOf(e), await addressCount(row)];
     await deliverOk(e, received({ to: [addr('other')] }));
     await deliverOk(e, received({ to: [address], email_id: 'not usable' }));
-    assert.deepEqual(await localD1(`SELECT * FROM rate_limits WHERE bucket = 'inbound:${e.id}'`), [], 'no write without a notice');
+    assert.deepEqual(await localD1(`SELECT * FROM rate_limits WHERE bucket IN ('inbound:${e.id}', 'inbound-address:${row.id}')`), [], 'no write without a notice');
 
     answers.set(w.path, 500);
     const event = received({ to: [address] });
     for (let i = 0; i < 3; i++) await deliverOk(e, event);
-    assert.equal(await countOf(e), 1, 'repeats of a waiting notice');
+    assert.deepEqual(await counts(), [1, 1], 'repeats of a waiting notice');
 
     const trigger = uid('trg');
     await localD1(`CREATE TRIGGER ${trigger} BEFORE INSERT ON webhook_deliveries WHEN NEW.webhook_id = '${w.id}'
@@ -594,7 +636,11 @@ describe('Notices for received mail', () => {
     } finally {
       await localD1(`DROP TRIGGER ${trigger}`);
     }
-    assert.equal(await countOf(e), 1, 'notices that could not be stored');
+    assert.deepEqual(await counts(), [1, 1], 'notices that could not be stored');
+
+    await setCount(e, 500);
+    await deliverOk(e, received({ to: [address] }));
+    assert.equal(await addressCount(row), 1, 'dropped by the limit of the entry');
 
     await localD1('ALTER TABLE rate_limits RENAME TO rate_limits_away');
     try {
