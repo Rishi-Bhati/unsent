@@ -444,7 +444,7 @@ Things to know:
 
 ### Notices for Received Mail
 
-This is off by default. Set the variable `RECEIVED_MAIL_ENABLED` to `true` to switch it on. While it is off, `/api/inbound-addresses*` answers `404 received_mail_disabled`, the dashboard does not show the section, and received-mail events get `200 {"received":0}` and store nothing.
+This is off by default. Set the variable `RECEIVED_MAIL_ENABLED` to `true` to switch it on. While it is off, `/api/inbound-addresses*` answers `404 received_mail_disabled`, the dashboard does not show the section, and received-mail events get `200 {"received":0}` and store nothing. Notices still waiting when you switch it off are not sent: the next run (every minute) marks them as failed and empties them, and they stay that way if you switch it on again.
 
 If you receive mail with Resend, Unsent can tell your app when a mail for one of your addresses arrives. The notice says which mail it is and which of your addresses it was sent to. It does not contain the mail, so fetch that from Resend if you need it.
 

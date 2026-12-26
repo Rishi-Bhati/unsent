@@ -10,11 +10,12 @@
 # `start` prints shell `export` lines; use:  eval "$(scripts/e2e-server.sh start 8811)"
 # Extra wrangler --var NAME:value pairs may be passed via UNSENT_E2E_EXTRA_VARS (space separated).
 # Notices for received mail are switched on; UNSENT_E2E_RECEIVED_MAIL=false starts the worker without them.
+# UNSENT_E2E_KEEP_STATE=1 keeps the database of the previous start on this port.
 # State lives in $E2E_ROOT/unsent-e2e-<port> (default /tmp).
 set -euo pipefail
 
 cmd="${1:-}"; port="${2:-}"; mode="${3:-full}"
-[[ -n "$cmd" && -n "$port" ]] || { sed -n '2,12p' "$0" >&2; exit 2; }
+[[ -n "$cmd" && -n "$port" ]] || { sed -n '2,14p' "$0" >&2; exit 2; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${E2E_ROOT:-/tmp}/unsent-e2e-$port"
 sink_port=$((port + 1000))
@@ -44,7 +45,8 @@ esac
 [[ "$mode" =~ ^(full|signed|api-key-only)$ ]] || { echo "bad mode: $mode" >&2; exit 2; }
 stop
 mkdir -p "$dir/server"
-rm -rf "$dir/server/src" "$dir/server/migrations" "$dir/state"
+rm -rf "$dir/server/src" "$dir/server/migrations"
+[[ -n "${UNSENT_E2E_KEEP_STATE:-}" ]] || rm -rf "$dir/state"
 cp -r "$root/src" "$root/migrations" "$root/tsconfig.json" "$root/package.json" "$dir/server/"
 ln -sfn "$root/node_modules" "$dir/server/node_modules"
 cat > "$dir/server/wrangler.toml" <<TOML

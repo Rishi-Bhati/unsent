@@ -15,6 +15,7 @@ import {
 } from './crypto';
 import { isDisallowedHost } from './providers';
 import { ROOT_KEY_ID } from './apiKeys';
+import { receivedMailEnabled } from './inboundMail';
 
 export const WEBHOOK_EVENTS = [
   'email.sent',
@@ -470,9 +471,10 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
 /**
  * Up to `limit` due deliveries, oldest first. Anyone can cause received-mail notices by sending mail,
  * so other events go first and notices take at most 5 of the places left. One place is kept for a
- * due notice, so that other events cannot hold notices back for ever either.
+ * due notice, so that other events cannot hold notices back for ever either. No notice is returned
+ * unless `withNotices` is set.
  */
-async function findDueDeliveries(db: D1Database, now: number, limit: number): Promise<DueDeliveryRow[]> {
+async function findDueDeliveries(db: D1Database, now: number, limit: number, withNotices: boolean): Promise<DueDeliveryRow[]> {
   const due = (types: string, max: string) => `SELECT * FROM (
     SELECT d.*, w.url, w.secret_encrypted, w.previous_secret_encrypted,
            w.previous_secret_expires_at, w.is_active AS webhook_is_active
@@ -485,11 +487,25 @@ async function findDueDeliveries(db: D1Database, now: number, limit: number): Pr
   const { results } = await db.prepare(`
     ${due("<> 'email.received'", '?2')} UNION ALL ${due("= 'email.received'", '?3')}
     ORDER BY next_attempt_at ASC, id ASC
-  `).bind(now, limit, MAX_RECEIVED_NOTICES_PER_RUN).all<DueDeliveryRow>();
+  `).bind(now, limit, withNotices ? MAX_RECEIVED_NOTICES_PER_RUN : 0).all<DueDeliveryRow>();
   const isNotice = (row: DueDeliveryRow) => row.event_type === 'email.received';
   const others = results.filter(row => !isNotice(row));
   const notices = results.filter(isNotice).slice(0, Math.max(1, limit - others.length));
   return [...others.slice(0, limit - notices.length), ...notices];
+}
+
+/** Fail and empty every waiting notice for received mail, so that none is sent after a later switch-on. */
+async function failWaitingNotices(db: D1Database, now: number): Promise<void> {
+  try {
+    await db.prepare(`
+      UPDATE webhook_deliveries
+      SET status = 'failed', last_error = 'Received mail is switched off', payload_json = '', updated_at = ?1
+      WHERE event_type = 'email.received' AND status = 'pending'
+    `).bind(now).run();
+  } catch {
+    // Tried again in the next run; other events still go out.
+    console.error('Waiting received-mail notices could not be marked as failed');
+  }
 }
 
 /**
@@ -499,9 +515,11 @@ async function findDueDeliveries(db: D1Database, now: number, limit: number): Pr
  */
 export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promise<number> {
   const now = Date.now();
+  const withNotices = receivedMailEnabled(env);
+  if (!withNotices) await failWaitingNotices(env.DB, now);
   let due: DueDeliveryRow[];
   try {
-    due = await findDueDeliveries(env.DB, now, limit);
+    due = await findDueDeliveries(env.DB, now, limit, withNotices);
   } catch (err) {
     console.error('Failed to scan due webhook deliveries:', err);
     return 0;

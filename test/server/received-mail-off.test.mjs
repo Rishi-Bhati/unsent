@@ -105,4 +105,58 @@ describe('Received mail switched off', () => {
       assert.equal(html.match(/<div\b/g).length - html.match(/<\/div>/g).length, on.match(/<div\b/g).length - on.match(/<\/div>/g).length);
     }
   });
+
+  const cron = async () => {
+    assert.equal((await fetch(`${getEnv().baseUrl}/__scheduled`)).status, 200);
+    await new Promise((r) => setTimeout(r, 700));
+  };
+  /** Rows as they are left when notices were switched on: due, some of them tried before. */
+  const addWaiting = (type, prefix, count, attempts = 0) => localD1(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+    INSERT INTO webhook_deliveries (webhook_id, event_id, event_type, payload_json, status, attempts, next_attempt_at, created_at, updated_at)
+    SELECT '${webhookId}', '${prefix}' || i, '${type}', '{"id":"${prefix}' || i || '","subject":"Waiting"}', 'pending', ${attempts}, ${Date.now() - 60_000}, ${Date.now()}, 1 FROM n`);
+  const noticeRows = () => localD1(`SELECT status, last_error, MAX(payload_json) AS payload_json, COUNT(*) AS n
+    FROM webhook_deliveries WHERE event_type = 'email.received' GROUP BY 1, 2 ORDER BY 1`);
+
+  test('waiting notices are not sent but failed and emptied, all in one run, while other events go out', async () => {
+    deliveries.length = 0;
+    await addWaiting('email.received', 'rcv_', 30, 2);
+    await addWaiting('email.delivered', 'evt_a', 1);
+    await cron();
+    assert.deepEqual(deliveries.map((d) => d.id), ['evt_a1']);
+    assert.deepEqual(await noticeRows(), [{ status: 'failed', last_error: 'Received mail is switched off', payload_json: '', n: 30 }]);
+  });
+
+  test('waiting notices are not sent either if they could not be marked as failed', async () => {
+    deliveries.length = 0;
+    await localD1("DELETE FROM webhook_deliveries WHERE event_type = 'email.received'");
+    await localD1(`CREATE TRIGGER keep_waiting BEFORE UPDATE ON webhook_deliveries WHEN NEW.last_error = 'Received mail is switched off'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    try {
+      await addWaiting('email.received', 'rcv_', 2);
+      await addWaiting('email.delivered', 'evt_b', 1);
+      await cron();
+      assert.deepEqual(deliveries.map((d) => d.id), ['evt_b1']);
+      assert.deepEqual((await noticeRows()).map((r) => [r.status, r.n]), [['pending', 2]]);
+    } finally {
+      await localD1('DROP TRIGGER keep_waiting');
+    }
+    await cron();
+    assert.deepEqual((await noticeRows()).map((r) => [r.status, r.n]), [['failed', 2]]);
+  });
+
+  // Last, because it restarts the worker of this file.
+  test('switching on again sends none of the old notices', async () => {
+    deliveries.length = 0;
+    await run(['stop', port]);
+    for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+      if (!(await fetch(`${getEnv().baseUrl}/api/health`).catch(() => null))) break;
+    }
+    await run(['start', port, 'full'], { UNSENT_E2E_RECEIVED_MAIL: 'true', UNSENT_E2E_KEEP_STATE: '1' });
+    assert.equal((await apiRequest('GET', '/api/inbound-addresses', { token: await adminLogin() })).status, 200, 'switched on');
+    await localD1("UPDATE webhook_deliveries SET next_attempt_at = 1 WHERE event_type = 'email.received'");
+    await addWaiting('email.received', 'rcv_new', 1);
+    await cron();
+    assert.deepEqual(deliveries.map((d) => d.id), ['rcv_new1'], 'only the new one');
+    assert.deepEqual((await noticeRows()).map((r) => [r.status, r.n]), [['delivered', 1], ['failed', 2]]);
+  });
 });
