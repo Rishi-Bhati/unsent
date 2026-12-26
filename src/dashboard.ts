@@ -7476,7 +7476,7 @@ async function loadDeliveries() {
   if (!id || !box) return;
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/deliveries?limit=50');
-    if (r.error) { box.innerHTML = '<div class="muted-note">' + esc(errText(r)) + '</div>'; return; }
+    if (r.error) { box.innerHTML = '<div class="muted-note" style="overflow-wrap:anywhere">' + escWrap(errText(r)) + '</div>'; return; }
     const list = r.deliveries || [];
     if (!list.length) { box.innerHTML = '<div class="empty-state" style="padding:32px 12px"><div style="font-size:12.5px;">No deliveries yet. Send a test event or an email to see attempts here.</div></div>'; return; }
     box.innerHTML = '<div class="table-container docs-table"><table class="int-table"><thead><tr><th>Time</th><th>Event</th><th>Result</th><th>HTTP</th><th>Attempts</th><th>Error / next retry</th></tr></thead><tbody>'
