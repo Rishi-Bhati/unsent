@@ -288,7 +288,7 @@ export async function verifyRequest(
   }
 
   if (!isValidSig) {
-    return { ok: false, code: 'invalid_signature', reason: 'Invalid signature (request headers or body may have been tampered with)' };
+    return { ok: false, code: 'invalid_signature', reason: 'Invalid signature (wrong API secret, or the headers or body changed after signing)' };
   }
 
   // ── Step 5: Atomic Nonce Replay Protection (full mode only) ─────────────

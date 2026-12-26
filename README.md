@@ -436,7 +436,7 @@ The webhook then receives, signed like every other delivery:
 Every error response has the same JSON shape:
 
 ```json
-{ "error": "Unauthorized", "code": "invalid_signature", "reason": "Invalid signature (request headers or body may have been tampered with)" }
+{ "error": "Unauthorized", "code": "invalid_signature", "reason": "Invalid signature (wrong API secret, or the headers or body changed after signing)" }
 ```
 
 `error` is a readable message, `reason` adds detail when available, and `code` is stable, so branch on `code`:

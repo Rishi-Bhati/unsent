@@ -2,7 +2,7 @@
 export const SERVER_VERSION = '1.2.1';
 
 /**
- * Features this server supports, reported by GET /api/health so clients (for example Bydel's adapter) can detect
+ * Features this server supports, reported by GET /api/health so clients can detect
  * older servers without a test send. Ids match CONTRACT/README: u1 reply_to + allowlisted headers, u2 GET /api/senders,
  * u3 priority, u4 signed webhooks + provider events, u5 metadata, u6 several API keys.
  */

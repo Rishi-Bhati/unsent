@@ -460,7 +460,7 @@ export async function processQueue(env: Env): Promise<void> {
             sharedSmtpMailer = null;
           }
         }
-      } else if (!sendSuccess) {
+      } else if (!sendSuccess && candidateProviders.length === 0) {
         failoverHistory.push({
           provider: 'None',
           type: 'none',

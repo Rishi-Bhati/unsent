@@ -673,7 +673,9 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
       provider_id: failProv.id,
     });
     assert.equal(failSend.status, 202);
-    await waitForEmailStatus(failSend.data.id, ['failed']);
+    const failedMail = await waitForEmailStatus(failSend.data.id, ['failed']);
+    assert.match(failedMail.error, /Quota Fail Provider/);
+    assert.doesNotMatch(failedMail.error, /No email providers configured/, 'a provider is configured, it only failed');
 
     const listAfterFail = await apiRequest('GET', '/api/providers', { token });
     const failProvState = listAfterFail.data.providers.find((p) => p.id === failProv.id);

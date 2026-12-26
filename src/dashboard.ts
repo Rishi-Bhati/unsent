@@ -2477,11 +2477,11 @@ export function renderDashboard(receivedMail: boolean): string {
 
     <div id="auth-login-form">
       <div class="form-control">
-        <label>Username</label>
+        <label for="login-username">Username</label>
         <input type="text" id="login-username" placeholder="admin" autocomplete="username" />
       </div>
       <div class="form-control">
-        <label>Password</label>
+        <label for="login-password">Password</label>
         <input type="password" id="login-password" placeholder="••••••••••••" autocomplete="current-password" />
       </div>
       <button class="btn-action-primary" id="btn-signin" style="margin-top:16px;" onclick="doAuth()">Sign In</button>
@@ -2548,12 +2548,12 @@ export function renderDashboard(receivedMail: boolean): string {
         <div class="metric-card">
           <div class="metric-title">Escaped</div>
           <div class="metric-number" style="color:var(--status-delivered)" id="count-sent">0</div>
-          <div class="metric-caption">Delivery verified</div>
+          <div class="metric-caption">Accepted by the provider</div>
         </div>
         <div class="metric-card">
           <div class="metric-title">Struck</div>
           <div class="metric-number" style="color:var(--status-failed)" id="count-failed">0</div>
-          <div class="metric-caption">Exhausted retries</div>
+          <div class="metric-caption">Failed (tried up to 3 times)</div>
         </div>
       </div>
 
@@ -2574,7 +2574,7 @@ export function renderDashboard(receivedMail: boolean): string {
                   <th>Subject</th>
                   <th>Status</th>
                   <th>Circuit</th>
-                  <th>Timestamp (UTC)</th>
+                  <th>Time (local)</th>
                 </tr>
               </thead>
               <tbody id="dash-emails">
@@ -2735,8 +2735,8 @@ export function renderDashboard(receivedMail: boolean): string {
                 <th>Subject</th>
                 <th>Status</th>
                 <th>Circuit</th>
-                <th>Attempts</th>
-                <th>Timestamp (UTC)</th>
+                <th>Failed attempts</th>
+                <th>Time (local)</th>
               </tr>
             </thead>
             <tbody id="logs-body">
@@ -3128,7 +3128,7 @@ ${receivedMail ? `      <div class="card">
         <input type="hidden" id="kf-id">
         <div class="form-control">
           <label>Label *</label>
-          <input type="text" id="kf-label" maxlength="100" placeholder="e.g. Bydel production" required autocomplete="off">
+          <input type="text" id="kf-label" maxlength="100" placeholder="e.g. Shop production" required autocomplete="off">
         </div>
         <div class="form-control">
           <label>Allowed sender addresses</label>
@@ -3634,7 +3634,9 @@ document.addEventListener('keydown', function(ev) {
 });
 
 // ── Status Tags ───────────────────────────────────────────
-function sbadge(s) {
+function sbadge(s, attempts) {
+  // The queue tries a failed email again until it has 3 failed attempts (src/queue.ts).
+  if (s === 'failed' && attempts < 3) return '<span class="status-tag tag-staged" title="The last try failed. Unsent tries again, up to 3 times."><span class="tag-dot">↻</span>Retrying</span>';
   if (s === 'sent') return '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Dispatched</span>';
   if (s === 'queued') return '<span class="status-tag tag-staged"><span class="tag-dot">○</span>Staged</span>';
   if (s === 'sending') return '<span class="status-tag tag-staged"><span class="tag-dot">◐</span>In Transit</span>';
@@ -4607,7 +4609,7 @@ function renderLogRow(e, pfx, cols) {
     + '<td style="text-align:center"><span class="caret-btn" id="caret-' + bid + '">▶</span></td>'
     + '<td class="mono" style="font-size:13px;font-weight:500">' + esc(to) + '</td>'
     + '<td>' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(e.subject || '(no subject)') + attBadge + metaChips(e.metadata, 3, true) + '</td>'
-    + '<td>' + sbadge(e.status) + '</td>'
+    + '<td>' + sbadge(e.status, e.attempts) + '</td>'
     + '<td>' + tbadge(e.provider_used || 'auto') + '</td>'
     + (cols === 7 ? '<td class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</td>' : '')
     + '<td class="mono" style="font-size:12px;color:var(--text-muted)">' + fmt(e.created_at) + '</td>'
@@ -4624,7 +4626,7 @@ function renderLogRow(e, pfx, cols) {
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Status</div>'
-          + '<div class="meta-v">' + sbadge(e.status) + '</div>'
+          + '<div class="meta-v">' + sbadge(e.status, e.attempts) + '</div>'
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Execution Latency</div>'
@@ -4635,8 +4637,8 @@ function renderLogRow(e, pfx, cols) {
           + '<div class="meta-v">' + escWrap(e.provider_used || 'auto') + '</div>'
         + '</div>'
         + '<div class="meta-card">'
-          + '<div class="meta-k">Attempts</div>'
-          + '<div class="meta-v">' + (e.attempts || 0) + ' / 5</div>'
+          + '<div class="meta-k">Failed attempts</div>'
+          + '<div class="meta-v">' + (e.attempts || 0) + ' / 3</div>'
         + '</div>'
         + drawerExtraCards(e)
       + '</div>'
@@ -6541,7 +6543,7 @@ function renderApiReference() {
         '{ "senders": [ { "email": "news@example.com", "name": "Example News", "requires_provider_id": false,',
         '                 "providers": [ { "id": "prov_abc123", "name": "Resend main", "type": "resend", ... } ] } ],',
         '  "default_sender": "news@example.com",',
-        '  "api_key": { "id": "key_1a2b3c4d", "label": "Bydel prod", "restricted": true } }'
+        '  "api_key": { "id": "key_1a2b3c4d", "label": "Shop production", "restricted": true } }'
       ].join(NL)) + '</code></pre></div>' +
       docEndpoint('GET', '/api/logs', 'List emails. Each item includes <code>idempotency_key</code>. Attachments are listed as <code>{ filename, mimeType, size }</code> without content.') +
       docTable(['Query', 'Default', 'Notes'], [
