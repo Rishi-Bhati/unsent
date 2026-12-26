@@ -7319,7 +7319,7 @@ function renderInbound() {
     const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
     return '<tr>'
       + '<td data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
-      + '<td data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub">' + esc(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
       + '<td data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
       + '<td data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
       + '<td><div class="row-actions">'
