@@ -584,7 +584,7 @@ export function renderDashboard(): string {
       font-size: 12px;
       font-family: var(--font-mono);
       color: var(--text-primary);
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
 
     .drawer-tabs {
@@ -644,7 +644,7 @@ export function renderDashboard(): string {
       line-height: 1.55;
       color: var(--text-primary);
       white-space: pre-wrap;
-      word-break: break-all;
+      overflow-wrap: anywhere;
       max-height: 540px;
       overflow-y: auto;
     }
@@ -1623,7 +1623,7 @@ export function renderDashboard(): string {
       font-family: var(--font-mono);
       font-size: 12px;
       color: var(--text-primary);
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
     .docs-details {
       margin: 4px 0 8px;
@@ -1833,9 +1833,15 @@ export function renderDashboard(): string {
 
     /* ── TOAST ───────────────────────────────────────────────── */
     #toast {
+      /* placeToast() sets top, so that no tab or button is covered. */
       position: fixed;
-      bottom: 24px;
+      top: 0;
       right: 24px;
+      max-width: min(420px, calc(100vw - 24px));
+      max-height: 45vh;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
       border-radius: 8px;
@@ -1844,12 +1850,12 @@ export function renderDashboard(): string {
       font-weight: 500;
       color: var(--text-primary);
       box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
-      transform: translateY(60px);
+      transform: translateY(12px);
       opacity: 0;
       transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
       z-index: 2000;
       display: flex;
-      align-items: center;
+      align-items: baseline;
       gap: 8px;
       pointer-events: none;
     }
@@ -1857,7 +1863,6 @@ export function renderDashboard(): string {
     #toast.show {
       transform: translateY(0);
       opacity: 1;
-      pointer-events: auto;
     }
 
     #toast.tok::before {
@@ -2011,8 +2016,8 @@ export function renderDashboard(): string {
       border-bottom: 1px solid var(--border-subtle);
     }
     .kv-row:last-child { border-bottom: none; }
-    .kv-row .k { color: var(--text-muted); word-break: break-all; }
-    .kv-row .v { color: var(--text-primary); word-break: break-all; }
+    .kv-row .k { color: var(--text-muted); overflow-wrap: anywhere; }
+    .kv-row .v { color: var(--text-primary); overflow-wrap: anywhere; }
     @media (max-width: 640px) {
       .kv-row { grid-template-columns: 1fr; gap: 2px; }
       .event-item { grid-template-columns: 14px 1fr; gap: 4px 10px; }
@@ -2047,7 +2052,7 @@ export function renderDashboard(): string {
       font-family: var(--font-mono);
       font-size: 11.5px;
       color: var(--text-muted);
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
     .event-time {
       font-family: var(--font-mono);
@@ -2138,7 +2143,7 @@ export function renderDashboard(): string {
       font-family: var(--font-mono);
       font-size: 12.5px;
       font-weight: 500;
-      word-break: break-all;
+      overflow-wrap: anywhere;
       max-width: 340px;
     }
     .root-row td { background: var(--bg-subtle); }
@@ -2441,6 +2446,7 @@ export function renderDashboard(): string {
       .nav-tab { font-size: 12px; padding: 6px 8px; }
       .form-grid { grid-template-columns: 1fr; gap: 0; }
       .modal-overlay { padding: 10px; }
+      #toast { right: 12px; }
       .modal-body { padding: 16px; }
       .header-actions .btn-subtle span { display: none; }
     }
@@ -3223,7 +3229,7 @@ export function renderDashboard(): string {
     <div class="modal-header">
       <div style="min-width:0;">
         <h3 class="modal-title">Recent Deliveries</h3>
-        <div class="cell-sub mono" id="whd-url" style="font-size:11.5px;color:var(--text-muted);word-break:break-all;"></div>
+        <div class="cell-sub mono" id="whd-url" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere;"></div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
         <button class="btn-subtle btn-xs" id="whd-refresh" onclick="loadDeliveries()">Refresh</button>
@@ -3271,7 +3277,7 @@ export function renderDashboard(): string {
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 
 <script>
 // ── Theme Engine (Light-First by Default) ──────────────────
@@ -3309,10 +3315,55 @@ let currentLogsCache = [];
 // ── Helpers ────────────────────────────────────────────────
 function toast(msg, ok = true) {
   const el = document.getElementById('toast');
+  hideToast();
   el.textContent = msg;
+  el.style.top = '';
+  placeToast();
   el.className = 'show ' + (ok ? 'tok' : 'terr');
+  // Errors and long messages take longer to read.
+  el._t = setTimeout(hideToast, Math.min(15000, Math.max(ok ? 3200 : 6000, el.textContent.length * 70)));
+  // The page can scroll, reload a list or open a dialog under the toast.
+  el._p = setInterval(() => { if (Date.now() - toastScrolledAt > 200) placeToast(); }, 300);
+}
+
+function hideToast() {
+  const el = document.getElementById('toast');
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.className = ''; }, 3200);
+  clearInterval(el._p);
+  el.className = '';
+}
+
+let toastScrolledAt = 0;
+window.addEventListener('scroll', () => { toastScrolledAt = Date.now(); }, { capture: true, passive: true });
+
+// Puts the toast at the lowest spot where it covers no control, and leaves it there while that spot stays free.
+// In a crowded form it may cover a text field, but never a tab or a button if any other spot is left.
+function placeToast() {
+  const el = document.getElementById('toast');
+  const gap = 6, edge = window.innerWidth > 560 ? 24 : 10;
+  const view = window.visualViewport;
+  const end = view ? Math.min(window.innerHeight, view.offsetTop + view.height) : window.innerHeight;
+  const height = el.offsetHeight, left = el.offsetLeft, right = left + el.offsetWidth;
+  const rectsOf = selector => Array.from(document.querySelectorAll(selector)).filter(function(c) {
+    const b = c.getBoundingClientRect();
+    if (!b.width || !b.height || b.bottom <= 0 || b.top >= end || b.right <= left || b.left >= right) return false;
+    // Only what can be seen: not hidden behind a dialog or the header, not cut off by a scrolling box.
+    const x1 = Math.max(b.left, 0), x2 = Math.min(b.right, window.innerWidth), y1 = Math.max(b.top, 0), y2 = Math.min(b.bottom, end);
+    return [[0.5, 0.5], [0.1, 0.2], [0.9, 0.2], [0.1, 0.8], [0.9, 0.8]].some(function(f) {
+      const hit = document.elementFromPoint(x1 + (x2 - x1) * f[0], y1 + (y2 - y1) * f[1]);
+      return hit && c.contains(hit);
+    });
+  }).map(c => c.getBoundingClientRect());
+  const covered = (rects, top) => rects.filter(b => b.bottom > top - gap && b.top < top + height + gap);
+  const now = parseFloat(el.style.top);
+  for (const selector of ['header, button, a[href], input, select, textarea, summary, .c-select-trigger', 'header, button, a[href], .c-select-trigger']) {
+    const rects = rectsOf(selector);
+    if (now >= 0 && now + height <= end && !covered(rects, now).length) return;
+    let top = end - edge - height;
+    for (let hit; top >= gap && (hit = covered(rects, top)).length;) top = Math.min(...hit.map(b => b.top)) - height - gap - 1;
+    if (top >= gap) { el.style.top = top + 'px'; return; }
+  }
+  if (!(now >= 0 && now + height <= end)) el.style.top = Math.max(gap, end - edge - height) + 'px';
 }
 
 async function sha256hex(s) {
@@ -3369,6 +3420,10 @@ async function api(path, opts = {}) {
 }
 
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').split(String.fromCharCode(96)).join('&#96;').split(String.fromCharCode(47)).join('&#47;').split(String.fromCharCode(92)).join('&#92;');
+
+// Escapes raw text for HTML and lets a long address break after / . - and the like instead of inside a word.
+// Takes the raw text, never escaped HTML. <wbr> adds nothing to text that is copied.
+const escWrap = s => (String(s || '').match(/[^/.?&=_:@-]*[/.?&=_:@-]+|[^/.?&=_:@-]+/g) || []).map(esc).join('<wbr>');
 
 const fmt = iso => {
   if (!iso) return '—';
@@ -3889,6 +3944,9 @@ function switchView(id, updateHistory) {
   if (updateHistory && id === 'v-logs') {
     activeLogEmailId = null;
   }
+
+  // A message belongs to the view it was raised in. Reloading the same view keeps it.
+  if (!document.getElementById(id).classList.contains('active')) hideToast();
 
   document.querySelectorAll('.view').forEach(function(v) { v.classList.remove('active'); });
   document.querySelectorAll('.nav-tab').forEach(function(t) { t.classList.remove('active'); });
@@ -4552,7 +4610,7 @@ function renderLogRow(e, pfx, cols) {
         + '<div class="meta-card">'
           + '<div class="meta-k">Transmission ID</div>'
           + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">'
-            + '<span>' + esc(e.id) + '</span>'
+            + '<span>' + escWrap(e.id) + '</span>'
             + '<button class="btn-subtle" style="height:22px;padding:0 6px;font-size:11px;" onclick="copyVal(\\'' + esc(e.id) + '\\', this)">Copy</button>'
           + '</div>'
         + '</div>'
@@ -4566,7 +4624,7 @@ function renderLogRow(e, pfx, cols) {
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Provider Routed</div>'
-          + '<div class="meta-v">' + esc(e.provider_used || 'auto') + '</div>'
+          + '<div class="meta-v">' + escWrap(e.provider_used || 'auto') + '</div>'
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Attempts</div>'
@@ -5977,7 +6035,7 @@ function renderDocSteps() {
   const info = DOC_AUTH_MODES[mode];
   el.innerHTML =
     '<div class="docs-steps">' +
-      '<div class="docs-step"><span class="docs-step-n">1</span><div><div class="docs-step-t">POST JSON to</div><code class="docs-step-code">' + esc(c.url) + '/api/send</code></div></div>' +
+      '<div class="docs-step"><span class="docs-step-n">1</span><div><div class="docs-step-t">POST JSON to</div><code class="docs-step-code">' + escWrap(c.url + '/api/send') + '</code></div></div>' +
       '<div class="docs-step"><span class="docs-step-n">2</span><div><div class="docs-step-t">Add auth headers</div><div class="docs-step-d">' + info.headers.map(h => '<code>' + h + '</code>').join(' ') + '</div></div></div>' +
       '<div class="docs-step"><span class="docs-step-n">3</span><div><div class="docs-step-t">Get back 202 and an id</div><div class="docs-step-d">The email is queued and sent within about a minute.</div></div></div>' +
     '</div>' +
@@ -6555,15 +6613,15 @@ function drawerExtraCards(e) {
   if (e.api_key_id !== undefined) {
     const kid = e.api_key_id;
     out += '<div class="meta-card"><div class="meta-k">API Key</div><div class="meta-v">'
-      + (kid ? esc(keyLabel(kid)) + (kid !== 'root' ? ' <span style="color:var(--text-muted)">' + esc(kid) + '</span>' : '') : '<span style="color:var(--text-muted)">Dashboard / legacy</span>')
+      + (kid ? escWrap(keyLabel(kid)) + (kid !== 'root' ? ' <span style="color:var(--text-muted)">' + escWrap(kid) + '</span>' : '') : '<span style="color:var(--text-muted)">Dashboard / legacy</span>')
       + '</div></div>';
   }
   if (e.reply_to) {
-    out += '<div class="meta-card"><div class="meta-k">Reply-To</div><div class="meta-v">' + esc(e.reply_to) + '</div></div>';
+    out += '<div class="meta-card"><div class="meta-k">Reply-To</div><div class="meta-v">' + escWrap(e.reply_to) + '</div></div>';
   }
   if (e.provider_message_id) {
     out += '<div class="meta-card"><div class="meta-k">Provider Message ID</div>'
-      + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>' + esc(e.provider_message_id) + '</span>'
+      + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>' + escWrap(e.provider_message_id) + '</span>'
       + '<button class="btn-subtle" style="height:22px;padding:0 6px;font-size:11px;flex-shrink:0;" data-v="' + esc(e.provider_message_id) + '" onclick="copyVal(this.dataset.v, this)">Copy</button></div></div>';
   }
   return out;
@@ -6582,7 +6640,7 @@ function drawerExtraSections(e, bid) {
     }
     if (hasHeaders) {
       out += '<div><div class="drawer-section-title">Custom headers</div><div class="kv-list">'
-        + Object.keys(headers).map(k => '<div class="kv-row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(headers[k]) + '</span></div>').join('')
+        + Object.keys(headers).map(k => '<div class="kv-row"><span class="k">' + escWrap(k) + '</span><span class="v">' + escWrap(headers[k]) + '</span></div>').join('')
         + '</div></div>';
     }
     out += '</div>';
@@ -6605,7 +6663,7 @@ function renderEventTimeline(events) {
     const type = String(ev.type || 'event').replace(/^email[.]/, '');
     const cls = type === 'delivered' ? 'ev-delivered' : type === 'bounced' ? 'ev-bounced' : type === 'complained' ? 'ev-complained' : 'ev-other';
     const kind = ev.kind ? ' · ' + esc(ev.kind) : '';
-    const sub = [ev.recipient, ev.reason, ev.provider_event ? 'provider: ' + ev.provider_event : ''].filter(Boolean).map(esc).join(' · ');
+    const sub = [ev.recipient, ev.reason, ev.provider_event ? 'provider: ' + ev.provider_event : ''].filter(Boolean).map(escWrap).join(' · ');
     return '<li class="event-item"><span class="event-dot ' + cls + '">●</span>'
       + '<div class="event-main"><span class="event-type ' + cls + '">' + esc(type.charAt(0).toUpperCase() + type.slice(1)) + '</span>' + kind
       + (sub ? '<div class="event-sub">' + sub + '</div>' : '') + '</div>'
@@ -7083,7 +7141,7 @@ function renderWebhooks() {
     return;
   }
   tb.innerHTML = webhooksCache.map(w => '<tr>'
-    + '<td><div class="url-cell">' + esc(w.url) + '</div><div class="cell-sub">' + (w.description ? esc(w.description) + ' · ' : '') + esc(w.id) + '</div></td>'
+    + '<td><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? esc(w.description) + ' · ' : '') + esc(w.id) + '</div></td>'
     + '<td>' + whEventsCell(w.events) + '</td>'
     + '<td>' + whScopeLabel(w.api_key_id) + '</td>'
     + '<td>' + activeTag(w.is_active) + '</td>'
@@ -7259,9 +7317,9 @@ function renderInbound() {
     const w = webhooksCache.find(x => x.id === a.webhook_id);
     const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
     return '<tr>'
-      + '<td data-label="Address"><div><div class="url-cell">' + esc(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
+      + '<td data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
       + '<td data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub">' + esc(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td data-label="Webhook"><div><div class="url-cell">' + esc(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
       + '<td data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
       + '<td><div class="row-actions">'
         + button('Edit', 'openInboundModal(this.dataset.id)')
@@ -7369,7 +7427,7 @@ let deliveriesWebhookId = '';
 function openDeliveries(id, keepResult) {
   const w = webhooksCache.find(x => x.id === id);
   deliveriesWebhookId = id;
-  document.getElementById('whd-url').textContent = w ? w.url : id;
+  document.getElementById('whd-url').innerHTML = escWrap(w ? w.url : id);
   if (!keepResult) document.getElementById('whd-result').innerHTML = '';
   document.getElementById('whd-body').innerHTML = '<div class="muted-note">Loading…</div>';
   openModal('whd-modal');
