@@ -25,8 +25,8 @@ describe('install.sh run again', () => {
     script('bin/npm', `echo "npm $*" >> calls.log\n[ "$*" = "run secrets:deploy" ] && exec node deploy-secrets.js\nexit 0`);
     script('node_modules/.bin/wrangler', `echo "wrangler $*" >> calls.log
 case "$1 $2" in
-  "whoami ") echo "You are logged in: ${'a'.repeat(32)}" ;;
-  "d1 list") echo "reportary-email-db 11111111-2222-3333-4444-555555555555" ;;
+  "whoami ") echo "You are logged in: ${'a'.repeat(32)}, ${'b'.repeat(32)}" ;;
+  "d1 list") echo "99999999-2222-3333-4444-555555555555 reportary-email-db-old"; echo "11111111-2222-3333-4444-555555555555 reportary-email-db" ;;
 esac`);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -58,5 +58,14 @@ esac`);
     install('--domain', '');
     assert.doesNotMatch(file('wrangler.toml'), /^routes/m);
     assert.ok(existsSync(join(dir, '.env')));
+  });
+
+  test('it takes the database with exactly this name and keeps the account in wrangler.toml', () => {
+    install();
+    assert.match(file('wrangler.toml'), /^database_id = "11111111-/m);
+    assert.match(file('wrangler.toml'), /^account_id = "a{32}"$/m);
+    writeFileSync(join(dir, 'wrangler.toml'), file('wrangler.toml').replace('a'.repeat(32), 'b'.repeat(32)));
+    install();
+    assert.match(file('wrangler.toml'), /^account_id = "b{32}"$/m);
   });
 });

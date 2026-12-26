@@ -476,8 +476,19 @@ cloudflare_login() {
   fi
   info "Logged in to Cloudflare"
 
-  # `wrangler whoami` prints a table of accounts; the first 32-hex token is the account id.
-  ACCOUNT_ID="$(printf '%s' "$whoami" | grep -oE '[0-9a-f]{32}' | head -n1 || true)"
+  # `wrangler whoami` prints a table of accounts, one 32-hex account id per row.
+  local accounts toml_account
+  accounts="$(grep -oE '[0-9a-f]{32}' <<<"$whoami" | awk '!seen[$0]++' || true)"
+  # The deployed account must match wrangler.toml, or every API call goes to the wrong place.
+  toml_account="$(grep -E '^account_id\s*=' wrangler.toml 2>/dev/null | sed -E 's/.*"([^"]*)".*/\1/' || true)"
+  if [ -n "$toml_account" ] && grep -qxF -- "$toml_account" <<<"$accounts"; then
+    ACCOUNT_ID="$toml_account"
+  else
+    ACCOUNT_ID="${accounts%%$'\n'*}"
+    if [ "$accounts" != "$ACCOUNT_ID" ]; then
+      warn "Your login can use several Cloudflare accounts; taking the first. For another one, put its account_id in wrangler.toml and run this script again."
+    fi
+  fi
   if [ -n "${ACCOUNT_ID:-}" ]; then
     validate_account_id "$ACCOUNT_ID"
     info "Cloudflare account: $ACCOUNT_ID"
@@ -485,9 +496,6 @@ cloudflare_login() {
     dim "Could not read the account id; wrangler will use the default account."
   fi
 
-  # The deployed account must match wrangler.toml, or every API call goes to the wrong place.
-  local toml_account
-  toml_account="$(grep -E '^account_id\s*=' wrangler.toml 2>/dev/null | sed -E 's/.*"([^"]*)".*/\1/' || true)"
   if [ -n "$toml_account" ] && [ -n "${ACCOUNT_ID:-}" ] && [ "$toml_account" != "$ACCOUNT_ID" ]; then
     warn "wrangler.toml targets account $toml_account but you are logged in to $ACCOUNT_ID; updating it."
   fi
@@ -497,7 +505,8 @@ provision_database() {
   step "Provisioning the D1 database ($DB_NAME)"
 
   local existing
-  existing="$(wrangler d1 list 2>/dev/null | grep -F "$DB_NAME" || true)"
+  # The whole name: "reportary-email-db" must not pick "reportary-email-db-old".
+  existing="$(wrangler d1 list 2>/dev/null | grep -E "(^|[^a-z0-9_-])$DB_NAME([^a-z0-9_-]|\$)" || true)"
   if [ -n "$existing" ]; then
     local id
     id="$(printf '%s\n' "$existing" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1 || true)"
