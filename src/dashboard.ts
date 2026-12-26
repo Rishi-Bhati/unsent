@@ -738,6 +738,7 @@ export function renderDashboard(): string {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
       font-size: 12.5px;
       padding: 6px 0;
       border-bottom: 1px solid var(--border-subtle);
@@ -752,8 +753,11 @@ export function renderDashboard(): string {
     }
 
     .tel-val {
+      min-width: 0;
       font-size: 12.5px;
       font-weight: 500;
+      text-align: right;
+      overflow-wrap: anywhere;
     }
 
     /* ── QUOTA PROGRESS BAR ──────────────────────────────────── */
@@ -3317,7 +3321,7 @@ let currentLogsCache = [];
 function toast(msg, ok = true) {
   const el = document.getElementById('toast');
   hideToast();
-  el.innerHTML = escWrap(msg);
+  el.innerHTML = '<span style="min-width:0">' + escWrap(msg) + '</span>';
   el.style.top = '';
   placeToast();
   el.className = 'show ' + (ok ? 'tok' : 'terr');
@@ -3403,6 +3407,7 @@ async function api(path, opts = {}) {
     sessionStorage.removeItem('unsent_admin_user');
     const overlay = document.getElementById('auth-overlay');
     if (overlay && overlay.style.display === 'none') {
+      hideToast();
       overlay.style.display = '';
       const errEl = document.getElementById('auth-err');
       if (errEl) {
@@ -3724,7 +3729,7 @@ async function doAuth() {
     sessionStorage.setItem('unsent_session_token', r.token);
     sessionStorage.setItem('unsent_admin_user', r.username || username);
     document.getElementById('auth-overlay').style.display = 'none';
-    document.getElementById('qr-base').textContent = window.location.origin;
+    document.getElementById('qr-base').innerHTML = escWrap(window.location.origin);
     document.getElementById('qr-auth').textContent = 'Admin: ' + (r.username || username);
 
     fetchDash();
@@ -3752,6 +3757,7 @@ function logout() {
   sessionStorage.removeItem('unsent_api_secret');
   renderCredentialsCard();
   renderDocCodeSnippets();
+  hideToast();
   document.getElementById('auth-overlay').style.display = '';
 }
 
@@ -7142,7 +7148,7 @@ function renderWebhooks() {
     return;
   }
   tb.innerHTML = webhooksCache.map(w => '<tr>'
-    + '<td><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? esc(w.description) + ' · ' : '') + esc(w.id) + '</div></td>'
+    + '<td><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></td>'
     + '<td>' + whEventsCell(w.events) + '</td>'
     + '<td>' + whScopeLabel(w.api_key_id) + '</td>'
     + '<td>' + activeTag(w.is_active) + '</td>'
@@ -7288,7 +7294,7 @@ async function fetchInbound(btn) {
 function inboundLoadFailed(message) {
   toast('Error loading received-mail addresses: ' + message, false);
   if (inboundCache) return;
-  document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;">Could not load the addresses: ' + esc(message) + '</div></div></td></tr>';
+  document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the addresses: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 // A linked provider gets its events through the main one, so an address listed under it would never raise a notice.
@@ -7490,7 +7496,7 @@ async function loadDeliveries() {
         }).join('')
       + '</tbody></table></div>';
   } catch (e) {
-    box.innerHTML = '<div class="muted-note">Could not load deliveries: ' + esc(e.message) + '</div>';
+    box.innerHTML = '<div class="muted-note" style="overflow-wrap:anywhere">Could not load deliveries: ' + escWrap(e.message) + '</div>';
   }
 }
 
@@ -7638,7 +7644,7 @@ const savedUser = sessionStorage.getItem('unsent_admin_user');
 
 if (savedSession) {
   document.getElementById('auth-overlay').style.display = 'none';
-  document.getElementById('qr-base').textContent = window.location.origin;
+  document.getElementById('qr-base').innerHTML = escWrap(window.location.origin);
   document.getElementById('qr-auth').textContent = 'Admin: ' + (savedUser || 'admin');
   if (initialRoute.viewId !== 'v-dash') fetchDash();
   if (initialRoute.viewId !== 'v-prov') fetchProviders();
