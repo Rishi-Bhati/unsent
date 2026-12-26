@@ -438,7 +438,7 @@ Things to know:
 - Link only providers of the same Resend account. They may use different API keys. If you move a linked provider to another account, remove its link. If you move the main provider, remove the links of all providers that point to it.
 - The link works in one direction and for one step: the main provider's webhook can report events for the linked provider, not the other way round, and links of links are not followed. Point every provider at the main one.
 - Events of linked providers match on Resend's message ID only, never on the `unsent_email_id` tag. They are recorded and forwarded with the provider that sent the email, as if its own webhook had received them.
-- A provider with addresses for [received mail](#notices-for-received-mail) cannot be linked. Move the addresses to the main provider first.
+- A provider with addresses for [received mail](#notices-for-received-mail) cannot be linked. Move the addresses to the main provider or delete them first. If received mail is switched off, set `RECEIVED_MAIL_ENABLED` to `true` to do that.
 - An inactive provider gets no events. If the main provider is inactive or deleted, events stop for all linked providers. Deleting it, or changing its type, also removes the links. A provider that changes type loses its own link too.
 - Only Resend providers can be linked. In the API, the field is `events_from_provider_id` on `POST` and `PUT /api/providers` (admin session only): the main provider's ID, or `null` to remove the link.
 

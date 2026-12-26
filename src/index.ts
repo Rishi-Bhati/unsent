@@ -1406,8 +1406,10 @@ const handlers = {
         // Received mail of a linked entry arrives through the main one, so its own addresses would
         // never raise a notice. A type change removes them anyway.
         const linking = eventsFrom !== null && !typeChanged && eventsFrom !== existing.events_from_provider_id;
-        const hasAddresses = new ValidationError(
-          'This provider still has addresses under Received Mail. Move them to the main provider or delete them before you link it'
+        // While received mail is switched off, the section and its endpoints are not there.
+        const hasAddresses = new ValidationError(receivedMailEnabled(env)
+          ? 'This provider still has addresses under Received Mail. Move them to the main provider or delete them before you link it'
+          : 'This provider still has addresses under Received Mail, which is switched off. Set RECEIVED_MAIL_ENABLED to true, then move them to the main provider or delete them before you link it'
         );
         if (linking && await env.DB.prepare('SELECT 1 FROM inbound_addresses WHERE provider_id = ?1').bind(id).first()) {
           throw hasAddresses;

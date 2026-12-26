@@ -144,6 +144,15 @@ describe('Received mail switched off', () => {
     assert.deepEqual((await noticeRows()).map((r) => [r.status, r.n]), [['failed', 2]]);
   });
 
+  test('linking a provider that still has addresses says that received mail must be switched on first', async () => {
+    await createProvider(token, { id: 'target', name: 'target', type: 'resend', from_email: 'x@example.com', credentials: { api_key: 're_y' } });
+    const refused = await apiRequest('PUT', '/api/providers', { token, body: { id: 'main', events_from_provider_id: 'target' } });
+    assert.equal(refused.status, 400, refused.rawText);
+    assert.equal(refused.data.error, 'This provider still has addresses under Received Mail, which is switched off. '
+      + 'Set RECEIVED_MAIL_ENABLED to true, then move them to the main provider or delete them before you link it');
+    assert.deepEqual(await localD1("SELECT id FROM providers WHERE events_from_provider_id IS NOT NULL"), [], 'not linked');
+  });
+
   // Last, because it restarts the worker of this file.
   test('switching on again sends none of the old notices', async () => {
     deliveries.length = 0;

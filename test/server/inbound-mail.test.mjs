@@ -958,7 +958,9 @@ describe('Notices for received mail', () => {
     await refusedFor(await inbound('PATCH', `/${row.id}`, { provider_id: linked.id }), main.id);
 
     const [target, marker] = [await entry(), await entry({ is_default: true })];
-    await refusedFor(await updateEntry(main.id, { events_from_provider_id: target.id, is_default: true }), 'Move them', 'delete them');
+    const refused = await updateEntry(main.id, { events_from_provider_id: target.id, is_default: true });
+    await refusedFor(refused, 'Move them', 'delete them');
+    assert.doesNotMatch(refused.data.error, /RECEIVED_MAIL_ENABLED/, 'it is switched on here');
     const providers = async () => (await apiRequest('GET', '/api/providers', { token })).data.providers;
     assert.equal((await providers()).find((p) => p.id === main.id).events_from_provider_id, null);
     assert.equal((await providers()).find((p) => p.is_default).id, marker.id, 'a refused save changes nothing');
