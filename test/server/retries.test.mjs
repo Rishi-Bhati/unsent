@@ -323,16 +323,20 @@ describe('retries', () => {
     test('no internal fields in the API', async () => {
       const provider = await addProvider('resend', [{ end: 'cut' }]);
       const id = await send({ provider_id: provider.id });
-      const email = await waitFor(id, 'waiting', waiting);
-      const list = await apiRequest('GET', '/api/emails?limit=200');
-      for (const shown of [email, list.data.emails.find((e) => e.id === id)]) {
-        assert.deepEqual(Object.keys(historyOf(shown)[0]).sort(), ['error', 'outcome', 'provider', 'timestamp', 'type']);
-      }
-      const [{ failover_history }] = await localD1(`SELECT failover_history FROM emails WHERE id = ${id}`);
-      const [entry] = JSON.parse(failover_history);
-      assert.ok(entry.key && entry.credentials_hash, 'they are stored');
-      for (const text of [JSON.stringify(email), list.rawText]) {
-        assert.ok(!text.includes(entry.credentials_hash) && !text.includes('credentials_hash'));
+      try {
+        const email = await waitFor(id, 'waiting', waiting);
+        const list = await apiRequest('GET', '/api/emails?limit=200');
+        for (const shown of [email, list.data.emails.find((e) => e.id === id)]) {
+          assert.deepEqual(Object.keys(historyOf(shown)[0]).sort(), ['error', 'outcome', 'provider', 'timestamp', 'type']);
+        }
+        const [{ failover_history }] = await localD1(`SELECT failover_history FROM emails WHERE id = ${id}`);
+        const [entry] = JSON.parse(failover_history);
+        assert.ok(entry.key && entry.credentials_hash, 'they are stored');
+        for (const text of [JSON.stringify(email), list.rawText]) {
+          assert.ok(!text.includes(entry.credentials_hash) && !text.includes('credentials_hash'));
+        }
+      } finally {
+        await localD1(`DELETE FROM emails WHERE id = ${id}`);
       }
     });
 
@@ -761,10 +765,15 @@ describe('retries', () => {
 
       test('a mail with more than 25 providers stops at 25 tries and waits', async () => {
         const provider = await manyProviders(28, refusals(28));
-        const email = await waitFor(await send({ from: provider.from_email }), 'tried', tried);
-        assert.equal(requestsOf(provider).length, 25);
-        assert.equal(email.attempts, 1);
-        await remove(provider);
+        const id = await send({ from: provider.from_email });
+        try {
+          const email = await waitFor(id, 'tried', tried);
+          assert.equal(requestsOf(provider).length, 25);
+          assert.equal(email.attempts, 1);
+        } finally {
+          await localD1(`DELETE FROM emails WHERE id = ${id}`);
+          await remove(provider);
+        }
       });
 
       test('a mail that may need more tries than are left waits for the next run', async () => {
@@ -978,8 +987,12 @@ describe('retries', () => {
         }
         await assertRefused(await askAgain(999999999, { updated_at: 1 }), 404, 'not_found');
         const waitingMail = await failedMail(provider, await refusedAt(provider), { attempts: 2 });
-        await assertRefused(await askAgain(waitingMail.id, { updated_at: waitingMail.updated_at }), 409, 'not_failed');
-        assert.equal(requestsOf(provider).length, 0);
+        try {
+          await assertRefused(await askAgain(waitingMail.id, { updated_at: waitingMail.updated_at }), 409, 'not_failed');
+          assert.equal(requestsOf(provider).length, 0);
+        } finally {
+          await localD1(`DELETE FROM emails WHERE id = ${waitingMail.id}`);
+        }
       });
 
       test('API keys: signed, and a managed key only for its own mails', async () => {
