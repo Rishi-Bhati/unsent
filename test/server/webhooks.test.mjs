@@ -337,7 +337,7 @@ describe('U4: signed status webhooks and inbound provider events', () => {
     });
     createdWebhookIds.push(webhook.id);
 
-    // 1. Interim failure (attempts=1 < 3) should NOT emit email.failed
+    // 1. Interim failure (first of several tries) should NOT emit email.failed
     const failProv = await createProvider(token, {
       id: `wh_fail_${Date.now()}`,
       name: 'Always Fail Resend',
@@ -355,13 +355,19 @@ describe('U4: signed status webhooks and inbound provider events', () => {
       provider_id: failProv.id,
     });
     assert.equal(interimSend.status, 202);
-    const interimEmail = await waitForEmailStatus(interimSend.data.id, ['failed']);
+    // It waits for its next try as `queued`.
+    let interimEmail;
+    for (let i = 0; i < 100 && !interimEmail?.attempts; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      interimEmail = (await apiRequest('GET', `/api/emails/${interimSend.data.id}`)).data.email;
+    }
+    assert.equal(interimEmail.status, 'queued');
     assert.equal(interimEmail.attempts, 1);
 
     // Brief wait to ensure no webhook was sent for the interim failure
     await new Promise(r => setTimeout(r, 400));
     const interimHook = receiver.received.find(r => r.json?.data?.email_id === interimSend.data.id);
-    assert.equal(interimHook, undefined, 'interim failure (attempts < 3) must not emit email.failed');
+    assert.equal(interimHook, undefined, 'interim failure must not emit email.failed');
 
     // 2. Permanent failure (inactive explicit provider when queue picks it up) MUST emit email.failed
     const delayProv = await createProvider(token, {

@@ -1,9 +1,10 @@
 // Unit tests of the pure retry rules (no worker needed).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import {
-  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, finalAttempts, isUncertain, nextResendKey, publicHistory,
-  readHistory, writeHistory,
+  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, dueSql, finalAttempts, gapAfter, isLastTry, isUncertain,
+  nextResendKey, nextTryAt, publicHistory, readHistory, writeHistory,
 } from '../../src/retry.ts';
 
 describe('what an answer means', () => {
@@ -111,5 +112,36 @@ describe('history of the tries', () => {
 
   test('final failures have at least 3 attempts', () => {
     assert.deepEqual([1, 2, 3, 4, 11].map(finalAttempts), [3, 3, 3, 4, 11]);
+  });
+});
+
+describe('when a mail is tried again', () => {
+  const SECONDS = [0, 30, 60, 120, 600, 1800, 3600, 10800, 21600, 43200];
+
+  test('the gaps, in code and in SQL', () => {
+    assert.deepEqual(SECONDS.map((_, attempts) => gapAfter(attempts) / 1000), SECONDS);
+    const db = new DatabaseSync(':memory:');
+    const due = (attempts, updatedAt) =>
+      db.prepare(`SELECT ${dueSql('1000000000')} AS due FROM (SELECT ${attempts} AS attempts, ${updatedAt} AS updated_at)`).get().due;
+    for (const [attempts, seconds] of SECONDS.entries()) {
+      const last = 1_000_000_000 - seconds * 1000;
+      assert.equal(due(attempts, last), 1, `due after try ${attempts}`);
+      if (attempts > 0) assert.equal(due(attempts, last + 1), 0, `not due yet after try ${attempts}`);
+    }
+    assert.equal(due(0, 1_000_000_005), 1, 'a new mail is due at once, whatever the clocks say');
+  });
+
+  test('refused for good ends at try 3, anything else at try 10', () => {
+    assert.deepEqual([1, 2, 3, 9].map((n) => isLastTry(n, true)), [false, false, true, true]);
+    assert.deepEqual([1, 3, 9, 10].map((n) => isLastTry(n, false)), [false, false, false, true]);
+  });
+
+  test('time of the next try', () => {
+    const mail = { status: 'queued', attempts: 4, updated_at: 1000, error: null };
+    assert.equal(nextTryAt(mail), 601_000);
+    assert.equal(nextTryAt({ ...mail, attempts: 0 }), null);
+    assert.equal(nextTryAt({ ...mail, status: 'failed' }), null);
+    assert.equal(nextTryAt({ ...mail, status: 'sending' }), null);
+    assert.equal(nextTryAt({ ...mail, status: 'sending', attempts: 9, error: 'Waiting for confirmation from Resend. x' }), 3_601_000);
   });
 });

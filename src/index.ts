@@ -1,5 +1,5 @@
 import { type Env, processQueue } from './queue';
-import { cronBudget, isUncertain, publicHistory } from './retry';
+import { cronBudget, isUncertain, nextTryAt, publicHistory } from './retry';
 import { renderDashboard } from './dashboard';
 import {
   verifyRequest,
@@ -1094,6 +1094,7 @@ const handlers = {
             ...rest,
             failover_history: publicHistory(row.failover_history),
             delivery_uncertain: isUncertain(row),
+            next_try_at: nextTryAt(row),
             to,
             cc,
             bcc,
@@ -1145,6 +1146,7 @@ const handlers = {
             ...rest,
             failover_history: publicHistory(row.failover_history),
             delivery_uncertain: isUncertain(row),
+            next_try_at: nextTryAt(row),
             provider_message_id: row.provider_message_id ?? null,
             events: eventsRes.results || [],
             to,

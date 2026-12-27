@@ -559,6 +559,72 @@ describe('retries', () => {
       });
     }
 
+    describe('longer gaps', () => {
+      const GAPS_S = [30, 60, 120, 600, 1800, 3600, 10800, 21600, 43200];
+
+      test('refused for now: 10 tries with growing gaps, then failed', async () => {
+        const provider = await addProvider('postmark', Array(10).fill({ status: 503 }));
+        const id = await send({ provider_id: provider.id });
+        for (const [i, gap] of GAPS_S.entries()) {
+          const email = await waitFor(id, `tried ${i + 1} times`, (e) => e.attempts === i + 1 && e.status !== 'sending');
+          assert.equal(email.status, 'queued');
+          assert.equal(email.next_try_at, email.updated_at + gap * 1000);
+          assert.equal((await failedEvents(id)).length, 0);
+          if (i < 2) {
+            await age(id, (gap - 10) * 1000);
+            await runQueue();
+            await pause(500);
+            assert.equal(requestsOf(provider).length, i + 1, 'not due yet');
+          }
+          await age(id, gap * 1000);
+          await runQueue();
+        }
+        const email = await waitFor(id, 'failed', (e) => e.status === 'failed');
+        assert.equal(email.attempts, 10);
+        assert.equal(email.next_try_at, null);
+        await assertFinal(email, { uncertain: false });
+      });
+
+      test('a provider that is back after hours gets the mail, once', async () => {
+        const provider = await addProvider('resend', Array(4).fill({ status: 503 }));
+        const id = await send({ provider_id: provider.id });
+        for (let n = 1; n <= 4; n++) {
+          await waitFor(id, `tried ${n} times`, (e) => e.attempts === n && e.status === 'queued');
+          await age(id, GAPS_S[n - 1] * 1000);
+          await runQueue();
+        }
+        await waitFor(id, 'sent', (e) => e.status === 'sent');
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('one provider refused for good, another only for now: goes on after try 3; refused by all then: ends', async () => {
+        const provider = await addProvider('postmark', Array(4).fill({ status: 422 }), { routing_policy: 'priority' });
+        const other = await addProvider('sendgrid', [{ status: 503 }, { status: 503 }, { status: 503 }, { status: 422 }],
+          { routing_policy: 'last_resort', from_email: provider.from_email });
+        const id = await send({ from: provider.from_email });
+        for (let n = 1; n <= 3; n++) {
+          await waitFor(id, `tried ${n} times`, (e) => e.attempts === n && e.status === 'queued');
+          await age(id, GAPS_S[n - 1] * 1000);
+          await runQueue();
+        }
+        const email = await waitFor(id, 'failed', (e) => e.status === 'failed');
+        assert.equal(email.attempts, 4);
+        assert.equal(requestsOf(other).length, 4);
+        await assertFinal(email, { uncertain: false });
+      });
+
+      test('mails that an older version left as failed after 1 or 2 tries are sent', async () => {
+        const provider = await addProvider('postmark');
+        for (const attempts of [1, 2]) {
+          const id = await leftBehind(provider, [], { attempts });
+          await localD1(`UPDATE emails SET status = 'failed', error = 'refused' WHERE id = ${id}`);
+          await runQueue();
+          await waitFor(id, 'sent', (e) => e.status === 'sent');
+        }
+        assert.equal(acceptedBy(provider), 2);
+      });
+    });
+
     describe('limits per run', () => {
       /** `count` providers for one address, all with the same key at the fake. */
       async function manyProviders(count, answers) {

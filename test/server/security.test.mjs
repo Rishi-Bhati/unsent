@@ -652,6 +652,16 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
     assert.ok(Number(hit429.headers.get('retry-after')) >= 1);
   });
 
+  /** The mail is sent, or waits for its next try. */
+  async function waitForFirstTry(id) {
+    for (let i = 0; i < 150; i++) {
+      const { email } = (await apiRequest('GET', `/api/emails/${id}`)).data;
+      if (email.status === 'sent' || (email.status === 'queued' && email.attempts > 0)) return email;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.fail(`email ${id} was not tried`);
+  }
+
   test('AUDIT2-03: atomic daily quota reservation enforces cap and releases quota on failed send', async () => {
     const ts = Date.now();
     // 1. Failed send must release reserved quota so daily_sent_count returns to 0
@@ -673,7 +683,7 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
       provider_id: failProv.id,
     });
     assert.equal(failSend.status, 202);
-    const failedMail = await waitForEmailStatus(failSend.data.id, ['failed']);
+    const failedMail = await waitForFirstTry(failSend.data.id);
     assert.match(failedMail.error, /Quota Fail Provider/);
     assert.doesNotMatch(failedMail.error, /No email providers configured/, 'a provider is configured, it only failed');
 
@@ -704,7 +714,7 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
       )
     );
     const results = await Promise.all(
-      sends.map((s) => waitForEmailStatus(s.data.id, ['sent', 'failed'], 15000))
+      sends.map((s) => waitForFirstTry(s.data.id))
     );
     const sentCount = results.filter((r) => r.status === 'sent').length;
     assert.equal(sentCount, 2, `expected exactly 2 sent under daily_limit=2, got ${sentCount}`);

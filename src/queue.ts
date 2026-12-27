@@ -2,16 +2,17 @@ import { closeMailer, sendOverSmtp, type WorkerMailer } from './mailer';
 import {
   CONFIRMATION_LONGEST_GAP_MS,
   DeliveryError,
-  LAST_QUICK_TRY,
   WAITING_PREFIX,
   WAITING_TEXT,
   canRepeat,
   clipError,
   decideCutOff,
+  dueSql,
   finalAttempts,
   gapAfter,
   gapSql,
   httpBudget,
+  isLastTry,
   nextResendKey,
   openEntry,
   readHistory,
@@ -133,6 +134,7 @@ export async function processQueue(env: Env, budget: RunBudget = httpBudget()): 
   const run: QueueRun = { env, budget, webhooksEnqueued: 0, smtp: null };
   try {
     await settleCutOffMails(run).catch((err) => console.error('Failed to settle interrupted mails:', err));
+    await adoptOldWaitingMails(env).catch((err) => console.error('Failed to take over mails of an older version:', err));
     if (!(await mayStart(env))) return;
 
     const throttleDelay = parseInt(env.SMTP_THROTTLE_DELAY_MS || '250', 10);
@@ -166,6 +168,11 @@ export async function processQueue(env: Env, budget: RunBudget = httpBudget()): 
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Versions up to 1.2.1 kept a mail that waits for its 2nd or 3rd try as `failed`. */
+async function adoptOldWaitingMails(env: Env): Promise<void> {
+  await env.DB.prepare("UPDATE emails SET status = 'queued' WHERE status = 'failed' AND attempts < 3").run();
+}
+
 /** Decide about mails whose worker was cut off while it had them. */
 async function settleCutOffMails(run: QueueRun): Promise<void> {
   const now = Date.now();
@@ -191,7 +198,7 @@ async function settleCutOffMails(run: QueueRun): Promise<void> {
     } else if (decision.next === 'uncertain') {
       await failForGood(run, email, withOpenEntry(history, decision.entry), uncertainText(decision.reason), true);
     } else {
-      await failTry(run, email, history, 'The sending run was interrupted before the mail was sent', 'queued');
+      await failTry(run, email, history, 'The sending run was interrupted before the mail was sent', false);
     }
   }
 }
@@ -207,8 +214,8 @@ async function mayStart(env: Env): Promise<boolean> {
   let active = 0;
   try {
     const queuedResult = await env.DB.prepare(
-      "SELECT COUNT(*) as count FROM emails WHERE status = 'queued'"
-    ).first<{ count: number }>();
+      `SELECT COUNT(*) as count FROM emails WHERE status = 'queued' AND ${dueSql('?1')}`
+    ).bind(Date.now()).first<{ count: number }>();
     queued = queuedResult?.count || 0;
 
     const activeResult = await env.DB.prepare(
@@ -222,7 +229,7 @@ async function mayStart(env: Env): Promise<boolean> {
 
   const maxWorkers = parseInt(env.MAX_CONCURRENT_WORKERS || '3', 10);
   const allowed = queued > 50 ? Math.min(5, maxWorkers) : queued > 10 ? Math.min(3, maxWorkers) : 1;
-  console.log(`Queue: ${active} active, ${allowed} allowed, ${queued} queued.`);
+  console.log(`Queue: ${active} active, ${allowed} allowed, ${queued} due.`);
   return active < allowed;
 }
 
@@ -246,7 +253,7 @@ async function pickEmail(env: Env): Promise<EmailRow | null> {
       SELECT id FROM (
         SELECT * FROM (
           SELECT id, priority_rank, created_at FROM emails
-          WHERE status = 'queued' OR (status = 'failed' AND attempts < 3 AND updated_at < (?1 - (attempts * 30000)))
+          WHERE status = 'queued' AND ${dueSql('?1')}
           ORDER BY priority_rank ASC, created_at ASC LIMIT 1
         )
         UNION ALL
@@ -359,7 +366,9 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
   }
 
   const summary = tries.map((t) => `[${t.provider}]: ${t.error}`).join(' | ');
-  await failTry(run, email, [...history, ...tries], summary, 'failed');
+  // A provider that was not reached might still take the mail.
+  const refused = (refusal !== undefined || tries.length === routes.length) && tries.every((t) => t.outcome === 'permanent');
+  await failTry(run, email, [...history, ...tries], summary, refused);
 }
 
 /** Repeat a request that Resend may have accepted, under the same key and with the same content. */
@@ -667,13 +676,13 @@ async function waitForConfirmation(run: QueueRun, email: EmailRow, history: Hist
 
 /** A try is over and the mail was certainly not accepted: next try later, or the end. */
 async function failTry(
-  run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, waitingStatus: 'queued' | 'failed'
+  run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, refused: boolean
 ): Promise<void> {
   const attempts = (email.attempts || 0) + 1;
-  if (attempts >= LAST_QUICK_TRY) return failForGood(run, email, history, error, false);
+  if (isLastTry(attempts, refused)) return failForGood(run, email, history, error, false);
   await changed(run.env.DB.prepare(
-    `UPDATE emails SET status = ?3, error = ?4, failover_history = ?5, attempts = ?6, updated_at = ?7 WHERE ${STILL_OURS}`
-  ).bind(email.id, email.updated_at, waitingStatus, error, writeHistory(history), attempts, Date.now()));
+    `UPDATE emails SET status = 'queued', error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6 WHERE ${STILL_OURS}`
+  ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now()));
 }
 
 /** Put a mail back that is still due. This does not count as a try. */

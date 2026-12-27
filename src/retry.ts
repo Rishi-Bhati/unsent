@@ -132,6 +132,10 @@ export function canRepeat(entry: HistoryEntry, now: number): boolean {
 }
 
 export const LAST_QUICK_TRY = 3;
+const MAX_TRIES = 10;
+
+/** Whether a mail that was certainly not accepted ends after this many tries. `refused`: every provider refused it for good. */
+export const isLastTry = (attempts: number, refused: boolean): boolean => attempts >= (refused ? LAST_QUICK_TRY : MAX_TRIES);
 
 /**
  * Attempts of a mail that failed for good or waits for a confirmation. At least 3: clients stop waiting
@@ -153,6 +157,18 @@ export function gapAfter(attempts: number, longest = Infinity): number {
 export function gapSql(longest = Infinity): string {
   const cases = GAPS_MS.slice(0, -1).map((_, i) => `WHEN ${i + 1} THEN ${gapAfter(i + 1, longest)}`).join(' ');
   return `CASE WHEN attempts < 1 THEN 0 ELSE CASE attempts ${cases} ELSE ${gapAfter(GAPS_MS.length, longest)} END END`;
+}
+
+/** SQL condition for a `queued` mail that may be sent now; `now` is an SQL expression. */
+export const dueSql = (now: string): string => `(attempts < 1 OR updated_at <= ${now} - ${gapSql()})`;
+
+/** When a waiting mail is tried again; null if it is not waiting. */
+export function nextTryAt(email: { status: string; attempts: number; updated_at: number; error?: string | null }): number | null {
+  if (email.status === 'queued' && email.attempts > 0) return email.updated_at + gapAfter(email.attempts);
+  if (email.status === 'sending' && email.error?.startsWith(WAITING_PREFIX)) {
+    return email.updated_at + gapAfter(email.attempts, CONFIRMATION_LONGEST_GAP_MS);
+  }
+  return null;
 }
 
 /** Longest gap between two repeats, so that the end of the 23 hours is noticed in time. */
