@@ -11,8 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Follow the new step-by-step guide under "Upgrading" in the README: it covers the backup, the order and going back.
 - Leaving 1.2.1 or older: `git checkout` refuses to replace a `wrangler.toml` you edited, because those releases included the file. Copy it out of the checkout first and put it back afterwards.
 - Versions up to 1.2.1 cannot send with the updated database (every `POST /api/send` answers `500`), because migration `0010` replaces an index they need. `wrangler rollback` alone is therefore not enough: put the index back first, as described in the README.
-- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, and `0012_inbound_addresses.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
+- Apply migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, `0012_inbound_addresses.sql`, and `0013_expires_at.sql` (`npm run deploy` applies them automatically; for a manual setup run `npm run db:migrate:prod`, or `npm run db:migrate:local` for local dev).
 - Apply `0012_inbound_addresses.sql` before the new Worker code runs and before you add `email.received` to a Resend webhook. Without the table, and with `RECEIVED_MAIL_ENABLED=true`, every received-mail event is answered with `503`. List the addresses first and switch on `email.received` last. If you roll back to an older version, check or empty the `inbound_addresses` table before you deploy this one again: the older version does not remove the addresses of a provider that is deleted or created again.
+- During an outage an email is now tried for about 23 hours instead of about two minutes, so your app hears of the failure later. Set `expires_in_seconds` for emails that are useless when late.
+- After a timeout an email is no longer handed to a second provider, because the first one may have it. It is marked as uncertain instead, or with Resend confirmed under the same idempotency key.
 - Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
 - Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
 - If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
@@ -50,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Longer retries**: an email that providers refuse for now (rate limit, server error, no connection, daily limit) is tried up to 10 times in about 23 hours. A waiting email is `queued`, and email objects have the time of the next try in `next_try_at`. An email that every provider refuses for good still fails after three tries.
+- **Send again**: a finally failed email can be put back into the queue from the dashboard logs or with `POST /api/emails/{id}/send-again`. If it may already have been delivered, Unsent asks for confirmation first (`409 delivery_uncertain`).
+- **`delivery_uncertain`** on email objects and in `email.failed`: `true` if the provider may have accepted the failed email.
+- **`expires_in_seconds`** on `POST /api/send` (60 to 86400): no new try starts after this time, and the email fails with "Time limit reached". Email objects have `expires_at`. Needs migration `0013_expires_at.sql`.
 - **U1 (`reply_to` and allowlisted `headers`)**: `POST /api/send` accepts optional `reply_to` (single bare address) and allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively and sent with canonical casing), delivered across all providers and returned on email objects (`400 invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`).
 - **U2 (`GET /api/senders`)**: lists active senders grouped by lowercased `email`, `default_sender`, `requires_provider_id`, and `api_key` metadata without exposing credentials.
 - **U3 (`priority` and queue order)**: `POST /api/send` accepts `priority` (`"high" | "normal" | "bulk"`; `400 invalid_priority` otherwise). The queue worker selects the next eligible email by priority then `created_at` ascending (re-selecting after each send). `GET /api/status` adds `queued_by_priority`, and `GET /api/emails` accepts `priority=`.
@@ -68,6 +74,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- An email is not sent a second time after a timeout, a lost connection or a cut-off Worker. Each try is recorded before it starts. Resend is asked again with the same `Idempotency-Key`; with other providers the email ends as `failed` and uncertain.
+- One queue run makes at most 25 provider tries and 20 webhook calls together, to stay within Cloudflare's limit of 50 outside requests. The rest follows in the next run.
+- `email.failed` is also sent when an email fails because its recipients cannot be read.
+- The dashboard shows whether an email waits for its next try, waits for confirmation, or ended as uncertain.
 - Inbound Resend, SendGrid and Mailgun events with a valid signature are no longer rate-limited: only failed requests count, so bad requests or a burst from a shared IP cannot block valid events. Postmark requests are still counted before the password check.
 - Inbound event bodies over 1 MB are dropped with `200 {"received":0}` instead of `413 payload_too_large`, which made providers retry and could get the webhook disabled. Reading now stops at the limit, also without a `Content-Length`.
 - A Resend event whose message ID differs from the one stored on an email no longer matches that email by its `unsent_email_id` tag.

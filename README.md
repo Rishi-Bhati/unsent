@@ -17,7 +17,7 @@ It includes an embedded, authenticated single-page administration dashboard for 
 
 - Zero Infrastructure Cost: Runs within Cloudflare's free tier limits (100,000 Worker requests/day, 100,000 D1 writes/day, 5,000,000 D1 reads/day).
 - Overload and Rate-Limit Protection: Serializes email delivery and pools SMTP connections to prevent rate-limit throttling and socket exhaustion on provider accounts.
-- Automatic Multi-Provider Failover: Routes emails based on configured priority order and automatically fails over to backup providers if a primary provider fails or hits its daily sending limit.
+- Automatic Multi-Provider Failover: Routes emails based on configured priority order and automatically fails over to backup providers if a primary provider refuses an email or hits its daily sending limit. If no provider takes it, Unsent [tries again for about 23 hours](#when-sending-fails).
 - Resilient Background Processing: Utilizes atomic database locks (`UPDATE ... RETURNING`) and self-healing cron fallbacks to ensure emails are never lost, duplicated, or permanently stuck in transit.
 
 ## How to Install
@@ -255,6 +255,8 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
   npx wrangler d1 execute DB --remote --command "DROP INDEX IF EXISTS idx_emails_idempotency_key"
   ```
 
+  An email that is being sent in the very moment you go back can go out twice: 1.2.1 sends it again if it never saw the answer.
+
 - **The data itself is damaged**: load the backup into a new, empty database with the commands below, then put its name and ID into `wrangler.toml` and run `npm run deploy`. Everything since the backup is missing, and emails that were still queued in it are sent, even if they went out after the backup was made.
 
   ```bash
@@ -265,9 +267,11 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
 ### What changes for existing deployments
 
 - Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
-- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, and `0012_inbound_addresses.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
+- Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, `0012_inbound_addresses.sql`, and `0013_expires_at.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
 - Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
 - An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
+- During an outage an email is tried for about 23 hours instead of about two minutes, so `email.failed` comes later. Set `expires_in_seconds` for emails that are useless when late.
+- After a timeout an email is no longer handed to another provider, because the first one may have it. See [When Sending Fails](#when-sending-fails).
 
 ## Critical Security Measures
 
@@ -330,6 +334,12 @@ Example with RFC 8058 one-click unsubscribe:
 - **`GET /api/status`** returns `queued_by_priority: { "high": ..., "normal": ..., "bulk": ... }` alongside the total `queued`, `sending`, `sent`, and `failed` counts (global across all keys).
 - **`GET /api/emails?priority=high|normal|bulk`** filters the list by priority.
 
+### Time Limit
+
+- **`expires_in_seconds`**: optional integer from 60 to 86400 on `POST /api/send` (invalid values return `400 invalid_expires_in_seconds`). No new try starts after that time: the email becomes `failed` with the error "Time limit reached". Use it for emails that are useless when late, such as sign-in codes.
+- An email that a provider may already have accepted when the time is up is marked as uncertain instead (see [When Sending Fails](#when-sending-fails)).
+- Email objects carry the time as `expires_at` (Unix time in milliseconds, `null` without a limit).
+
 ### Metadata and Filtering
 
 - **`metadata`**: an optional JSON object with up to **20** keys (`^[A-Za-z0-9_.-]{1,40}$`), string values up to 256 characters (no control characters), and serialized JSON size up to 4096 bytes (`400 invalid_metadata` otherwise).
@@ -341,6 +351,42 @@ GET /api/emails?metadata.project=acme&metadata.category=confirm&priority=high
 ```
 
 Up to 5 `metadata.<key>=<value>` filters can be combined (ANDed together) alongside `priority`, `status`, `q`, `from`, `to`, `sort`, `limit`, and `offset`.
+
+## When Sending Fails
+
+What happens next depends on the provider's answer:
+
+| Answer | What Unsent does |
+|---|---|
+| Refused for now: rate limit, `500`, `503`, SMTP `4xx`, no connection, daily limit reached | Tries the next provider. If none takes the email, it waits and tries again: up to 10 tries in about 23 hours, with gaps of 30 s, 1 min, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h and 12 h |
+| Refused for good by every provider: other `4xx`, SMTP `5xx`, wrong credentials | Three tries, then `failed` |
+| No clear answer: timeout, connection lost after the message was handed over, `502`, `504` | Does not hand the email to another provider, because this one may have it |
+
+A `500` from a provider counts as refused, so an email that was accepted in spite of it can arrive twice.
+
+After no clear answer:
+
+- **Resend** is asked again with the same `Idempotency-Key` and the same content, which Resend does not send twice. The email stays `sending` for up to 23 hours until Resend confirms or refuses it.
+- **SMTP, SendGrid, Mailgun and Postmark** offer no such protection, so the email ends as `failed` with `"delivery_uncertain": true`. The error says what happened. Check at the provider whether the email went out before you send it again.
+
+While an email waits, its status is `queued` (or `sending` while Resend is asked), and `next_try_at` has the time of the next try. `GET /api/emails`, `GET /api/emails/{id}` and the `email.failed` webhook carry `delivery_uncertain`.
+
+### Send Again
+
+A finally failed email can be put back into the queue with **Send again** in the dashboard logs, or with `POST /api/emails/{id}/send-again`, signed like `POST /api/send`:
+
+```json
+{ "updated_at": 1767225600000 }
+```
+
+`updated_at` is the value from the email you looked at, so a repeated request does not send twice. The answer is `202`, and the tries start again from the beginning. If the email fails again, `email.failed` is sent again with a new event ID. A managed API key can send only its own emails again.
+
+| `409` code | Meaning |
+|---|---|
+| `delivery_uncertain` | The email may already have been delivered, or it failed under an older version that did not record this. Check at the provider, then repeat the request with `"confirm_uncertain": true` |
+| `not_failed` | The email has not finally failed |
+| `email_changed` | The email changed since you looked at it, for example because it was already sent again |
+| `email_expired` | Its time limit is over |
 
 ## Discovering Active Senders (`GET /api/senders`)
 
@@ -364,7 +410,7 @@ The environment `API_KEY` and `API_SECRET` remain the unrestricted **root** key 
 
 ### Outgoing Webhooks
 
-Configure webhook endpoints in the dashboard (or `/api/webhooks`, admin session only; requires `ENCRYPTION_KEY`). Each webhook chooses a `https://` URL, subscribed events (`email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`; default all), and an optional `api_key_id` filter (`null` for all emails, `"root"`, or `"key_..."`). `email.failed` fires only on final failure; interim retries do not emit it.
+Configure webhook endpoints in the dashboard (or `/api/webhooks`, admin session only; requires `ENCRYPTION_KEY`). Each webhook chooses a `https://` URL, subscribed events (`email.sent`, `email.failed`, `email.bounced`, `email.complained`, `email.delivered`; default all), and an optional `api_key_id` filter (`null` for all emails, `"root"`, or `"key_..."`). `email.failed` fires only on final failure; interim retries do not emit it. Its `data.delivery_uncertain` is `true` if the provider may have accepted the email all the same.
 
 Every delivery is `POST <url>` with JSON body and these headers:
 
@@ -497,9 +543,9 @@ The webhook then receives, signed like every other delivery:
 - Send it as the `idempotency_key` body field. In `signed` and `full` mode the body field is required, because it is covered by the HMAC signature and the header is not. In `api-key-only` mode and dashboard sessions the `Idempotency-Key` header also works. If both are present they must match.
 - Keys are 1-255 printable ASCII characters without spaces (a UUID or `order-123:receipt` both work).
 - An empty or whitespace-only key (an empty `idempotency_key` field, or an `Idempotency-Key` header that is present but empty) is rejected with `400` and code `invalid_idempotency_key`. It is not ignored.
-- The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header. When `reply_to`, `headers`, `priority`, or `metadata` are provided, they are included in the fingerprint; replays of pre-upgrade requests without them still match.
+- The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header. When `reply_to`, `headers`, `priority`, `metadata`, or `expires_in_seconds` are provided, they are included in the fingerprint; replays of pre-upgrade requests without them still match.
 - Idempotency keys are scoped per API key: reusing a key with a different message, or reusing a key held by another API key, returns `409` with code `idempotency_key_conflict`.
-- After an email has finally failed (three attempts), repeating the request with the same key returns that failed email and does not send it again. To try again, send it with a new key. A `failed` email with fewer than three `attempts` is still being retried.
+- After an email has finally failed, repeating the request with the same key returns that failed email and does not send it again. Use [Send again](#send-again) instead of a new key: it knows whether the email may already have been delivered. A finally failed email always has three or more `attempts`.
 - Each retry still needs a fresh `X-Nonce` and `X-Timestamp` in `signed`/`full` mode; only the idempotency key stays the same.
 - Keys are remembered for 24 hours by default, counted from when the original email was created. Set `IDEMPOTENCY_TTL_HOURS` (1 to 720) to change this. After a key expires, sending with it creates a new email and the key moves to that email. An invalid `IDEMPOTENCY_TTL_HOURS` makes sends that carry a key fail with `500` and code `server_misconfigured`.
 
@@ -515,12 +561,13 @@ Every error response has the same JSON shape:
 
 | Status | Code | Meaning |
 |---|---|---|
-| 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata`, `invalid_webhook_url`, `bad_request` | The request is malformed, a send/webhook option failed validation, or the sender/provider is not configured |
+| 400 | `validation_error`, `invalid_json`, `invalid_idempotency_key`, `unauthorized_sender`, `invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`, `invalid_priority`, `invalid_metadata`, `invalid_expires_in_seconds`, `invalid_webhook_url`, `bad_request` | The request is malformed, a send/webhook option failed validation, or the sender/provider is not configured |
 | 401 | `invalid_api_key`, `invalid_header`, `timestamp_skew`, `invalid_nonce`, `missing_signature`, `invalid_signature`, `nonce_reused`, `unauthorized` | Authentication or inbound provider signature verification failed |
 | 403 | `forbidden`, `sender_not_allowed` | Requires an admin dashboard session, or the sender is not in the managed API key's `allowed_from` list |
 | 404 | `received_mail_disabled` | Notices for received mail are switched off on this server |
 | 404 | `not_found` | Unknown route, email, webhook, API key, provider, or inbound address |
 | 409 | `idempotency_key_conflict` | Idempotency key reused with different content or held by another API key |
+| 409 | `delivery_uncertain`, `not_failed`, `email_changed`, `email_expired` | The email cannot be [sent again](#send-again) like this |
 | 409 | `conflict` | The inbound address is already listed, the provider has 50 already, or something changed at the same time |
 | 413 | `payload_too_large` | Body or attachments exceed the size limits |
 | 500 | `internal_error`, `server_misconfigured` | Server-side failure. Details are written to the Worker log only and are not returned in the response. Safe to retry with the same idempotency key |
