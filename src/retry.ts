@@ -65,6 +65,8 @@ export interface HistoryEntry {
   repeatable?: false;
   /** Written when a run picks the mail up; shows that this version did, and that nothing was sent yet. */
   picked?: true;
+  /** Left over from before "Send again": keeps the count of the Resend keys, says nothing about this round. */
+  closed?: true;
 }
 
 const PUBLIC_FIELDS = ['provider', 'type', 'error', 'timestamp', 'outcome'] as const;
@@ -100,7 +102,7 @@ export function writeHistory(entries: HistoryEntry[]): string | null {
 /** The history as the API shows it: finished tries only, without internal fields. */
 export function publicHistory(json: string | null | undefined): string | null {
   const shown = readHistory(json)
-    .filter((e) => e.outcome !== 'trying')
+    .filter((e) => e.outcome !== 'trying' && !e.closed)
     .map((e) => Object.fromEntries(PUBLIC_FIELDS.filter((f) => e[f] !== undefined).map((f) => [f, e[f]])));
   return shown.length > 0 ? JSON.stringify(shown) : null;
 }
@@ -114,6 +116,26 @@ export function openEntry(history: HistoryEntry[]): HistoryEntry | null {
 /** Finally failed, but the mail may have been accepted. */
 export function isUncertain(email: { status: string; failover_history?: string | null }): boolean {
   return email.status === 'failed' && openEntry(readHistory(email.failover_history)) !== null;
+}
+
+/**
+ * Whether "Send again" needs the user's OK for a failed mail, because it may have been accepted. That is
+ * also so if an older version tried it: it stored no outcome, and took a lost answer for a refusal.
+ */
+export function needsConfirmation(history: HistoryEntry[]): boolean {
+  const tries = history.filter((e) => !e.closed);
+  return tries.length === 0 || openEntry(tries) !== null || tries.some((e) => !e.outcome);
+}
+
+/**
+ * The history a mail starts over with. `repeat`: with its open entry, so that Resend gets the same request
+ * under the same key. Otherwise nothing is left but the newest key, from which the next one counts on.
+ */
+export function historyForSendAgain(history: HistoryEntry[], repeat: boolean): HistoryEntry[] {
+  const open = openEntry(history);
+  if (repeat && open) return [open];
+  const newestKey = history.filter((e) => e.key).at(-1);
+  return newestKey ? [{ ...newestKey, outcome: 'temporary', closed: true }] : [];
 }
 
 /** Idempotency-Key for the next new request to Resend. */

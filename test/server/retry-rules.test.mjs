@@ -3,8 +3,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, dueSql, finalAttempts, gapAfter, isLastTry, isUncertain,
-  nextResendKey, nextTryAt, publicHistory, readHistory, writeHistory,
+  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, dueSql, finalAttempts, gapAfter, historyForSendAgain,
+  isLastTry, isUncertain, needsConfirmation, nextResendKey, nextTryAt, publicHistory, readHistory, writeHistory,
 } from '../../src/retry.ts';
 
 describe('what an answer means', () => {
@@ -143,5 +143,31 @@ describe('when a mail is tried again', () => {
     assert.equal(nextTryAt({ ...mail, status: 'failed' }), null);
     assert.equal(nextTryAt({ ...mail, status: 'sending' }), null);
     assert.equal(nextTryAt({ ...mail, status: 'sending', attempts: 9, error: 'Waiting for confirmation from Resend. x' }), 3_601_000);
+  });
+});
+
+describe('"Send again"', () => {
+  const entry = (outcome, more = {}) => ({ provider: 'x', type: 'resend', error: 'e', timestamp: 1, outcome, ...more });
+  const old = { provider: 'x', type: 'resend', error: 'e', timestamp: 1 };
+
+  test('which mails need the confirmation', () => {
+    assert.equal(needsConfirmation([entry('permanent')]), false);
+    assert.equal(needsConfirmation([entry('temporary'), entry('permanent')]), false);
+    for (const history of [[], [old], [old, entry('permanent')], [entry('unknown')], [entry('trying')], [entry('temporary', { closed: true })]]) {
+      assert.equal(needsConfirmation(history), true, JSON.stringify(history));
+    }
+  });
+
+  test('what is kept of the history', () => {
+    const mail = { id: 7, created_at: 5 };
+    const open = entry('unknown', { key: 'unsent-7-5-2' });
+    const before = [entry('permanent', { key: 'unsent-7-5-1' }), open];
+    assert.deepEqual(historyForSendAgain(before, true), [open]);
+
+    const after = historyForSendAgain(before, false);
+    assert.equal(isUncertain({ status: 'failed', failover_history: writeHistory(after) }), false);
+    assert.equal(publicHistory(writeHistory(after)), null);
+    assert.equal(nextResendKey(mail, after), 'unsent-7-5-3');
+    assert.deepEqual(historyForSendAgain([entry('permanent')], false), []);
   });
 });

@@ -14,8 +14,10 @@ import {
   readProviderRequests,
   readSinkMails,
   setFakeProviderControl,
+  signPayload,
   signedSend,
 } from './helpers.mjs';
+import { createKey, revokeKey } from './keys-helpers.mjs';
 
 const CREDENTIALS = {
   resend: (secret) => ({ api_key: secret }),
@@ -685,6 +687,169 @@ describe('retries', () => {
         for (let last = -1, now = 0; last !== now; now = await called()) { last = now; await pause(1500); }
         assert.equal(await called(), 20);
         await localD1("DELETE FROM webhook_deliveries WHERE event_id LIKE 'evt_budget_%'");
+      });
+    });
+
+    describe('send again', () => {
+      const askAgain = (id, body, opts = { token }) => apiRequest('POST', `/api/emails/${id}/send-again`, { ...opts, body });
+      /** The same request from an API key, signed. */
+      const askSigned = (id, body, key = {}) => {
+        const rawBody = JSON.stringify(body);
+        return apiRequest('POST', `/api/emails/${id}/send-again`, {
+          noAuth: true, rawBody,
+          headers: { 'X-API-Key': key.key ?? getEnv().apiKey, ...signPayload(rawBody, key.secret ?? getEnv().apiSecret) },
+        });
+      };
+      const failed = (id) => waitFor(id, 'failed', (e) => e.status === 'failed');
+      const isSent = (id) => waitFor(id, 'sent', (e) => e.status === 'sent');
+
+      /** A finally failed mail with this history, as the database holds it. */
+      async function failedMail(provider, history, { attempts = 3, apiKeyId = null } = {}) {
+        const at = Date.now() - MINUTES;
+        const entries = history.map((e) => ({ timestamp: at, ...e }));
+        const [{ id }] = await localD1(`INSERT INTO emails (to_json, subject, body, status, attempts, error, provider_id, provider_used,
+            api_key_id, failover_history, created_at, updated_at)
+          VALUES ('["someone@example.com"]', 'Again', 'Hello', 'failed', ${attempts}, 'old error', '${provider.id}', 'old provider',
+            ${apiKeyId ? `'${apiKeyId}'` : 'NULL'}, ${entries.length ? `'${JSON.stringify(entries)}'` : 'NULL'}, ${at}, ${at}) RETURNING id`);
+        return getEmail(id);
+      }
+      const refusedAt = async (provider) => [await openAt(provider, { outcome: 'permanent', error: 'refused' })];
+      const unknownAt = async (provider) => [await openAt(provider, { outcome: 'unknown', error: 'no answer' })];
+
+      async function assertRefused(res, status, code) {
+        assert.equal(res.status, status, res.rawText);
+        assert.equal(res.data.code, code, res.rawText);
+      }
+
+      test('a refused mail: sent with a new key, nothing left of the old attempt', async () => {
+        const provider = await addProvider('resend', [{ delay_ms: 1500 }]);
+        const mail = await failedMail(provider, await refusedAt(provider));
+        const res = await askAgain(mail.id, { updated_at: mail.updated_at });
+        assert.equal(res.status, 202, res.rawText);
+        assert.equal(res.data.status, 'queued');
+        const between = await getEmail(mail.id);
+        assert.ok(['queued', 'sending'].includes(between.status), between.status);
+        assert.equal(between.attempts, 0);
+        for (const field of ['error', 'failover_history', 'provider_used', 'provider_message_id']) assert.equal(between[field], null, field);
+        assert.ok(between.updated_at > mail.updated_at);
+        const sent = await isSent(mail.id);
+        assert.equal(sent.failover_history, null);
+        assert.deepEqual(requestsOf(provider).map((r) => r.headers['idempotency-key']), [`unsent-${mail.id}-${mail.created_at}-2`]);
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('ten requests at once: one counts', async () => {
+        const provider = await addProvider('postmark');
+        const mail = await failedMail(provider, await refusedAt(provider));
+        const answers = await Promise.all(Array.from({ length: 10 }, () => askAgain(mail.id, { updated_at: mail.updated_at })));
+        assert.deepEqual(answers.map((r) => r.status).sort(), [202, ...Array(9).fill(409)]);
+        await isSent(mail.id);
+        await assertRefused(await askAgain(mail.id, { updated_at: mail.updated_at }), 409, 'not_failed');
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('uncertain: only after the confirmation', async () => {
+        const provider = await addProvider('postmark');
+        const mail = await failedMail(provider, await unknownAt(provider));
+        assert.equal(mail.delivery_uncertain, true);
+        await assertRefused(await askAgain(mail.id, { updated_at: mail.updated_at }), 409, 'delivery_uncertain');
+        await assertRefused(await askAgain(mail.id, { updated_at: mail.updated_at, confirm_uncertain: false }), 409, 'delivery_uncertain');
+        assert.deepEqual(await getEmail(mail.id), mail, 'unchanged');
+        assert.equal((await askAgain(mail.id, { updated_at: mail.updated_at, confirm_uncertain: true })).status, 202);
+        await isSent(mail.id);
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('failed under an older version: only after the confirmation', async () => {
+        const provider = await addProvider('postmark');
+        const older = { provider: 'x', type: 'postmark', error: 'refused' };
+        for (const history of [[], [older], [older, ...await refusedAt(provider)]]) {
+          const mail = await failedMail(provider, history);
+          await assertRefused(await askAgain(mail.id, { updated_at: mail.updated_at }), 409, 'delivery_uncertain');
+        }
+      });
+
+      test('uncertain at Resend, answer was lost after acceptance: the same request again, accepted once', async () => {
+        const provider = await addProvider('resend', [{ accept: true, end: 'cut' }, { status: 403 }]);
+        const id = await send({ provider_id: provider.id });
+        await waitFor(id, 'waiting', waiting);
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        const mail = await failed(id);
+        assert.equal((await askAgain(id, { updated_at: mail.updated_at, confirm_uncertain: true })).status, 202);
+        const sent = await isSent(id);
+        const requests = requestsOf(provider);
+        assert.equal(requests.length, 3);
+        assert.equal(new Set(requests.map((r) => r.headers['idempotency-key'])).size, 1);
+        assert.equal(new Set(requests.map((r) => r.raw)).size, 1);
+        assert.equal(acceptedBy(provider), 1);
+        assert.equal(sent.provider_message_id, requests[0].id);
+      });
+
+      for (const [what, change] of Object.entries({
+        'after 23 hours': { timestamp: Date.now() - 23 * 60 * MINUTES },
+        'with other credentials': { credentials_hash: 'other' },
+        'stopped by invalid_idempotent_request': { repeatable: false },
+      })) {
+        test(`uncertain at Resend, ${what}: a new key`, async () => {
+          const provider = await addProvider('resend');
+          const [entry] = await unknownAt(provider);
+          const mail = await failedMail(provider, [{ ...entry, ...change }]);
+          assert.equal((await askAgain(mail.id, { updated_at: mail.updated_at, confirm_uncertain: true })).status, 202);
+          await isSent(mail.id);
+          assert.deepEqual(requestsOf(provider).map((r) => r.headers['idempotency-key']), [`unsent-${mail.id}-${mail.created_at}-2`]);
+        });
+      }
+
+      test('failing again: at least 3 attempts and a second event', async () => {
+        const provider = await addProvider('postmark', [{ accept: true, end: 'cut' }, { accept: true, end: 'cut' }]);
+        const id = await send({ provider_id: provider.id });
+        const first = await failed(id);
+        assert.equal((await askAgain(id, { updated_at: first.updated_at, confirm_uncertain: true })).status, 202);
+        const second = await waitFor(id, 'failed again', (e) => e.status === 'failed' && e.updated_at > first.updated_at);
+        assert.equal(second.attempts, 3);
+        assert.equal(historyOf(second).length, 1, 'only the new round');
+        const rows = await localD1(`SELECT DISTINCT event_id FROM webhook_deliveries
+          WHERE event_type = 'email.failed' AND json_extract(payload_json, '$.data.email_id') = ${id}`);
+        assert.equal(rows.length, 2);
+      });
+
+      test('only finally failed mails, in the version the caller saw', async () => {
+        const provider = await addProvider('postmark');
+        const mail = await failedMail(provider, await refusedAt(provider));
+        await assertRefused(await askAgain(mail.id, { updated_at: mail.updated_at - 1 }), 409, 'email_changed');
+        for (const body of [{}, { updated_at: String(mail.updated_at) }, { updated_at: null }, [], { updated_at: mail.updated_at, confirm_uncertain: 'yes' }]) {
+          await assertRefused(await askAgain(mail.id, body), 400, 'validation_error');
+        }
+        await assertRefused(await askAgain(999999999, { updated_at: 1 }), 404, 'not_found');
+        const waitingMail = await failedMail(provider, await refusedAt(provider), { attempts: 2 });
+        await assertRefused(await askAgain(waitingMail.id, { updated_at: waitingMail.updated_at }), 409, 'not_failed');
+        assert.equal(requestsOf(provider).length, 0);
+      });
+
+      test('API keys: signed, and a managed key only for its own mails', async () => {
+        const provider = await addProvider('postmark');
+        const [own, other] = [await createKey(token), await createKey(token)];
+        const mail = await failedMail(provider, await refusedAt(provider), { apiKeyId: own.id });
+        const body = { updated_at: mail.updated_at };
+        await assertRefused(await askAgain(mail.id, body, { noAuth: true }), 401, 'unauthorized');
+        assert.equal((await askAgain(mail.id, body, {})).status, 401, 'an API key alone is not enough');
+        const foreign = await askSigned(mail.id, body, other);
+        await assertRefused(foreign, 404, 'not_found');
+        assert.equal(foreign.rawText, (await askSigned(999999999, body, other)).rawText, 'answers as unknown');
+        assert.equal((await askSigned(mail.id, body, own)).status, 202);
+        await isSent(mail.id);
+        const second = await failedMail(provider, await refusedAt(provider), { apiKeyId: own.id });
+        assert.equal((await askSigned(second.id, { updated_at: second.updated_at })).status, 202, 'root key');
+        await isSent(second.id);
+        for (const key of [own, other]) await revokeKey(token, key.id);
+      });
+
+      test('no use from other web pages', async () => {
+        const res = await fetch(`${getEnv().baseUrl}/api/emails/1/send-again`, {
+          method: 'OPTIONS', headers: { Origin: 'https://other.example.com', 'Access-Control-Request-Method': 'POST' },
+        });
+        assert.equal(res.headers.get('access-control-allow-origin'), null);
       });
     });
 

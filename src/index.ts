@@ -9,6 +9,7 @@ import {
   verifyAdminCredentials,
   getSessionSecret,
   getValidSessionSecrets,
+  type AuthResult,
 } from './auth';
 import { encryptCredentials, decryptCredentials, sha256Hex, credentialKeys, ConfigError } from './crypto';
 import {
@@ -34,6 +35,7 @@ import {
 } from './validation';
 import { authenticateApiKey, applyKeySenderRules, handleApiKeyAdminRoute, type CallerIdentity } from './apiKeys';
 import { buildSenders } from './senders';
+import { sendAgain } from './sendAgain';
 import { extractClientIp, hitRateLimit, undoRateLimitHit, retryAfterSeconds, type RateLimitHit } from './ratelimit';
 import {
   SendOptionError,
@@ -215,6 +217,31 @@ function sendRateLimitPerMinute(env: Env): number {
 function rateLimitedResponse(hit: RateLimitHit, error: string): Response {
   const retryAfter = retryAfterSeconds(hit);
   return jsonResponse({ error, code: 'rate_limited' }, 429, { 'Retry-After': String(retryAfter) });
+}
+
+/** The refusal for a request that wants to send but is not signed properly or comes too often; null if it may. */
+async function refuseSend(env: Env, authResult: AuthResult, context: string): Promise<Response | null> {
+  if (!authResult.ok) {
+    if (authResult.code === 'server_misconfigured') {
+      // The detail names missing secrets/settings; keep it out of unauthenticated responses.
+      console.error(`${context} rejected:`, authResult.reason);
+      return jsonResponse({ error: 'Server misconfiguration', code: 'server_misconfigured' }, 500);
+    }
+    return jsonResponse(
+      { error: 'Unauthorized', code: authResult.code || 'unauthorized', reason: authResult.reason },
+      401
+    );
+  }
+
+  // Optional global send rate limit, counted only for authenticated requests.
+  const sendLimit = sendRateLimitPerMinute(env);
+  if (sendLimit > 0) {
+    const sendHit = await hitRateLimit(env.DB, 'send:global', SEND_WINDOW_MS);
+    if (sendHit.count > sendLimit) {
+      return rateLimitedResponse(sendHit, `Send rate limit exceeded (${sendLimit} per minute). Retry after the Retry-After interval.`);
+    }
+  }
+  return null;
 }
 
 // Default machine-readable code for error responses that do not set a more specific one.
@@ -470,26 +497,8 @@ const handlers = {
         }
 
         const authResult = await verifyRequest(request, rawBody, env);
-        if (!authResult.ok) {
-          if (authResult.code === 'server_misconfigured') {
-            // The detail names missing secrets/settings; keep it out of unauthenticated responses.
-            console.error('POST /api/send rejected:', authResult.reason);
-            return jsonResponse({ error: 'Server misconfiguration', code: 'server_misconfigured' }, 500);
-          }
-          return jsonResponse(
-            { error: 'Unauthorized', code: authResult.code || 'unauthorized', reason: authResult.reason },
-            401
-          );
-        }
-
-        // Optional global send rate limit, counted only for authenticated requests.
-        const sendLimit = sendRateLimitPerMinute(env);
-        if (sendLimit > 0) {
-          const sendHit = await hitRateLimit(env.DB, 'send:global', SEND_WINDOW_MS);
-          if (sendHit.count > sendLimit) {
-            return rateLimitedResponse(sendHit, `Send rate limit exceeded (${sendLimit} per minute). Retry after the Retry-After interval.`);
-          }
-        }
+        const refusal = await refuseSend(env, authResult, 'POST /api/send');
+        if (refusal) return refusal;
 
         let body: any;
         try {
@@ -1119,6 +1128,30 @@ const handlers = {
         });
       } catch (err: any) {
         return errorResponse(err, 'GET /api/emails');
+      }
+    }
+
+    // POST /api/emails/:id/send-again — Queue a finally failed email once more
+    const sendAgainMatch = url.pathname.match(/^\/api\/emails\/(\d+)\/send-again$/);
+    if (sendAgainMatch && request.method === 'POST') {
+      try {
+        const rawBody = await request.text();
+        if (!isAdminSession) {
+          // It sends a mail, so an API key has to sign it as it signs POST /api/send.
+          const refusal = await refuseSend(env, await verifyRequest(request, rawBody, env), 'POST /api/emails/:id/send-again');
+          if (refusal) return refusal;
+        }
+        let body: any;
+        try {
+          body = JSON.parse(rawBody);
+        } catch {
+          return jsonResponse({ error: 'Invalid JSON body', code: 'invalid_json' }, 400);
+        }
+        const answer = await sendAgain(env, Number(sendAgainMatch[1]), body, apiIdentity?.managed ? apiIdentity.id : null);
+        if (answer.status === 202) ctx.waitUntil(processQueue(env));
+        return jsonResponse(answer.body, answer.status);
+      } catch (err: any) {
+        return errorResponse(err, 'POST /api/emails/:id/send-again');
       }
     }
 

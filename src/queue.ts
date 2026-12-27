@@ -418,7 +418,8 @@ async function repeatAtResend(
 const noProvider = (error: string, outcome: 'permanent' | 'temporary'): HistoryEntry =>
   ({ provider: 'None', type: 'none', error, timestamp: Date.now(), outcome });
 
-const credentialsHash = async (provider: ProviderRecord): Promise<string> =>
+/** Recognizes changed credentials. For the stored history only, never for an API answer. */
+export const credentialsHash = async (provider: ProviderRecord): Promise<string> =>
   (await sha256Hex(provider.credentials_json)).slice(0, 16);
 
 /** The stored mail as a message. Throws if the recipients can't be read. */
