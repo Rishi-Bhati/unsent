@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, dueSql, finalAttempts, gapAfter, historyForSendAgain,
+  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, finalAttempts, gapAfter, gapSql, historyForSendAgain,
   isLastTry, isUncertain, needsConfirmation, nextResendKey, nextTryAt, publicHistory, readHistory, writeHistory,
 } from '../../src/retry.ts';
 
@@ -136,14 +136,8 @@ describe('when a mail is tried again', () => {
   test('the gaps, in code and in SQL', () => {
     assert.deepEqual(SECONDS.map((_, attempts) => gapAfter(attempts) / 1000), SECONDS);
     const db = new DatabaseSync(':memory:');
-    const due = (attempts, updatedAt) =>
-      db.prepare(`SELECT ${dueSql('1000000000')} AS due FROM (SELECT ${attempts} AS attempts, ${updatedAt} AS updated_at)`).get().due;
-    for (const [attempts, seconds] of SECONDS.entries()) {
-      const last = 1_000_000_000 - seconds * 1000;
-      assert.equal(due(attempts, last), 1, `due after try ${attempts}`);
-      if (attempts > 0) assert.equal(due(attempts, last + 1), 0, `not due yet after try ${attempts}`);
-    }
-    assert.equal(due(0, 1_000_000_005), 1, 'a new mail is due at once, whatever the clocks say');
+    const gap = (attempts) => db.prepare(`SELECT ${gapSql()} AS gap FROM (SELECT ${attempts} AS attempts)`).get().gap;
+    assert.deepEqual(SECONDS.map((_, attempts) => gap(attempts) / 1000), SECONDS);
   });
 
   test('refused for good ends at try 3, anything else at try 10', () => {

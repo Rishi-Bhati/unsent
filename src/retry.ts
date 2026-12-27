@@ -192,9 +192,6 @@ export function gapSql(longest = Infinity): string {
   return `CASE WHEN attempts < 1 THEN 0 ELSE CASE attempts ${cases} ELSE ${gapAfter(GAPS_MS.length, longest)} END END`;
 }
 
-/** SQL condition for a `queued` mail that may be sent now; `now` is an SQL expression. */
-export const dueSql = (now: string): string => `(attempts < 1 OR updated_at <= ${now} - ${gapSql()})`;
-
 /** When a waiting mail is tried again; null if it is not waiting. */
 export function nextTryAt(email: { status: string; attempts: number; updated_at: number; error?: string | null }): number | null {
   if (email.status === 'queued' && email.attempts > 0) return email.updated_at + gapAfter(email.attempts);

@@ -55,7 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Longer retries**: an email that providers refuse for now (rate limit, server error, no connection, daily limit) is tried up to 10 times in about 23 hours. A waiting email is `queued`, and email objects have the time of the next try in `next_try_at`. An email that every provider refuses for good still fails after three tries.
 - **Send again**: a finally failed email can be put back into the queue from the dashboard logs or with `POST /api/emails/{id}/send-again`. If it may already have been delivered, Unsent asks for confirmation first (`409 delivery_uncertain`). Resend then gets the old `Idempotency-Key` again, or a new one if it has stored a refusal under the old one.
 - **`delivery_uncertain`** on email objects and in `email.failed`: `true` if the provider may have accepted the failed email.
-- **`expires_in_seconds`** on `POST /api/send` (60 to 86400): no new try starts after this time, and the email fails with "Time limit reached". Email objects have `expires_at`. Needs migration `0013_expires_at.sql`.
+- **`expires_in_seconds`** on `POST /api/send` (60 to 86400): no new try starts after this time, and the email fails with "Time limit reached". Email objects have `expires_at`. Needs migration `0013_expires_at.sql`, which also adds smaller indexes for the queue.
 - **U1 (`reply_to` and allowlisted `headers`)**: `POST /api/send` accepts optional `reply_to` (single bare address) and allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively and sent with canonical casing), delivered across all providers and returned on email objects (`400 invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`).
 - **U2 (`GET /api/senders`)**: lists active senders grouped by lowercased `email`, `default_sender`, `requires_provider_id`, and `api_key` metadata without exposing credentials.
 - **U3 (`priority` and queue order)**: `POST /api/send` accepts `priority` (`"high" | "normal" | "bulk"`; `400 invalid_priority` otherwise). The queue worker selects the next eligible email by priority then `created_at` ascending (re-selecting after each send). `GET /api/status` adds `queued_by_priority`, and `GET /api/emails` accepts `priority=`.
@@ -75,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - An email is not sent a second time after a timeout, a lost connection or a cut-off Worker. Each try is recorded before it starts. Resend is asked again with the same `Idempotency-Key`; with other providers the email ends as `failed` and uncertain.
+- Within one priority, new emails go before those that wait for another try, so a provider that is down does not hold up the others. One of every five picks still takes a waiting email first.
 - One queue run makes at most 25 provider tries and 20 webhook calls together, to stay within Cloudflare's limit of 50 outside requests. The rest follows in the next run.
 - `email.failed` is also sent when an email fails because its recipients cannot be read.
 - The dashboard shows whether an email waits for its next try, waits for confirmation, or ended as uncertain.

@@ -330,7 +330,7 @@ Example with RFC 8058 one-click unsubscribe:
 ### Priority and Queue Order
 
 - **`priority`**: `"high"`, `"normal"` (default), or `"bulk"` on `POST /api/send` (invalid values return `400 invalid_priority`).
-- **Queue order**: the worker always picks the next eligible email by priority (`high`, then `normal`, then `bulk`) and then `created_at` ascending. It re-selects after every send, so a `high`-priority email jumps ahead of an existing `bulk` backlog.
+- **Queue order**: the worker always picks the next eligible email by priority (`high`, then `normal`, then `bulk`). Within one priority, emails that were never tried come before those that wait for another try, and the oldest comes first. One of every five picks takes a waiting email first, so that these get their turn too. The worker re-selects after every send, so a `high`-priority email jumps ahead of an existing `bulk` backlog.
 - **`GET /api/status`** returns `queued_by_priority: { "high": ..., "normal": ..., "bulk": ... }` alongside the total `queued`, `sending`, `sent`, and `failed` counts (global across all keys).
 - **`GET /api/emails?priority=high|normal|bulk`** filters the list by priority.
 

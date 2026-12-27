@@ -1,5 +1,5 @@
 // Failed, unanswered and repeated deliveries, counted at the fake providers ("accepted exactly once").
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { afterEach, after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -692,6 +692,61 @@ describe('retries', () => {
       });
     });
 
+    describe('queue order', () => {
+      /** `count` mails that are due; `attempts` 0 = never tried. The earlier inserted ones are older. */
+      let created = 0;
+      const queue = (provider, count, { attempts = 0, rank = 1 } = {}) => localD1(`
+        INSERT INTO emails (to_json, subject, body, status, attempts, priority_rank, provider_id, created_at, updated_at)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+        SELECT '["someone@example.com"]', 'rank ${rank}', 'Hello', 'queued', ${attempts}, ${rank}, '${provider.id}', ${++created}, 1 FROM n`);
+      afterEach(() => localD1("DELETE FROM emails WHERE subject LIKE 'rank _'"));
+      /** The requests to the providers, as soon as there are `count` and the run is over. */
+      const settled = async (count) => {
+        for (const deadline = Date.now() + 25000; ;) {
+          const [{ n }] = await localD1("SELECT COUNT(*) AS n FROM emails WHERE status = 'sending' AND subject LIKE 'rank _'");
+          if (n === 0 && readProviderRequests().length >= count) return readProviderRequests();
+          assert.ok(Date.now() < deadline, `${readProviderRequests().length} requests, ${n} mails in work`);
+          await pause(200);
+        }
+      };
+
+      test('300 mails to a broken provider do not hold up a new mail to another one', async () => {
+        const broken = await addProvider('postmark', Array(60).fill({ status: 503 }));
+        const healthy = await addProvider('postmark');
+        await queue(broken, 300, { attempts: 1 });
+        await queue(healthy, 1);
+        await runQueue();
+        const requests = await settled(20);
+        const place = requests.findIndex((r) => JSON.stringify(r).includes(`key-${healthy.id}`));
+        assert.ok(place === 0 || place === 1, `place ${place} of ${requests.length}`);
+        assert.equal(acceptedBy(healthy), 1);
+      });
+
+      test('with more new mails than a run can send, repeats still get every fifth place', async () => {
+        const repeated = await addProvider('postmark');
+        const fresh = await addProvider('postmark');
+        await queue(fresh, 60);
+        await queue(repeated, 20, { attempts: 3 });
+        for (const run of [1, 2]) {
+          await runQueue();
+          await settled(run * 25);
+          assert.deepEqual([acceptedBy(repeated), acceptedBy(fresh)], [run * 5, run * 20]);
+        }
+      });
+
+      test('a higher priority always goes first, new or repeated', async () => {
+        const provider = await addProvider('postmark');
+        for (const rank of [2, 1, 0]) {
+          await queue(provider, 2, { rank, attempts: 1 });
+          await queue(provider, 4, { rank });
+        }
+        await runQueue();
+        const ranks = (await settled(18)).map((r) => Number(/rank (\d)/.exec(JSON.stringify(r))[1]));
+        assert.deepEqual(ranks, [...ranks].sort());
+        assert.equal(ranks.length, 18);
+      });
+    });
+
     describe('limits per run', () => {
       /** `count` providers for one address, all with the same key at the fake. */
       async function manyProviders(count, answers) {
@@ -873,7 +928,7 @@ describe('retries', () => {
       });
 
       test('uncertain at Resend, which gives a stored refusal under the old key: a new key after the confirmation', async () => {
-        const provider = await addProvider('resend', [{ end: 'cut' }, { status: 422 }]);
+        const provider = await addProvider('resend', [{ accept: false, end: 'cut' }, { status: 422 }]);
         const id = await send({ provider_id: provider.id });
         await waitFor(id, 'waiting', waiting);
         await age(id, 61 * MINUTES);

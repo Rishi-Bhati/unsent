@@ -8,7 +8,6 @@ import {
   canRepeat,
   clipError,
   decideCutOff,
-  dueSql,
   finalAttempts,
   gapAfter,
   gapSql,
@@ -125,6 +124,8 @@ interface Route {
 
 const ENV_SMTP = '__env__';
 const MAX_PER_BATCH = 25;
+/** One of this many picks takes a repeat before the mails that were never tried. */
+const REPEATS_EVERY = 5;
 const CUT_OFF_AFTER_MS = 5 * 60_000;
 
 /** What the end of a mail needs. Bodies and attachments of many mails at once would not fit into memory. */
@@ -140,7 +141,10 @@ export async function processQueue(env: Env, budget: RunBudget = httpBudget()): 
     await settleCutOffMails(run).catch((err) => console.error('Failed to settle interrupted mails:', err));
     await endExpiredMails(run).catch((err) => console.error('Failed to end mails past their time limit:', err));
     await adoptOldWaitingMails(env).catch((err) => console.error('Failed to take over mails of an older version:', err));
-    if (!(await mayStart(env))) return;
+    const { mayStart, repeatsDue } = await readQueueState(env);
+    if (!mayStart) return;
+    // A random place, so that repeats get their share also if each run has time for one mail only.
+    const repeatTurn = Math.floor(Math.random() * REPEATS_EVERY);
 
     const throttleDelay = parseInt(env.SMTP_THROTTLE_DELAY_MS || '250', 10);
     for (let count = 0; count < MAX_PER_BATCH; count++) {
@@ -149,7 +153,7 @@ export async function processQueue(env: Env, budget: RunBudget = httpBudget()): 
         console.log('Queue run reached its limits; the next one goes on.');
         break;
       }
-      const email = await pickEmail(env);
+      const email = await pickEmail(env, repeatsDue, count % REPEATS_EVERY === repeatTurn);
       if (!email) {
         console.log('Queue empty or all eligible emails processed.');
         break;
@@ -208,7 +212,7 @@ async function settleCutOffMails(run: QueueRun): Promise<void> {
 async function endExpiredMails(run: QueueRun): Promise<void> {
   const { results } = await run.env.DB.prepare(`
     SELECT ${WITHOUT_CONTENT} FROM emails
-    WHERE status IN ('queued', 'sending') AND expires_at <= ?1 AND (status = 'queued' OR ${IS_WAITING_SQL})
+    WHERE status IN ('queued', 'sending') AND expires_at <= ?1 AND expires_at IS NOT NULL AND (status = 'queued' OR ${IS_WAITING_SQL})
     ORDER BY expires_at LIMIT 25
   `).bind(Date.now()).all<EmailRow>();
   for (const email of results) await endExpired(run, email, readHistory(email.failover_history));
@@ -226,15 +230,26 @@ function endExpired(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Pr
 const pickedNote = (now: number): HistoryEntry =>
   ({ provider: 'None', type: 'none', error: 'Picked up, nothing sent yet', timestamp: now, outcome: 'temporary', picked: true });
 
-/** Whether another worker may start, depending on how many are active and how much waits. */
-async function mayStart(env: Env): Promise<boolean> {
+/** `SELECT ... FROM emails` conditions for the three kinds of mails that may be due; ?1 is now. */
+const NEVER_TRIED_SQL = "status = 'queued' AND attempts < 1";
+const REPEAT_DUE_SQL = `status = 'queued' AND attempts > 0 AND updated_at <= ?1 - ${gapSql()}`;
+const CONFIRMATION_DUE_SQL =
+  `status = 'sending' AND ${IS_WAITING_SQL} AND updated_at <= ?1 - ${gapSql(CONFIRMATION_LONGEST_GAP_MS)}`;
+
+/** Whether another worker may start, depending on how many are active and how much waits; and whether a repeat is due. */
+async function readQueueState(env: Env): Promise<{ mayStart: boolean; repeatsDue: boolean }> {
   let queued = 0;
   let active = 0;
+  let repeatsDue = false;
   try {
-    const queuedResult = await env.DB.prepare(
-      `SELECT COUNT(*) as count FROM emails WHERE status = 'queued' AND ${dueSql('?1')}`
-    ).bind(Date.now()).first<{ count: number }>();
-    queued = queuedResult?.count || 0;
+    // Counting stops where it makes no difference any more.
+    const due = await env.DB.prepare(`
+      SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM emails WHERE ${NEVER_TRIED_SQL} LIMIT 51)) AS first_tries,
+             (SELECT COUNT(*) FROM (SELECT 1 FROM emails WHERE ${REPEAT_DUE_SQL} LIMIT 51)) AS repeats,
+             EXISTS (SELECT 1 FROM emails WHERE ${CONFIRMATION_DUE_SQL}) AS confirmations
+    `).bind(Date.now()).first<{ first_tries: number; repeats: number; confirmations: number }>();
+    queued = (due?.first_tries || 0) + (due?.repeats || 0);
+    repeatsDue = !!due && (due.repeats > 0 || due.confirmations > 0);
 
     const activeResult = await env.DB.prepare(
       `SELECT COUNT(*) as count FROM emails WHERE status = 'sending' AND updated_at > ?1 AND NOT ${IS_WAITING_SQL}`
@@ -242,22 +257,27 @@ async function mayStart(env: Env): Promise<boolean> {
     active = activeResult?.count || 0;
   } catch (err) {
     console.error('Failed to check queue status:', err);
-    return false;
+    return { mayStart: false, repeatsDue };
   }
 
   const maxWorkers = parseInt(env.MAX_CONCURRENT_WORKERS || '3', 10);
   const allowed = queued > 50 ? Math.min(5, maxWorkers) : queued > 10 ? Math.min(3, maxWorkers) : 1;
-  console.log(`Queue: ${active} active, ${allowed} allowed, ${queued} due.`);
-  return active < allowed;
+  console.log(`Queue: ${active} active, ${allowed} allowed, ${queued > 50 ? 'over 50' : queued} due.`);
+  return { mayStart: active < allowed, repeatsDue };
 }
 
 /**
- * Take the next mail that is due: one to send, or one that waits for Resend's confirmation.
+ * Take the next mail that is due, by priority. Within one priority, mails that were never tried come before
+ * repeats, so that mails to a broken provider don't hold up the others; with `repeatsFirst` it is the other
+ * way round. A repeat is a next try, or a request that waits for Resend's confirmation.
  * The same statement notes the pick in the history, so that a worker cut off before it sent anything can
  * be told apart from one that did not say how far it came.
  */
-async function pickEmail(env: Env): Promise<EmailRow | null> {
+async function pickEmail(env: Env, repeatsDue: boolean, repeatsFirst: boolean): Promise<EmailRow | null> {
   const now = Date.now();
+  // Repeats are read only where they would win, because there can be many that are not due yet.
+  const repeatWins = `?3 AND priority_rank <= (
+    SELECT COALESCE(MIN(priority_rank), 9) FROM emails WHERE ${NEVER_TRIED_SQL}) - ${repeatsFirst ? 0 : 1}`;
   return env.DB.prepare(`
     UPDATE emails
     SET status = 'sending', error = NULL, updated_at = ?1,
@@ -267,21 +287,27 @@ async function pickEmail(env: Env): Promise<EmailRow | null> {
     WHERE id = (
       SELECT id FROM (
         SELECT * FROM (
-          SELECT id, priority_rank, created_at FROM emails
-          WHERE status = 'queued' AND ${dueSql('?1')}
-          ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+          SELECT id, priority_rank, created_at, 0 AS is_repeat FROM emails
+          WHERE ${NEVER_TRIED_SQL}
+          ORDER BY priority_rank, created_at LIMIT 1
         )
         UNION ALL
         SELECT * FROM (
-          SELECT id, priority_rank, created_at FROM emails
-          WHERE status = 'sending' AND ${IS_WAITING_SQL} AND updated_at <= ?1 - ${gapSql(CONFIRMATION_LONGEST_GAP_MS)}
-          ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+          SELECT id, priority_rank, created_at, 1 FROM emails
+          WHERE ${REPEAT_DUE_SQL} AND ${repeatWins}
+          ORDER BY priority_rank, created_at LIMIT 1
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT id, priority_rank, created_at, 1 FROM emails
+          WHERE ${CONFIRMATION_DUE_SQL} AND ${repeatWins}
+          ORDER BY priority_rank, created_at LIMIT 1
         )
       )
-      ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+      ORDER BY is_repeat DESC, priority_rank, created_at LIMIT 1
     )
     RETURNING *
-  `).bind(now, JSON.stringify(pickedNote(now))).first<EmailRow>();
+  `).bind(now, JSON.stringify(pickedNote(now)), repeatsDue ? 1 : 0).first<EmailRow>();
 }
 
 /**
