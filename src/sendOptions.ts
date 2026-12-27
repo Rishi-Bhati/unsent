@@ -51,6 +51,7 @@ export interface ParsedSendOptions {
   priorityRank: number;
   metadata: Record<string, string> | null;
   metadataJson: string | null;
+  expiresInSeconds: number | null;
   hasNonDefaultOptions: boolean;
 }
 
@@ -317,13 +318,29 @@ export function parseMetadata(value: unknown): { metadata: Record<string, string
   return { metadata: sorted, metadataJson };
 }
 
+export const MIN_EXPIRES_IN_SECONDS = 60;
+export const MAX_EXPIRES_IN_SECONDS = 86_400;
+
+export function parseExpiresInSeconds(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < MIN_EXPIRES_IN_SECONDS || value > MAX_EXPIRES_IN_SECONDS) {
+    throw new SendOptionError(
+      'invalid_expires_in_seconds',
+      `"expires_in_seconds" must be an integer from ${MIN_EXPIRES_IN_SECONDS} to ${MAX_EXPIRES_IN_SECONDS}`,
+      'expires_in_seconds'
+    );
+  }
+  return value;
+}
+
 export function parseSendOptions(body: Record<string, unknown>): ParsedSendOptions {
   const replyTo = parseReplyTo(body.reply_to);
   const headers = parseHeaders(body.headers);
   const headersJson = headers ? JSON.stringify(headers) : null;
   const { priority, priorityRank } = parsePriority(body.priority);
   const { metadata, metadataJson } = parseMetadata(body.metadata);
-  const hasNonDefaultOptions = Boolean(replyTo || headersJson || priority !== 'normal' || metadataJson);
+  const expiresInSeconds = parseExpiresInSeconds(body.expires_in_seconds);
+  const hasNonDefaultOptions = Boolean(replyTo || headersJson || priority !== 'normal' || metadataJson || expiresInSeconds);
 
   return {
     replyTo,
@@ -333,6 +350,7 @@ export function parseSendOptions(body: Record<string, unknown>): ParsedSendOptio
     priorityRank,
     metadata,
     metadataJson,
+    expiresInSeconds,
     hasNonDefaultOptions,
   };
 }
@@ -348,6 +366,7 @@ export function appendSendOptionsToFingerprint(parts: unknown[], opts: ParsedSen
   if (opts.headersJson) extra.headers = opts.headersJson;
   if (opts.priority !== 'normal') extra.priority = opts.priority;
   if (opts.metadataJson) extra.metadata = opts.metadataJson;
+  if (opts.expiresInSeconds) extra.expires_in_seconds = opts.expiresInSeconds;
   return [...parts, extra];
 }
 

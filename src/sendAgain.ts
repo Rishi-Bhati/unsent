@@ -1,6 +1,6 @@
 import { credentialsHash, type EmailRow, type Env } from './queue';
 import { getProviderById } from './providers';
-import { LAST_QUICK_TRY, canRepeat, historyForSendAgain, needsConfirmation, openEntry, readHistory, writeHistory, type HistoryEntry } from './retry';
+import { LAST_QUICK_TRY, canRepeat, historyForSendAgain, isExpired, needsConfirmation, openEntry, readHistory, writeHistory, type HistoryEntry } from './retry';
 
 export interface SendAgainAnswer {
   status: number;
@@ -34,6 +34,10 @@ export async function sendAgain(env: Env, emailId: number, body: any, apiKeyId: 
   }
   const changedMeanwhile = refuse(409, 'email_changed', 'The email has changed since you looked at it. Load it again first.');
   if (email.updated_at !== body.updated_at) return changedMeanwhile;
+
+  if (isExpired(email, Date.now())) {
+    return refuse(409, 'email_expired', 'The time limit given with this email is over, so it is not sent any more');
+  }
 
   const history = readHistory(email.failover_history);
   if (needsConfirmation(history) && body.confirm_uncertain !== true) {

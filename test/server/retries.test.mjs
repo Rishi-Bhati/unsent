@@ -853,6 +853,75 @@ describe('retries', () => {
       });
     });
 
+    describe('time limit', () => {
+      const failed = (id) => waitFor(id, 'failed', (e) => e.status === 'failed');
+      const expireIn = (id, ms) => localD1(`UPDATE emails SET expires_at = ${Date.now() + ms} WHERE id = ${id}`);
+
+      test('a waiting mail ends in the next run, although it is not due', async () => {
+        const provider = await addProvider('postmark', [{ status: 503 }]);
+        const id = await send({ provider_id: provider.id, expires_in_seconds: 60 });
+        const waits = await waitFor(id, 'tried once', (e) => e.attempts === 1 && e.status === 'queued');
+        assert.equal(Math.round((waits.expires_at - waits.created_at) / 1000), 60);
+        await expireIn(id, -1);
+        await runQueue();
+        const email = await failed(id);
+        assert.equal(email.error, 'Time limit reached');
+        await assertFinal(email, { uncertain: false });
+        assert.equal(requestsOf(provider).length, 1);
+
+        const again = await apiRequest('POST', `/api/emails/${id}/send-again`, { token, body: { updated_at: email.updated_at } });
+        assert.equal(again.status, 409);
+        assert.equal(again.data.code, 'email_expired');
+        assert.deepEqual(await getEmail(id), email, 'unchanged');
+      });
+
+      test('a mail never tried in time is not sent', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, []);
+        await localD1(`UPDATE emails SET status = 'queued', expires_at = ${Date.now() - 1} WHERE id = ${id}`);
+        await runQueue();
+        await assertFinal(await failed(id), { uncertain: false });
+        assert.equal(requestsOf(provider).length, 0);
+      });
+
+      test('it ends during a try: no further provider', async () => {
+        const first = await addProvider('postmark', [{ status: 503, delay_ms: 5000 }], { routing_policy: 'priority' });
+        const second = await addProvider('sendgrid', [], { routing_policy: 'last_resort', from_email: first.from_email });
+        const id = await leftBehind(first, []);
+        // Long enough to be picked in time, shorter than the first provider takes to answer.
+        await localD1(`UPDATE emails SET status = 'queued', provider_id = NULL, from_email = '${first.from_email}',
+          expires_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000 + 4000 WHERE id = ${id}`);
+        await runQueue();
+        const email = await failed(id);
+        assert.equal(email.error, 'Time limit reached');
+        await assertFinal(email, { uncertain: false });
+        assert.equal(requestsOf(first).length, 1);
+        assert.equal(requestsOf(second).length, 0);
+      });
+
+      test('waiting for confirmation from Resend: uncertain, not "not sent"', async () => {
+        const provider = await addProvider('resend', [{ accept: true, end: 'cut' }]);
+        const id = await send({ provider_id: provider.id, expires_in_seconds: 3600 });
+        await waitFor(id, 'waiting', waiting);
+        await expireIn(id, -1);
+        await runQueue();
+        const email = await failed(id);
+        await assertFinal(email, { uncertain: true });
+        assert.match(email.error, /Time limit reached/);
+        assert.equal(requestsOf(provider).length, 1);
+      });
+
+      test('in time: sent as any other', async () => {
+        const provider = await addProvider('resend', [{ status: 503 }]);
+        const id = await send({ provider_id: provider.id, expires_in_seconds: 86400 });
+        await waitFor(id, 'tried once', (e) => e.attempts === 1 && e.status === 'queued');
+        await age(id, MINUTES);
+        await runQueue();
+        await waitFor(id, 'sent', (e) => e.status === 'sent');
+        assert.equal(acceptedBy(provider), 1);
+      });
+    });
+
     describe('every final failure has at least 3 attempts and one event', () => {
       test('refused', async () => {
         const provider = await addProvider('postmark', [{ status: 422 }, { status: 422 }, { status: 422 }]);

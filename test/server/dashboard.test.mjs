@@ -54,6 +54,8 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(has({ status: 'failed', attempts: 3 }), true);
     assert.equal(has({ status: 'failed', attempts: 3, error: null }), true);
     assert.equal(has({ status: 'failed', attempts: 2 }), false);
+    assert.equal(has({ status: 'failed', attempts: 3, expires_at: Date.now() - 1 }), false, 'past its time limit');
+    assert.equal(has({ status: 'failed', attempts: 3, expires_at: Date.now() + 60000 }), true);
     for (const status of ['queued', 'sending', 'sent']) assert.equal(has({ status, attempts: 5 }), false, status);
     assert.equal(errorBox({ id: 5, status: 'sent', attempts: 0 }), '');
   });

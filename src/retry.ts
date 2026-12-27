@@ -204,6 +204,12 @@ export const WAITING_PREFIX = 'Waiting for confirmation from Resend';
 export const WAITING_TEXT = `${WAITING_PREFIX}. The mail may already be on its way, so the same request is repeated `
   + 'until Resend confirms it. Resend does not send it twice.';
 
+export const TIME_LIMIT_TEXT = 'Time limit reached';
+
+/** Whether the time limit given with the mail is over, so that no new try may start. */
+export const isExpired = (email: { expires_at?: number | null }, now: number): boolean =>
+  typeof email.expires_at === 'number' && email.expires_at <= now;
+
 export function uncertainText(whatHappened: string): string {
   return `Delivery uncertain: ${clipError(whatHappened).replace(/[\s.]+$/, '')}. `
     + 'Check at the provider whether the mail went out, then use Send again if it did not.';

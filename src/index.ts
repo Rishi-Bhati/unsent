@@ -712,9 +712,9 @@ const handlers = {
             to_json, cc_json, bcc_json, subject, body, text_body, attachments_json,
             from_email, from_name, provider_id, status,
             attempts, created_at, updated_at, idempotency_key, idempotency_hash, api_key_id,
-            reply_to, headers_json, priority, priority_rank, metadata_json
+            reply_to, headers_json, priority, priority_rank, metadata_json, expires_at
           )
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
           ON CONFLICT(COALESCE(api_key_id, 'root'), idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
           RETURNING id
         `)
@@ -738,7 +738,8 @@ const handlers = {
             sendOpts.headersJson,
             sendOpts.priority,
             sendOpts.priorityRank,
-            sendOpts.metadataJson
+            sendOpts.metadataJson,
+            sendOpts.expiresInSeconds ? Date.now() + sendOpts.expiresInSeconds * 1000 : null
           )
           .first<{ id: number }>();
 
@@ -1013,7 +1014,7 @@ const handlers = {
                - (length(json_extract(a.value, '$.content')) - length(rtrim(json_extract(a.value, '$.content'), '=')))
            )) FROM json_each(emails.attachments_json) AS a) AS attachments_meta,
           from_email, from_name, provider_id, provider_used, provider_message_id, failover_history, idempotency_key, api_key_id,
-          reply_to, headers_json, priority, metadata_json, status, attempts, error, created_at, updated_at FROM emails`;
+          reply_to, headers_json, priority, metadata_json, status, attempts, error, expires_at, created_at, updated_at FROM emails`;
         const conditions: string[] = [];
         const bindings: any[] = [];
         const { priority: priorityFilter, metadataFilters } = parseEmailListFilters(url.searchParams);

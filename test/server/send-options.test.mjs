@@ -581,3 +581,27 @@ test('U5: metadata validation, filtering (single + AND), and idempotency compati
   assert.equal(mConflict.status, 409);
   assert.equal(mConflict.data.code, 'idempotency_key_conflict');
 });
+
+test('expires_in_seconds: validation, and part of the idempotency check only if given', async () => {
+  const runId = Date.now();
+  const base = { to: ['limit@example.com'], subject: `Limit ${runId}`, html: '<p>x</p>', from: getEnv().from };
+  for (const bad of [0, 59, 86401, 60.5, -60, '60', true, [60], {}]) {
+    const res = await signedSend({ ...base, expires_in_seconds: bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+    assert.equal(res.data.code, 'invalid_expires_in_seconds');
+    assert.equal(res.data.field, 'expires_in_seconds');
+  }
+  const plain = { ...base, idempotency_key: `limit-a-${runId}` };
+  assert.equal((await signedSend(plain)).status, 202);
+  assert.equal((await signedSend({ ...plain, expires_in_seconds: null })).status, 200, 'null means not given');
+  assert.equal((await signedSend({ ...plain, expires_in_seconds: 60 })).status, 409);
+
+  const limited = { ...base, idempotency_key: `limit-b-${runId}`, expires_in_seconds: 86400 };
+  const first = await signedSend(limited);
+  assert.equal(first.status, 202);
+  assert.equal((await signedSend(limited)).data.id, first.data.id);
+  assert.equal((await signedSend({ ...limited, expires_in_seconds: 3600 })).status, 409);
+
+  const { data: { email } } = await apiRequest('GET', `/api/emails/${first.data.id}`);
+  assert.ok(Math.abs(email.expires_at - email.created_at - 86400_000) < 1000);
+});

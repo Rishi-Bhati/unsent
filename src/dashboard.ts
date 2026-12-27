@@ -4712,11 +4712,12 @@ function renderLogRow(e, pfx, cols) {
 function errorBox(e) {
   const text = e.error_message || e.error;
   const givenUp = e.status === 'failed' && e.attempts >= 3;
+  const expired = e.expires_at && e.expires_at <= Date.now();
   if (!text && !givenUp) return '';
   const label = e.status === 'failed' ? 'Error:' : e.status === 'queued' ? 'Last try:' : 'Status:';
   return '<div class="error-box' + (e.status === 'failed' ? ' failed' : '') + '">'
     + '<div class="error-box-text"><b>' + label + '</b> ' + escWrap(text || 'No details stored') + '</div>'
-    + (givenUp ? '<button class="btn-subtle" onclick="event.stopPropagation();sendEmailAgain(\\'' + esc(e.id) + '\\',this)">Send again</button>' : '')
+    + (givenUp && !expired ? '<button class="btn-subtle" onclick="event.stopPropagation();sendEmailAgain(\\'' + esc(e.id) + '\\',this)">Send again</button>' : '')
     + '</div>';
 }
 
@@ -6535,7 +6536,8 @@ function renderApiReference() {
         ['reply_to', 'string', opt, 'One bare address for the Reply-To header.'],
         ['headers', 'object', opt, 'Extra headers. Allowed names: <code>List-Unsubscribe</code> (one or more <code>&lt;https:…&gt;</code> / <code>&lt;mailto:…&gt;</code>), <code>List-Unsubscribe-Post</code> (exactly <code>List-Unsubscribe=One-Click</code>, needs an https List-Unsubscribe) and <code>List-Id</code> (ends in <code>&lt;list-id&gt;</code>). Other names return <code>header_not_allowed</code>.'],
         ['priority', 'string', opt, '<code>high</code>, <code>normal</code> (default) or <code>bulk</code>. The queue always sends high first, then normal, then bulk.'],
-        ['metadata', 'object', opt, 'Up to 20 string values, keys <code>A-Z a-z 0-9 _ . -</code> (max 40 chars), values max 256 chars. Returned on the email and in webhooks, and filterable in <code>GET /api/emails</code>.']
+        ['metadata', 'object', opt, 'Up to 20 string values, keys <code>A-Z a-z 0-9 _ . -</code> (max 40 chars), values max 256 chars. Returned on the email and in webhooks, and filterable in <code>GET /api/emails</code>.'],
+        ['expires_in_seconds', 'integer', opt, '60 to 86400. No new try starts after this time: the email becomes <code>failed</code> with "Time limit reached". For mail that is useless when late, such as sign-in codes.']
       ]) +
       '<div class="code-panel"><div class="code-panel-header"><span>Example body with the optional fields</span></div><pre><code>' + esc([
         '{',
@@ -6578,7 +6580,7 @@ function renderApiReference() {
       docTable(['Status', 'Meaning'], [
         ['200', 'Idempotent replay: same key and same email within 24 hours (default). Returns the original <code>id</code> with <code>"idempotent_replay": true</code> and header <code>Idempotent-Replayed: true</code>. No second email is queued.'],
         ['202', 'Queued. Body: <code>{ "success": true, "id": 142, "status": "queued", "idempotency_key": "order-142-receipt", "idempotent_replay": false, "targetProvider": "..." }</code>'],
-        ['400', '<code>validation_error</code>, <code>invalid_json</code>, <code>invalid_idempotency_key</code> (empty or malformed key, or a header-only key in signed or full mode), <code>unauthorized_sender</code>, <code>invalid_reply_to</code>, <code>invalid_headers</code>, <code>header_not_allowed</code>, <code>invalid_header_value</code>, <code>invalid_priority</code>, <code>invalid_metadata</code>, or <code>bad_request</code>. <code>field</code> names the offending field where useful.'],
+        ['400', '<code>validation_error</code>, <code>invalid_json</code>, <code>invalid_idempotency_key</code> (empty or malformed key, or a header-only key in signed or full mode), <code>unauthorized_sender</code>, <code>invalid_reply_to</code>, <code>invalid_headers</code>, <code>header_not_allowed</code>, <code>invalid_header_value</code>, <code>invalid_priority</code>, <code>invalid_metadata</code>, <code>invalid_expires_in_seconds</code>, or <code>bad_request</code>. <code>field</code> names the offending field where useful.'],
         ['403', '<code>sender_not_allowed</code>: the API key is limited to other sender addresses. <code>reason</code> names the address.'],
         ['401', 'Authentication failed. Codes include <code>invalid_api_key</code>, <code>timestamp_skew</code>, <code>invalid_nonce</code>, <code>missing_signature</code>, <code>invalid_signature</code> and <code>nonce_reused</code>. See <code>reason</code>.'],
         ['409', '<code>idempotency_key_conflict</code>: this key was already used with a different email. Use a new key for the new email.'],
@@ -6603,12 +6605,12 @@ function renderApiReference() {
         ['401', '<code>nonce_reused</code>', 'X-Nonce was already used. Generate a new one.'],
         ['401', '<code>unauthorized</code>', 'Authentication failed for another reason.'],
         ['400', '<code>invalid_reply_to</code>, <code>invalid_headers</code>, <code>header_not_allowed</code>, <code>invalid_header_value</code>', 'Bad <code>reply_to</code> or <code>headers</code>. See <code>field</code>.'],
-        ['400', '<code>invalid_priority</code>, <code>invalid_metadata</code>', 'Bad <code>priority</code> or <code>metadata</code>.'],
+        ['400', '<code>invalid_priority</code>, <code>invalid_metadata</code>, <code>invalid_expires_in_seconds</code>', 'Bad <code>priority</code>, <code>metadata</code> or <code>expires_in_seconds</code>.'],
         ['403', '<code>sender_not_allowed</code>', 'This API key may not send from that address or provider.'],
         ['403', '<code>forbidden</code>', 'Requires an admin dashboard session.'],
         ['404', '<code>not_found</code>', 'Unknown route or email.'],
         ['409', '<code>idempotency_key_conflict</code>', 'The key was already used with a different email.'],
-        ['409', '<code>not_failed</code>, <code>email_changed</code>, <code>delivery_uncertain</code>', '<code>send-again</code> only: see that endpoint.'],
+        ['409', '<code>not_failed</code>, <code>email_changed</code>, <code>email_expired</code>, <code>delivery_uncertain</code>', '<code>send-again</code> only: see that endpoint.'],
         ['413', '<code>payload_too_large</code>', 'The body or attachments exceed the size limits.'],
         ['500', '<code>internal_error</code>', 'Unexpected server failure. Details are in the Worker log only. Retry.'],
         ['500', '<code>server_misconfigured</code>', 'Server settings are invalid. Details are in the Worker log only. Retry once the operator fixes the settings.'],
@@ -6637,7 +6639,7 @@ function renderApiReference() {
       docEndpoint('GET', '/api/emails/:id', 'One email, including attachment content and <code>idempotency_key</code>') +
       docEndpoint('DELETE', '/api/emails/:id', 'Delete an email record. Requires an admin dashboard session.') +
       docEndpoint('POST', '/api/emails/:id/send-again', 'Queue a finally failed email once more. Signed like <code>POST /api/send</code>.') +
-      '<p class="docs-sub">Body: <code>updated_at</code> (required, the value from the email you looked at) and <code>confirm_uncertain</code>. Answers <code>202</code>, or <code>409</code> with <code>not_failed</code>, <code>email_changed</code> or <code>delivery_uncertain</code>. The last one means that the email may already have been delivered: check at the provider, then repeat the request with <code>"confirm_uncertain": true</code> if it was not.</p>' +
+      '<p class="docs-sub">Body: <code>updated_at</code> (required, the value from the email you looked at) and <code>confirm_uncertain</code>. Answers <code>202</code>, or <code>409</code> with <code>not_failed</code>, <code>email_changed</code>, <code>email_expired</code> (its time limit is over) or <code>delivery_uncertain</code>. The last one means that the email may already have been delivered: check at the provider, then repeat the request with <code>"confirm_uncertain": true</code> if it was not.</p>' +
       docEndpoint('GET', '/api/status', 'Counts by status, plus the queue by priority. Always global, for every key.') +
       '<div class="code-panel"><pre><code>' + ['{ "queued": 120, "sending": 1, "sent": 284, "failed": 2,', '  "queued_by_priority": { "high": 0, "normal": 20, "bulk": 100 } }'].join(NL) + '</code></pre></div>' +
       docEndpoint('GET', '/api/senders', 'The from addresses this key may send from right now, grouped by address, with their providers and <code>default_sender</code>. Never includes credentials.') +

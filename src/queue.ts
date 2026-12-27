@@ -2,6 +2,7 @@ import { closeMailer, sendOverSmtp, type WorkerMailer } from './mailer';
 import {
   CONFIRMATION_LONGEST_GAP_MS,
   DeliveryError,
+  TIME_LIMIT_TEXT,
   WAITING_PREFIX,
   WAITING_TEXT,
   canRepeat,
@@ -12,6 +13,7 @@ import {
   gapAfter,
   gapSql,
   httpBudget,
+  isExpired,
   isLastTry,
   nextResendKey,
   openEntry,
@@ -97,6 +99,7 @@ export interface EmailRow {
   priority?: string | null;
   priority_rank?: number | null;
   metadata_json?: string | null;
+  expires_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -134,6 +137,7 @@ export async function processQueue(env: Env, budget: RunBudget = httpBudget()): 
   const run: QueueRun = { env, budget, webhooksEnqueued: 0, smtp: null };
   try {
     await settleCutOffMails(run).catch((err) => console.error('Failed to settle interrupted mails:', err));
+    await endExpiredMails(run).catch((err) => console.error('Failed to end mails past their time limit:', err));
     await adoptOldWaitingMails(env).catch((err) => console.error('Failed to take over mails of an older version:', err));
     if (!(await mayStart(env))) return;
 
@@ -201,6 +205,24 @@ async function settleCutOffMails(run: QueueRun): Promise<void> {
       await failTry(run, email, history, 'The sending run was interrupted before the mail was sent', false);
     }
   }
+}
+
+/** End the waiting mails whose time limit is over, also those that are not due yet. */
+async function endExpiredMails(run: QueueRun): Promise<void> {
+  const { results } = await run.env.DB.prepare(`
+    SELECT ${WITHOUT_CONTENT} FROM emails
+    WHERE status IN ('queued', 'sending') AND expires_at <= ?1 AND (status = 'queued' OR ${IS_WAITING_SQL})
+    ORDER BY expires_at LIMIT 25
+  `).bind(Date.now()).all<EmailRow>();
+  for (const email of results) await endExpired(run, email, readHistory(email.failover_history));
+}
+
+/** Not sent in time; or not confirmed in time, then it may have been sent. */
+function endExpired(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Promise<void> {
+  const open = openEntry(history);
+  return open
+    ? failForGood(run, email, history, uncertainText(`${open.provider}: ${open.error || 'no answer'}. ${TIME_LIMIT_TEXT}`), true)
+    : failForGood(run, email, history, TIME_LIMIT_TEXT, false);
 }
 
 /** The history with its open entry replaced by `entry`, or with `entry` added. */
@@ -287,6 +309,7 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
     if (open) return failForGood(run, email, history, uncertainText(`${open.provider}: ${open.error}. ${reason}`), true);
     return failForGood(run, email, [...history, noProvider(reason, 'permanent')], reason, false);
   }
+  if (isExpired(email, Date.now())) return endExpired(run, email, history);
   if (open) return repeatAtResend(run, email, message, history, open);
 
   const { routes, refusal, atOnce } = await findRoutes(env, email);
@@ -298,6 +321,7 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
   if (!isFirst && routes.length > budget.providerTries) return giveBack(run, email, history);
 
   for (const route of routes) {
+    if (isExpired(email, Date.now())) return endExpired(run, email, [...history, ...tries]);
     if (Date.now() > budget.triesUntil) return giveBack(run, email, [...history, ...tries]);
     if (budget.providerTries <= 0) break;
     const { provider } = route;
@@ -698,14 +722,15 @@ async function giveBack(run: QueueRun, email: EmailRow, history: HistoryEntry[])
   return 'given back';
 }
 
-/** The end of a mail that was not sent, or perhaps was (`uncertain`). */
+/** The end of a mail that was not sent, or perhaps was (`uncertain`). It is as this run read it: picked, or waiting. */
 async function failForGood(
   run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, uncertain: boolean
 ): Promise<void> {
   const attempts = finalAttempts((email.attempts || 0) + 1);
   const stored = await changed(run.env.DB.prepare(
-    `UPDATE emails SET status = 'failed', error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6 WHERE ${STILL_OURS}`
-  ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now()));
+    `UPDATE emails SET status = 'failed', error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6
+     WHERE id = ?1 AND status = ?7 AND updated_at = ?2`
+  ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now(), email.status));
   if (!stored) return;
   run.webhooksEnqueued += await emitEmailWebhook(run.env, {
     type: 'email.failed',
