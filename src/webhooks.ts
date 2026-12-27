@@ -464,7 +464,12 @@ export async function emailEventInserts(
 export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): Promise<number> {
   try {
     const inserts = await emailEventInserts(env, input);
-    if (inserts.length > 0) await env.DB.batch(inserts);
+    if (inserts.length > 0) {
+      await env.DB.batch(inserts).catch((err) => {
+        console.error('Storing an event for the webhooks failed, trying once more:', err);
+        return env.DB.batch(inserts);
+      });
+    }
     return inserts.length;
   } catch (err) {
     console.error('Failed to store an event for the webhooks:', err);
