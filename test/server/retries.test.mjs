@@ -1,6 +1,7 @@
 // Failed, unanswered and repeated deliveries, counted at the fake providers ("accepted exactly once").
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   adminLogin,
   apiRequest,
@@ -193,6 +194,400 @@ describe('retries', () => {
       assert.equal(entries.length, 1, email.failover_history);
       assert.equal(entries[0].outcome, 'temporary');
       assert.doesNotMatch(email.error, /No active provider|No email providers/);
+    });
+  });
+
+  // ── Never twice ───────────────────────────────────────────────────────────
+
+  const runQueue = () => fetch(`${getEnv().baseUrl}/__scheduled`);
+  const waiting = (email) => email.status === 'sending' && (email.error || '').startsWith('Waiting for confirmation from Resend');
+  const MINUTES = 60_000;
+  /** Let time pass for one mail. */
+  const age = (id, ms) => localD1(`UPDATE emails SET updated_at = updated_at - ${ms} WHERE id = ${id}`);
+
+  async function failedEvents(id) {
+    const rows = await localD1(`SELECT DISTINCT event_id, payload_json FROM webhook_deliveries
+      WHERE event_type = 'email.failed' AND json_extract(payload_json, '$.data.email_id') = ${id}`);
+    return rows.map((r) => JSON.parse(r.payload_json).data);
+  }
+
+  /** The mail ended without being sent: clients stop waiting, older versions leave it alone, one event. */
+  async function assertFinal(email, { uncertain }) {
+    assert.equal(email.status, 'failed');
+    assert.ok(email.attempts >= 3, `attempts ${email.attempts}`);
+    assert.equal(email.delivery_uncertain, uncertain);
+    if (uncertain) assert.match(email.error, /^Delivery uncertain: .+ Check at the provider whether the mail went out, then use Send again if it did not\.$/);
+    const list = await apiRequest('GET', '/api/emails?limit=200');
+    assert.equal(list.data.emails.find((e) => e.id === email.id).delivery_uncertain, uncertain);
+    const events = await failedEvents(email.id);
+    assert.equal(events.length, 1, 'exactly one email.failed');
+    assert.equal(events[0].delivery_uncertain, uncertain);
+    assert.equal(events[0].attempts, email.attempts);
+    assert.equal(events[0].error, email.error);
+  }
+
+  /** A mail as a cut-off worker left it `ago` ms ago. */
+  async function leftBehind(provider, history, { attempts = 0, ago = 6 * MINUTES } = {}) {
+    const at = Date.now() - ago;
+    const entries = history.map((e) => ({ timestamp: at, ...e }));
+    const [{ id }] = await localD1(`INSERT INTO emails (to_json, subject, body, status, attempts, provider_id, failover_history, created_at, updated_at)
+      VALUES ('["someone@example.com"]', 'Cut off', 'Hello', 'sending', ${attempts}, '${provider.id}',
+        ${entries.length ? `'${JSON.stringify(entries)}'` : 'NULL'}, ${at}, ${at}) RETURNING id`);
+    return id;
+  }
+
+  async function credentialsHash(provider) {
+    const [{ credentials_json }] = await localD1(`SELECT credentials_json FROM providers WHERE id = '${provider.id}'`);
+    return createHash('sha256').update(credentials_json).digest('hex').slice(0, 16);
+  }
+
+  const openAt = async (provider, extra = {}) => ({
+    provider: provider.name, type: provider.type, provider_id: provider.id, outcome: 'trying', error: '',
+    ...(provider.type === 'resend' ? {
+      key: 'unsent-left-1', from_email: provider.from_email, from_name: 'First Name', credentials_hash: await credentialsHash(provider),
+    } : {}),
+    ...extra,
+  });
+
+  describe('never twice', () => {
+    let webhookId;
+
+    before(async () => {
+      const res = await apiRequest('POST', '/api/webhooks', {
+        token, body: { url: `${getEnv().fakeProviderUrl}/none`, events: ['email.failed'] },
+      });
+      assert.equal(res.status, 201, res.rawText);
+      webhookId = res.data.webhook.id;
+    });
+    after(() => apiRequest('DELETE', `/api/webhooks/${webhookId}`, { token }));
+
+    test('the exact Resend request', async () => {
+      // A change here breaks repeats of requests that an older version sent: Resend refuses them (409).
+      const provider = await addProvider('resend');
+      const id = await send({
+        provider_id: provider.id, to: ['a@example.com', 'b@example.com'], cc: 'c@example.com', bcc: 'd@example.com',
+        subject: 'Exact', html: '<p>Hi</p>', text: 'Hi', reply_to: 'r@example.com', headers: { 'List-Id': '<one.example.com>' },
+        attachments: [{ filename: 'a.txt', content: 'SGk=', mimeType: 'text/plain' }],
+      });
+      await waitFor(id, 'sent', (e) => e.status === 'sent');
+      const [request] = requestsOf(provider);
+      assert.equal(request.raw, `{"from":"\\"First Name\\" <${provider.from_email}>","to":["a@example.com","b@example.com"],`
+        + '"cc":["c@example.com"],"bcc":["d@example.com"],"reply_to":"r@example.com","headers":{"List-Id":"<one.example.com>"},'
+        + '"subject":"Exact","text":"Hi","html":"<p>Hi</p>","attachments":[{"filename":"a.txt","content":"SGk="}],'
+        + `"tags":[{"name":"unsent_email_id","value":"${id}"}]}`);
+      const { created_at } = await getEmail(id);
+      assert.equal(request.headers['idempotency-key'], `unsent-${id}-${created_at}-1`);
+    });
+
+    test('Resend, answer lost after acceptance: repeated under the same key, accepted once', async () => {
+      const provider = await addProvider('resend', [{ accept: true, end: 'cut' }], { routing_policy: 'priority' });
+      const other = await addProvider('postmark', [], { routing_policy: 'last_resort', from_email: provider.from_email });
+      const id = await send({ from: provider.from_email });
+      const email = await waitFor(id, 'waiting', waiting);
+      assert.equal(email.attempts, 3);
+      assert.equal(email.delivery_uncertain, false);
+
+      // Not due yet, and not a mail to clean up.
+      await runQueue();
+      await pause(500);
+      assert.equal(requestsOf(provider).length, 1);
+
+      // The sender name in the provider entry changes: the repeat must still be the same request.
+      await localD1(`UPDATE providers SET from_name = 'Second Name' WHERE id = '${provider.id}'`);
+      await age(id, 6 * MINUTES);
+      await runQueue();
+      const sent = await waitFor(id, 'sent', (e) => e.status === 'sent');
+      assert.equal(sent.error, null);
+      assert.equal(sent.from_name, 'First Name');
+
+      const requests = requestsOf(provider);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].headers['idempotency-key'], requests[1].headers['idempotency-key']);
+      assert.equal(requests[0].raw, requests[1].raw);
+      assert.equal(requests[0].id, sent.provider_message_id);
+      assert.equal(acceptedBy(provider), 1);
+      assert.equal(requestsOf(other).length, 0, 'no other provider');
+      const [{ daily_sent_count }] = await localD1(`SELECT daily_sent_count FROM providers WHERE id = '${provider.id}'`);
+      assert.equal(daily_sent_count, 1, 'one place in the daily limit');
+      assert.equal((await failedEvents(id)).length, 0);
+    });
+
+    test('no internal fields in the API', async () => {
+      const provider = await addProvider('resend', [{ end: 'cut' }]);
+      const id = await send({ provider_id: provider.id });
+      const email = await waitFor(id, 'waiting', waiting);
+      const list = await apiRequest('GET', '/api/emails?limit=200');
+      for (const shown of [email, list.data.emails.find((e) => e.id === id)]) {
+        assert.deepEqual(Object.keys(historyOf(shown)[0]).sort(), ['error', 'outcome', 'provider', 'timestamp', 'type']);
+      }
+      const [{ failover_history }] = await localD1(`SELECT failover_history FROM emails WHERE id = ${id}`);
+      const [entry] = JSON.parse(failover_history);
+      assert.ok(entry.key && entry.credentials_hash, 'they are stored');
+      for (const text of [JSON.stringify(email), list.rawText]) {
+        assert.ok(!text.includes(entry.credentials_hash) && !text.includes('credentials_hash'));
+      }
+    });
+
+    test('Resend, definite refusals: a new key for each try', async () => {
+      const provider = await addProvider('resend', [{ status: 500 }]);
+      const id = await send({ provider_id: provider.id });
+      await waitFor(id, 'tried', tried);
+      await age(id, 6 * MINUTES);
+      await runQueue();
+      await waitFor(id, 'sent', (e) => e.status === 'sent');
+      const keys = requestsOf(provider).map((r) => r.headers['idempotency-key']);
+      assert.deepEqual(keys.map((k) => k.split('-').at(-1)), ['1', '2']);
+      assert.equal(acceptedBy(provider), 1);
+    });
+
+    test('Resend, unconfirmed: goes on after 429, 5xx, 409 in progress and silence; same key each time', async () => {
+      const provider = await addProvider('resend', [
+        { accept: true, end: 'cut' }, { status: 429 }, { status: 500 }, { status: 502 }, { end: 'cut' },
+        { status: 409, json: { name: 'concurrent_idempotent_requests', message: 'still running' } },
+      ]);
+      const id = await send({ provider_id: provider.id });
+      let { attempts } = await waitFor(id, 'waiting', waiting);
+      for (let i = 0; i < 5; i++) {
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        const email = await waitFor(id, 'waiting again', (e) => waiting(e) && e.attempts > attempts);
+        attempts = email.attempts;
+        assert.equal(historyOf(email).length, 1);
+      }
+      await age(id, 61 * MINUTES);
+      await runQueue();
+      await waitFor(id, 'sent', (e) => e.status === 'sent');
+      assert.equal(new Set(requestsOf(provider).map((r) => r.headers['idempotency-key'])).size, 1);
+      assert.equal(requestsOf(provider).length, 7);
+      assert.equal(acceptedBy(provider), 1);
+    });
+
+    for (const [what, answer] of Object.entries({
+      'another 4xx': { status: 403 },
+      '409 invalid_idempotent_request': { status: 409, json: { name: 'invalid_idempotent_request', message: 'other body' } },
+    })) {
+      test(`Resend, unconfirmed, then ${what}: uncertain`, async () => {
+        const provider = await addProvider('resend', [{ end: 'cut' }, answer]);
+        const id = await send({ provider_id: provider.id });
+        await waitFor(id, 'waiting', waiting);
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+      });
+    }
+
+    for (const [what, sql] of Object.entries({
+      'credentials changed': "credentials_json = credentials_json || ' '",
+      'provider switched off': 'is_active = 0',
+    })) {
+      test(`Resend, unconfirmed, ${what}: uncertain, no second request`, async () => {
+        const provider = await addProvider('resend', [{ accept: true, end: 'cut' }]);
+        const id = await send({ provider_id: provider.id });
+        await waitFor(id, 'waiting', waiting);
+        await localD1(`UPDATE providers SET ${sql} WHERE id = '${provider.id}'`);
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        assert.equal(requestsOf(provider).length, 1);
+      });
+    }
+
+    for (const type of ['sendgrid', 'mailgun', 'postmark', 'smtp']) {
+      test(`${type}, answer lost after acceptance: uncertain, no other provider`, async () => {
+        const provider = await addProvider(type, [{ accept: true, end: 'cut' }], { routing_policy: 'priority' });
+        const other = await addProvider('resend', [], { routing_policy: 'last_resort', from_email: provider.from_email });
+        const id = await send({ from: provider.from_email, to: 'cut-body@example.com' });
+        await assertFinal(await waitFor(id, 'failed', tried), { uncertain: true });
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        await pause(500);
+        assert.equal((await getEmail(id)).status, 'failed');
+        if (type !== 'smtp') assert.equal(acceptedBy(provider), 1);
+        assert.equal(requestsOf(other).length, 0);
+      });
+    }
+
+    describe('worker cut off', () => {
+      test('before the provider call: sent', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, [{ provider: 'None', type: 'none', error: '', outcome: 'temporary', picked: true }]);
+        await runQueue();
+        await waitForDue(id);
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('after a definite refusal: sent', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, [await openAt(provider, { outcome: 'permanent', error: 'refused' })]);
+        await runQueue();
+        await waitForDue(id);
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('during the call to Resend: repeated under the same key', async () => {
+        const provider = await addProvider('resend');
+        const id = await leftBehind(provider, [await openAt(provider)]);
+        await runQueue();
+        await waitForDue(id);
+        const requests = requestsOf(provider);
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].headers['idempotency-key'], 'unsent-left-1');
+      });
+
+      test('during the call to Resend, noticed after 23 hours: uncertain', async () => {
+        const provider = await addProvider('resend');
+        const id = await leftBehind(provider, [await openAt(provider)], { ago: 23 * 60 * MINUTES });
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        assert.equal(requestsOf(provider).length, 0);
+      });
+
+      test('during the call to another provider: uncertain', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, [await openAt(provider)]);
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        assert.equal(requestsOf(provider).length, 0);
+      });
+
+      test('only seemingly, it begins the next try while the clean-up runs: not sent beside it', async () => {
+        const provider = await addProvider('postmark');
+        const refused = await openAt(provider, { outcome: 'permanent', error: 'refused' });
+        const first = await leftBehind(provider, [refused], { ago: 7 * MINUTES });
+        const slow = await leftBehind(provider, [refused]);
+        const now = JSON.stringify([refused, await openAt(provider, { timestamp: Date.now() })]);
+        // Runs between the moment the clean-up reads both mails and the moment it decides about the second.
+        await localD1(`CREATE TRIGGER test_slow AFTER UPDATE ON emails
+          WHEN OLD.id = ${first} AND OLD.status = 'sending' AND NEW.updated_at - OLD.updated_at > ${5 * MINUTES}
+          BEGIN UPDATE emails SET failover_history = '${now}' WHERE id = ${slow}; END`);
+        try {
+          await runQueue();
+          await waitForDue(first);
+        } finally {
+          await localD1('DROP TRIGGER test_slow');
+        }
+        await runQueue();
+        await assertFinal(await waitFor(slow, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        assert.equal(acceptedBy(provider), 1);
+      });
+
+      test('in an older version, which writes nothing down: uncertain', async () => {
+        const provider = await addProvider('postmark');
+        const older = { provider: 'x', type: 'postmark', error: 'refused', timestamp: 1 };
+        for (const history of [[], [older]]) {
+          const id = await leftBehind(provider, history, { attempts: history.length });
+          await runQueue();
+          await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        }
+        assert.equal(requestsOf(provider).length, 0);
+      });
+    });
+
+    /** Bring a mail that waits for its next try to `sent`. */
+    async function waitForDue(id) {
+      await waitFor(id, 'decided', (e) => e.status !== 'sending' || waiting(e));
+      if ((await getEmail(id)).status !== 'sent') {
+        await age(id, 61 * MINUTES);
+        await runQueue();
+      }
+      return waitFor(id, 'sent', (e) => e.status === 'sent');
+    }
+
+    /** While `check` runs, the database refuses updates of emails for which `when` holds. */
+    async function withBrokenUpdates(when, check) {
+      await localD1(`CREATE TRIGGER test_broken BEFORE UPDATE ON emails WHEN ${when} BEGIN SELECT RAISE(ABORT, 'broken for a test'); END`);
+      try {
+        return await check();
+      } finally {
+        await localD1('DROP TRIGGER test_broken');
+      }
+    }
+
+    for (const type of ['resend', 'postmark']) {
+      test(`${type}, database error right after acceptance: accepted once`, async () => {
+        const provider = await addProvider(type);
+        const id = await withBrokenUpdates("NEW.status = 'sent'", async () => {
+          const mail = await send({ provider_id: provider.id });
+          for (let i = 0; i < 100 && acceptedBy(provider) === 0; i++) await pause(100);
+          await pause(2500); // the last try to store the result
+          return mail;
+        });
+        assert.equal((await getEmail(id)).status, 'sending');
+        await age(id, 6 * MINUTES);
+        await localD1(`UPDATE emails SET failover_history = json_set(failover_history, '$[0].timestamp', updated_at) WHERE id = ${id}`);
+        await runQueue();
+        if (type === 'resend') await waitForDue(id);
+        else await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });
+        assert.equal(acceptedBy(provider), 1);
+      });
+    }
+
+    test('a try that cannot be recorded is not made', async () => {
+      const provider = await addProvider('resend');
+      const id = await withBrokenUpdates("NEW.failover_history LIKE '%trying%'", async () => {
+        const mail = await send({ provider_id: provider.id });
+        await waitFor(mail, 'tried', tried);
+        return mail;
+      });
+      assert.equal(requestsOf(provider).length, 0);
+      const [{ daily_sent_count }] = await localD1(`SELECT daily_sent_count FROM providers WHERE id = '${provider.id}'`);
+      assert.equal(daily_sent_count, 0);
+      await waitForDue(id);
+      assert.equal(acceptedBy(provider), 1);
+    });
+
+    for (const type of ['resend', 'postmark']) {
+      test(`${type}, two workers on one mail: accepted once, a late success counts`, async () => {
+        const provider = await addProvider(type, [{ delay_ms: 9000 }]);
+        const id = await send({ provider_id: provider.id });
+        for (let i = 0; i < 50 && (await getEmail(id)).status !== 'sending'; i++) await pause(50);
+        await pause(300);
+        // To the second worker the first one looks cut off.
+        await localD1(`UPDATE emails SET updated_at = updated_at - ${6 * MINUTES} WHERE id = ${id}`);
+        await runQueue();
+        const between = await waitFor(id, 'decided by the second worker', (e) => e.status === 'failed' || waiting(e), 8000);
+        assert.equal(between.status, type === 'resend' ? 'sending' : 'failed');
+        if (type === 'resend') {
+          await age(id, 61 * MINUTES);
+          await runQueue();
+        }
+        await waitFor(id, 'sent', (e) => e.status === 'sent');
+        assert.equal(acceptedBy(provider), 1);
+      });
+    }
+
+    describe('every final failure has at least 3 attempts and one event', () => {
+      test('refused', async () => {
+        const provider = await addProvider('postmark', [{ status: 422 }, { status: 422 }, { status: 422 }]);
+        const id = await send({ provider_id: provider.id });
+        for (let n = 1; n < 3; n++) {
+          await waitFor(id, `tried ${n} times`, (e) => e.attempts === n && e.status !== 'sending');
+          assert.equal((await failedEvents(id)).length, 0);
+          await age(id, 6 * MINUTES);
+          await runQueue();
+        }
+        const email = await waitFor(id, 'failed', (e) => e.status === 'failed' && e.attempts >= 3);
+        await assertFinal(email, { uncertain: false });
+        assert.equal(email.error, `[${provider.name}]: Simulated Postmark failure`, 'only the last try');
+        assert.equal(historyOf(email).length, 3);
+      });
+
+      test('requested provider switched off', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, []);
+        await localD1(`UPDATE providers SET is_active = 0 WHERE id = '${provider.id}'`);
+        await localD1(`UPDATE emails SET status = 'queued' WHERE id = ${id}`);
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: false });
+      });
+
+      test('unreadable recipients', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, []);
+        await localD1(`UPDATE emails SET status = 'queued', to_json = '[broken' WHERE id = ${id}`);
+        await runQueue();
+        await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: false });
+      });
     });
   });
 });

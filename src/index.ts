@@ -1,4 +1,5 @@
 import { type Env, processQueue } from './queue';
+import { isUncertain, publicHistory } from './retry';
 import { renderDashboard } from './dashboard';
 import {
   verifyRequest,
@@ -1091,6 +1092,8 @@ const handlers = {
           const { attachments_meta, headers_json, metadata_json, ...rest } = row;
           return {
             ...rest,
+            failover_history: publicHistory(row.failover_history),
+            delivery_uncertain: isUncertain(row),
             to,
             cc,
             bcc,
@@ -1140,6 +1143,8 @@ const handlers = {
         return jsonResponse({
           email: {
             ...rest,
+            failover_history: publicHistory(row.failover_history),
+            delivery_uncertain: isUncertain(row),
             provider_message_id: row.provider_message_id ?? null,
             events: eventsRes.results || [],
             to,

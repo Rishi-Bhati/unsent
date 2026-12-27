@@ -1,16 +1,33 @@
 import { closeMailer, sendOverSmtp, type WorkerMailer } from './mailer';
-import { DeliveryError, type FailureKind } from './retry';
-import { credentialKeys } from './crypto';
+import {
+  CONFIRMATION_LONGEST_GAP_MS,
+  DeliveryError,
+  LAST_QUICK_TRY,
+  WAITING_PREFIX,
+  WAITING_TEXT,
+  canRepeat,
+  clipError,
+  decideCutOff,
+  finalAttempts,
+  gapSql,
+  nextResendKey,
+  openEntry,
+  readHistory,
+  uncertainText,
+  writeHistory,
+  type HistoryEntry,
+} from './retry';
+import { credentialKeys, sha256Hex } from './crypto';
 import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
   isDisallowedHost,
   getActiveProviders,
   getProviderById,
-  getActiveProviderByEmail,
   sendEmailViaProvider,
   reserveProviderDailyQuota,
   releaseProviderDailyQuota,
   type ProviderRecord,
+  type ProviderSendResult,
   type EmailMessage,
 } from './providers';
 import { emitEmailWebhook, dispatchDueWebhookDeliveries } from './webhooks';
@@ -80,514 +97,592 @@ export interface EmailRow {
   updated_at: number;
 }
 
+/** What one invocation of the queue shares between its mails. */
+interface QueueRun {
+  env: Env;
+  startedAt: number;
+  webhooksEnqueued: number;
+  /** The open SMTP connection and whose it is: a provider ID or ENV_SMTP. */
+  smtp: { mailer: WorkerMailer; owner: string } | null;
+}
+
+/** One way to send a mail: a provider entry, or the SMTP settings in the environment (`provider: null`). */
+interface Route {
+  name: string;
+  type: string;
+  provider: ProviderRecord | null;
+  fromEmail: string;
+  fromName: string;
+}
+
+const ENV_SMTP = '__env__';
+const MAX_PER_BATCH = 25;
+const RUN_TIME_LIMIT_MS = 20_000;
+const CUT_OFF_AFTER_MS = 5 * 60_000;
+
+/** What the end of a mail needs. Bodies and attachments of many mails at once would not fit into memory. */
+const WITHOUT_CONTENT = `id, to_json, subject, status, attempts, error, from_email, provider_message_id, idempotency_key,
+  api_key_id, failover_history, priority, metadata_json, created_at, updated_at`;
+
+/** Matches mails that wait for Resend's confirmation (see WAITING_PREFIX). */
+const IS_WAITING_SQL = `COALESCE(error, '') LIKE '${WAITING_PREFIX}%'`;
+
 export async function processQueue(env: Env): Promise<void> {
-  const now = Date.now();
-
-  let webhooksEnqueued = 0;
-
-  // 1. Self-healing cleanup: Reset emails stuck in 'sending' for more than 5 minutes
+  const run: QueueRun = { env, startedAt: Date.now(), webhooksEnqueued: 0, smtp: null };
   try {
-    const fiveMinutesAgo = now - 5 * 60 * 1000;
+    await settleCutOffMails(run).catch((err) => console.error('Failed to settle interrupted mails:', err));
+    if (!(await mayStart(env))) return;
 
-    // Mark stuck emails with >= 3 attempts as failed
-    const stuckFailed = await env.DB.prepare(`
-      UPDATE emails
-      SET status = 'failed', error = 'Worker timeout / stuck in sending state', attempts = attempts + 1, updated_at = ?1
-      WHERE status = 'sending' AND updated_at < ?2 AND attempts >= 3
-      RETURNING *
-    `).bind(now, fiveMinutesAgo).all<EmailRow>();
-
-    for (const stuckRow of stuckFailed.results || []) {
-      webhooksEnqueued += await emitEmailWebhook(env, {
-        type: 'email.failed',
-        email: stuckRow,
-        status: 'failed',
-        attempts: stuckRow.attempts,
-        fromEmail: stuckRow.from_email || null,
-        provider: null,
-        providerMessageId: stuckRow.provider_message_id || null,
-        error: stuckRow.error || 'Worker timeout / stuck in sending state',
-      });
-    }
-
-    // Reset stuck emails with < 3 attempts back to queued (increment attempts to prevent poison-pill loops)
-    await env.DB.prepare(`
-      UPDATE emails
-      SET status = 'queued', attempts = attempts + 1, updated_at = ?1
-      WHERE status = 'sending' AND updated_at < ?2 AND attempts < 3
-    `).bind(now, fiveMinutesAgo).run();
-  } catch (err) {
-    console.error('Failed to run stuck emails cleanup:', err);
-  }
-
-  // 2. Concurrency check based on queue depth
-  let queuedCount = 0;
-  let activeCount = 0;
-
-  try {
-    const queuedResult = await env.DB.prepare(
-      "SELECT COUNT(*) as count FROM emails WHERE status = 'queued'"
-    ).first<{ count: number }>();
-    queuedCount = queuedResult?.count || 0;
-
-    const activeResult = await env.DB.prepare(
-      "SELECT COUNT(*) as count FROM emails WHERE status = 'sending' AND updated_at > ?1"
-    ).bind(now - 30000).first<{ count: number }>();
-    activeCount = activeResult?.count || 0;
-  } catch (err) {
-    console.error('Failed to check queue status:', err);
-    return;
-  }
-
-  const userMaxWorkers = parseInt(env.MAX_CONCURRENT_WORKERS || '3', 10);
-  let allowedWorkers = 1;
-
-  if (queuedCount > 50) {
-    allowedWorkers = Math.min(5, userMaxWorkers);
-  } else if (queuedCount > 10) {
-    allowedWorkers = Math.min(3, userMaxWorkers);
-  } else {
-    allowedWorkers = 1;
-  }
-
-  if (activeCount >= allowedWorkers) {
-    console.log(`Active workers (${activeCount}) >= allowed workers (${allowedWorkers}) for queue depth (${queuedCount}). Exiting.`);
-    return;
-  }
-
-  console.log(`Starting queue processor. Active: ${activeCount}, Allowed: ${allowedWorkers}, Queued: ${queuedCount}`);
-
-  let sharedSmtpMailer: WorkerMailer | null = null;
-  let sharedSmtpMailerKey: string | null = null;
-  let processedCount = 0;
-  const MAX_PER_BATCH = 25;
-  const batchStartTime = Date.now();
-
-  try {
-    while (processedCount < MAX_PER_BATCH) {
-      processedCount++;
-      const currentTimestamp = Date.now();
-      // 3. Atomically acquire next email to process (with exponential backoff for failed retries)
-      const emailRow = await env.DB.prepare(`
-        UPDATE emails
-        SET status = 'sending', updated_at = ?1
-        WHERE id = (
-          SELECT id FROM emails
-          WHERE status = 'queued' OR (status = 'failed' AND attempts < 3 AND updated_at < (?1 - (attempts * 30000)))
-          ORDER BY priority_rank ASC, created_at ASC
-          LIMIT 1
-        )
-        RETURNING *
-      `).bind(currentTimestamp).first<EmailRow>();
-
-      if (!emailRow) {
+    const throttleDelay = parseInt(env.SMTP_THROTTLE_DELAY_MS || '250', 10);
+    for (let count = 0; count < MAX_PER_BATCH; count++) {
+      const email = await pickEmail(env);
+      if (!email) {
         console.log('Queue empty or all eligible emails processed.');
         break;
       }
+      console.log(`Processing email ID: ${email.id}`);
+      // An unexpected error ends the run. The mail stays `sending`; settleCutOffMails() decides about it later.
+      await processEmail(run, email);
 
-      console.log(`Processing email ID: ${emailRow.id}`);
-
-      // 4. Parse recipients
-      let to: string[];
-      let cc: string[] | undefined;
-      let bcc: string[] | undefined;
-
-      try {
-        to = JSON.parse(emailRow.to_json);
-        cc = emailRow.cc_json ? JSON.parse(emailRow.cc_json) : undefined;
-        bcc = emailRow.bcc_json ? JSON.parse(emailRow.bcc_json) : undefined;
-      } catch (parseErr) {
-        console.error(`Invalid JSON recipients for email ID ${emailRow.id}:`, parseErr);
-        await env.DB.prepare(`
-          UPDATE emails
-          SET status = 'failed', error = 'Failed to parse recipient JSON', attempts = attempts + 1, updated_at = ?1
-          WHERE id = ?2
-        `).bind(Date.now(), emailRow.id).run();
-        continue;
-      }
-
-      const emailMessage: EmailMessage = {
-        emailId: emailRow.id,
-        to,
-        cc,
-        bcc,
-        subject: emailRow.subject,
-        body: emailRow.body,
-        text: emailRow.text_body || undefined,
-        fromEmail: emailRow.from_email || undefined,
-        fromName: emailRow.from_name || undefined,
-        replyTo: emailRow.reply_to || undefined,
-        headers: (() => {
-          if (!emailRow.headers_json) return undefined;
-          try {
-            const parsed = JSON.parse(emailRow.headers_json);
-            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0
-              ? parsed
-              : undefined;
-          } catch {
-            return undefined;
-          }
-        })(),
-        attachments: (() => {
-          if (!emailRow.attachments_json) return undefined;
-          try {
-            const parsed = JSON.parse(emailRow.attachments_json);
-            return Array.isArray(parsed) && parsed.length > 0 ? parsed : undefined;
-          } catch {
-            return undefined;
-          }
-        })(),
-      };
-
-      // 5. Determine candidate providers
-      let candidateProviders: ProviderRecord[] = [];
-      let activeProviders: ProviderRecord[] = [];
-      let explicitProvider: ProviderRecord | null = null;
-      let providersUnreadable = false;
-      try {
-        if (emailRow.provider_id) {
-          explicitProvider = await getProviderById(env.DB, emailRow.provider_id);
-        } else {
-          activeProviders = await getActiveProviders(env.DB);
-        }
-      } catch (err) {
-        console.error('Failed to read providers:', err);
-        providersUnreadable = true;
-      }
-
-      if (providersUnreadable) {
-        // Not the same as "no provider": the mail waits for its next try.
-      } else if (emailRow.provider_id) {
-        // Explicit provider ID was requested (direct targeting)
-        if (explicitProvider && explicitProvider.is_active === 1) {
-          candidateProviders = [explicitProvider];
-        } else {
-          const errMsg = `Explicitly requested provider "${emailRow.provider_id}" is inactive or not found`;
-          const finalAttempts = Math.max((emailRow.attempts || 0) + 1, 3);
-          await env.DB.prepare(`
-            UPDATE emails
-            SET status = 'failed', error = ?1, attempts = ?2, updated_at = ?3
-            WHERE id = ?4
-          `).bind(errMsg, finalAttempts, Date.now(), emailRow.id).run();
-          webhooksEnqueued += await emitEmailWebhook(env, {
-            type: 'email.failed',
-            email: emailRow,
-            status: 'failed',
-            attempts: finalAttempts,
-            fromEmail: emailRow.from_email || null,
-            provider: null,
-            providerMessageId: null,
-            error: errMsg,
-          });
-          continue;
-        }
-      } else {
-        // Exclude providers marked as 'direct_only' from automatic selection
-        const normalPriorityProviders = activeProviders
-          .filter(p => !p.routing_policy || p.routing_policy === 'priority')
-          .sort((a, b) => (b.is_default - a.is_default) || (a.priority - b.priority) || a.id.localeCompare(b.id));
-
-        const lastResortProviders = activeProviders
-          .filter(p => p.routing_policy === 'last_resort')
-          .sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
-
-        if (emailRow.from_email) {
-          // Explicit sender email: only providers configured for this address may send
-          // it. Never fall back to unrelated providers, which would send the message
-          // with a From address they were not configured (or authorized) for.
-          const fromLower = emailRow.from_email.toLowerCase();
-          candidateProviders = [...normalPriorityProviders, ...lastResortProviders].filter(
-            p => p.from_email.toLowerCase() === fromLower
-          );
-        } else {
-          // Standard priority waterfall: normal priority providers first, then last resort providers
-          candidateProviders = [...normalPriorityProviders, ...lastResortProviders];
-        }
-      }
-
-      // 6. Execute delivery with automatic priority failover
-      let sendSuccess = false;
-      let usedProviderName = '';
-      let usedProviderRecord: ProviderRecord | null = null;
-      let providerMessageId: string | null = null;
-      let usedFromEmail = emailRow.from_email || '';
-      let usedFromName = emailRow.from_name || '';
-
-      let failoverHistory: Array<{ provider: string; type: string; error: string; timestamp: number; outcome?: FailureKind }> = [];
-      if (emailRow.failover_history) {
-        try {
-          failoverHistory = JSON.parse(emailRow.failover_history);
-        } catch (_) {}
-      }
-
-      if (providersUnreadable) {
-        failoverHistory.push({
-          provider: 'None',
-          type: 'none',
-          error: 'The providers could not be read from the database.',
-          timestamp: Date.now(),
-          outcome: 'temporary',
-        });
-      }
-
-      // Check if we have D1-configured providers
-      if (candidateProviders.length > 0) {
-        for (const provider of candidateProviders) {
-          // Atomically reserve daily limit quota in D1 before sending so concurrent workers
-          // cannot overshoot provider.daily_limit.
-          const reserved = await reserveProviderDailyQuota(env.DB, provider.id);
-          if (!reserved) {
-            console.log(`Provider "${provider.name}" reached daily limit (${provider.daily_limit}). Skipping.`);
-            failoverHistory.push({
-              provider: provider.name,
-              type: provider.type,
-              error: `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)`,
-              timestamp: Date.now(),
-              outcome: 'temporary',
-            });
-            continue;
-          }
-
-          try {
-            console.log(`Attempting send for email ${emailRow.id} via provider "${provider.name}" (${provider.type}, Priority ${provider.priority})...`);
-
-            const mailerToPass = (provider.type === 'smtp' && sharedSmtpMailerKey === provider.id) ? sharedSmtpMailer : null;
-            if (provider.type === 'smtp' && sharedSmtpMailer && sharedSmtpMailerKey !== provider.id) {
-              await closeMailer(sharedSmtpMailer);
-              sharedSmtpMailer = null;
-              sharedSmtpMailerKey = null;
-            }
-            const result = await sendEmailViaProvider(provider, emailMessage, mailerToPass, credentialKeys(env), env);
-            if (provider.type === 'smtp' && result.mailerInstance) {
-              sharedSmtpMailer = result.mailerInstance;
-              sharedSmtpMailerKey = provider.id;
-            }
-
-            // Success! Quota was already reserved atomically above.
-            sendSuccess = true;
-            usedProviderName = `${provider.name} (${provider.type})`;
-            usedProviderRecord = provider;
-            providerMessageId = result.messageId || null;
-            usedFromEmail = emailRow.from_email || provider.from_email;
-            usedFromName = emailRow.from_name || provider.from_name || '';
-
-            provider.daily_sent_count++;
-            console.log(`Email ID ${emailRow.id} sent successfully via "${provider.name}".`);
-            break;
-          } catch (sendErr: any) {
-            await releaseProviderDailyQuota(env.DB, provider.id).catch((relErr) => {
-              console.error(`Failed to release daily quota for provider "${provider.id}":`, relErr);
-            });
-            const errText = sendErr.message || String(sendErr);
-            console.error(`Provider "${provider.name}" failed for email ${emailRow.id}:`, errText);
-
-            failoverHistory.push({
-              provider: provider.name,
-              type: provider.type,
-              error: errText,
-              timestamp: Date.now(),
-              outcome: sendErr instanceof DeliveryError ? sendErr.kind : 'unknown',
-            });
-
-            // A failed send closes the connection.
-            if (provider.type === 'smtp') {
-              sharedSmtpMailer = null;
-              sharedSmtpMailerKey = null;
-            }
-          }
-        }
-      }
-
-      // 7. Fallback to legacy environment variables if D1 providers failed or none configured.
-      // Do not fall back to env SMTP if the caller explicitly requested a specific provider
-      // circuit, or a sender address other than SMTP_FROM_EMAIL.
-      const envSenderMatches = !emailRow.from_email
-        || (!!env.SMTP_FROM_EMAIL && emailRow.from_email.toLowerCase() === env.SMTP_FROM_EMAIL.toLowerCase());
-      if (providersUnreadable) {
-        // Decided above.
-      } else if (!sendSuccess && !emailRow.provider_id && emailRow.from_email && !envSenderMatches && candidateProviders.length === 0) {
-        failoverHistory.push({
-          provider: 'None',
-          type: 'none',
-          error: `No active provider is configured to send as "${emailRow.from_email}" (providers with routing_policy "direct_only" must be targeted with provider_id).`,
-          timestamp: Date.now(),
-          outcome: 'permanent',
-        });
-      } else if (!sendSuccess && !emailRow.provider_id && envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
-        try {
-          console.log(`Using fallback environment SMTP settings for email ${emailRow.id}...`);
-          // Same SSRF guard as D1 SMTP providers, unless explicitly allowed for local testing.
-          const allowPrivateEnvSmtp = (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() === 'true';
-          if (isDisallowedHost(env.SMTP_HOST) && !allowPrivateEnvSmtp) {
-            throw new Error('SSRF protection: SMTP_HOST is a prohibited or invalid host (set ALLOW_PRIVATE_SMTP_HOST=true only for local testing)');
-          }
-          const envSmtpPort = parseInt(env.SMTP_PORT || '587', 10);
-          const ALLOWED_SMTP_PORTS = [25, 465, 587, 2525];
-          if (allowPrivateEnvSmtp) {
-            if (!Number.isSafeInteger(envSmtpPort) || envSmtpPort < 1 || envSmtpPort > 65535) {
-              throw new Error(`Invalid SMTP_PORT ${env.SMTP_PORT}`);
-            }
-          } else if (!ALLOWED_SMTP_PORTS.includes(envSmtpPort)) {
-            throw new Error(`SSRF protection: SMTP_PORT ${envSmtpPort} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
-          }
-          if (sharedSmtpMailer && sharedSmtpMailerKey !== '__env__') {
-            await closeMailer(sharedSmtpMailer);
-            sharedSmtpMailer = null;
-          }
-
-          const fallbackFromEmail = emailRow.from_email || env.SMTP_FROM_EMAIL || env.SMTP_USERNAME;
-          const fallbackFromName = safeDisplayName(emailRow.from_name || env.SMTP_FROM_NAME || '');
-          assertDeliverableMessage({ ...emailMessage, fromEmail: fallbackFromEmail });
-          const isHtml = emailRow.body.trim().startsWith('<') || emailRow.body.toLowerCase().includes('html');
-          const htmlBody: string | undefined = isHtml ? emailRow.body : undefined;
-          const textBody: string | undefined = emailRow.text_body || (!isHtml ? emailRow.body : undefined);
-
-          sharedSmtpMailer = await sendOverSmtp({
-            host: env.SMTP_HOST,
-            port: envSmtpPort,
-            secure: env.SMTP_SECURE === 'true',
-            startTls: env.SMTP_STARTTLS !== 'false',
-            credentials: {
-              username: env.SMTP_USERNAME,
-              password: env.SMTP_PASSWORD,
-            },
-            authType: (env.SMTP_AUTH_TYPE as any) || 'plain',
-            socketTimeoutMs: 15000,
-            responseTimeoutMs: 15000,
-          }, {
-            from: { name: fallbackFromName, email: fallbackFromEmail },
-            to,
-            cc,
-            bcc,
-            reply: emailMessage.replyTo || undefined,
-            headers: emailMessage.headers ? { ...emailMessage.headers } : undefined,
-            subject: emailRow.subject,
-            text: textBody,
-            html: htmlBody,
-            attachments: emailMessage.attachments
-              ? emailMessage.attachments.map(a => ({ filename: a.filename, content: a.content, mimeType: a.mimeType }))
-              : undefined,
-          }, sharedSmtpMailer);
-          sharedSmtpMailerKey = '__env__';
-
-          sendSuccess = true;
-          usedProviderName = 'Default Env SMTP';
-          usedFromEmail = fallbackFromEmail;
-          usedFromName = fallbackFromName;
-        } catch (envErr: any) {
-          const errText = envErr.message || String(envErr);
-          console.error(`Env SMTP failed for email ${emailRow.id}:`, errText);
-          failoverHistory.push({
-            provider: 'Env SMTP',
-            type: 'smtp',
-            error: errText,
-            timestamp: Date.now(),
-            // Without a DeliveryError the settings above were refused: nothing was sent.
-            outcome: envErr instanceof DeliveryError ? envErr.kind : 'permanent',
-          });
-          sharedSmtpMailer = null;
-          sharedSmtpMailerKey = null;
-        }
-      } else if (!sendSuccess && candidateProviders.length === 0) {
-        failoverHistory.push({
-          provider: 'None',
-          type: 'none',
-          error: 'No email providers configured in D1 database or environment variables.',
-          timestamp: Date.now(),
-          outcome: 'permanent',
-        });
-      }
-
-      // 8. Update email status in D1
-      if (sendSuccess) {
-        await env.DB.prepare(`
-          UPDATE emails
-          SET status = 'sent',
-              provider_used = ?1,
-              delivered_provider_id = ?2,
-              provider_message_id = ?3,
-              from_email = ?4,
-              from_name = ?5,
-              failover_history = ?6,
-              error = NULL,
-              updated_at = ?7
-          WHERE id = ?8
-        `).bind(
-          usedProviderName,
-          usedProviderRecord ? usedProviderRecord.id : null,
-          providerMessageId,
-          usedFromEmail,
-          usedFromName,
-          failoverHistory.length > 0 ? JSON.stringify(failoverHistory) : null,
-          Date.now(),
-          emailRow.id
-        ).run();
-
-        webhooksEnqueued += await emitEmailWebhook(env, {
-          type: 'email.sent',
-          email: emailRow,
-          status: 'sent',
-          attempts: (emailRow.attempts || 0) + 1,
-          fromEmail: usedFromEmail || null,
-          provider: usedProviderRecord
-            ? { id: usedProviderRecord.id, name: usedProviderRecord.name, type: usedProviderRecord.type }
-            : { id: null, name: 'Environment SMTP', type: 'smtp' },
-          providerMessageId,
-          error: null,
-        });
-      } else {
-        const errorSummary = failoverHistory.length > 0
-          ? failoverHistory.map(f => `[${f.provider}]: ${f.error}`).join(' | ')
-          : 'All providers failed or daily quota exhausted';
-        const newAttempts = (emailRow.attempts || 0) + 1;
-
-        await env.DB.prepare(`
-          UPDATE emails
-          SET status = 'failed',
-              error = ?1,
-              failover_history = ?2,
-              attempts = attempts + 1,
-              updated_at = ?3
-          WHERE id = ?4
-        `).bind(
-          errorSummary,
-          JSON.stringify(failoverHistory),
-          Date.now(),
-          emailRow.id
-        ).run();
-
-        // Interim failures that will be retried (attempts < 3) do not emit email.failed.
-        if (newAttempts >= 3) {
-          webhooksEnqueued += await emitEmailWebhook(env, {
-            type: 'email.failed',
-            email: emailRow,
-            status: 'failed',
-            attempts: newAttempts,
-            fromEmail: emailRow.from_email || null,
-            provider: null,
-            providerMessageId: null,
-            error: errorSummary,
-          });
-        }
-      }
-
-      // 9. Throttle delay & wall-clock budget protection (prevent Cloudflare 30s isolate kill)
-      if (Date.now() - batchStartTime > 20000) {
-        console.log('Batch execution reached 20s wall-clock threshold; yielding to subsequent invocation.');
+      // Cloudflare ends long invocations: leave the rest to the next one.
+      if (Date.now() - run.startedAt > RUN_TIME_LIMIT_MS) {
+        console.log('Queue run reached its time limit; the next one goes on.');
         break;
       }
-      const throttleDelay = parseInt(env.SMTP_THROTTLE_DELAY_MS || '250', 10);
-      if (throttleDelay > 0) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(throttleDelay, 500)));
-      }
+      if (throttleDelay > 0) await pause(Math.min(throttleDelay, 500));
     }
+  } catch (err) {
+    console.error('Queue run ended early:', err);
   } finally {
-    // 10. Clean SMTP connection
-    await closeMailer(sharedSmtpMailer);
-    if (webhooksEnqueued > 0) {
-      await dispatchDueWebhookDeliveries(env).catch(err => {
+    await closeMailer(run.smtp?.mailer ?? null);
+    if (run.webhooksEnqueued > 0) {
+      await dispatchDueWebhookDeliveries(env).catch((err) => {
         console.error('Webhook dispatch failed:', err);
       });
     }
   }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Decide about mails whose worker was cut off while it had them. */
+async function settleCutOffMails(run: QueueRun): Promise<void> {
+  const now = Date.now();
+  const { results } = await run.env.DB.prepare(`
+    SELECT ${WITHOUT_CONTENT} FROM emails
+    WHERE status = 'sending' AND updated_at < ?1 AND NOT ${IS_WAITING_SQL}
+    ORDER BY updated_at LIMIT 25
+  `).bind(now - CUT_OFF_AFTER_MS).all<EmailRow>();
+
+  for (const email of results) {
+    // A slow worker may still have the mail, and may have begun a new try since the mail was read. From
+    // here on it can't: its next try starts only if `updated_at` is unchanged.
+    const claimedAt = Date.now();
+    const claimed = await changed(run.env.DB.prepare(
+      `UPDATE emails SET updated_at = ?3 WHERE ${STILL_OURS} AND failover_history IS ?4`
+    ).bind(email.id, email.updated_at, claimedAt, email.failover_history ?? null));
+    if (!claimed) continue;
+    const decision = decideCutOff(email.failover_history, email.updated_at, now);
+    const history = readHistory(email.failover_history);
+    email.updated_at = claimedAt;
+    if (decision.next === 'repeat') {
+      await waitForConfirmation(run, email, withOpenEntry(history, decision.entry));
+    } else if (decision.next === 'uncertain') {
+      await failForGood(run, email, withOpenEntry(history, decision.entry), uncertainText(decision.reason), true);
+    } else {
+      await failTry(run, email, history, 'The sending run was interrupted before the mail was sent', 'queued');
+    }
+  }
+}
+
+/** The history with its open entry replaced by `entry`, or with `entry` added. */
+function withOpenEntry(history: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
+  return [...(openEntry(history) ? history.slice(0, -1) : history), entry];
+}
+
+/** Whether another worker may start, depending on how many are active and how much waits. */
+async function mayStart(env: Env): Promise<boolean> {
+  let queued = 0;
+  let active = 0;
+  try {
+    const queuedResult = await env.DB.prepare(
+      "SELECT COUNT(*) as count FROM emails WHERE status = 'queued'"
+    ).first<{ count: number }>();
+    queued = queuedResult?.count || 0;
+
+    const activeResult = await env.DB.prepare(
+      `SELECT COUNT(*) as count FROM emails WHERE status = 'sending' AND updated_at > ?1 AND NOT ${IS_WAITING_SQL}`
+    ).bind(Date.now() - 30000).first<{ count: number }>();
+    active = activeResult?.count || 0;
+  } catch (err) {
+    console.error('Failed to check queue status:', err);
+    return false;
+  }
+
+  const maxWorkers = parseInt(env.MAX_CONCURRENT_WORKERS || '3', 10);
+  const allowed = queued > 50 ? Math.min(5, maxWorkers) : queued > 10 ? Math.min(3, maxWorkers) : 1;
+  console.log(`Queue: ${active} active, ${allowed} allowed, ${queued} queued.`);
+  return active < allowed;
+}
+
+/**
+ * Take the next mail that is due: one to send, or one that waits for Resend's confirmation.
+ * The same statement notes the pick in the history, so that a worker cut off before it sent anything can
+ * be told apart from one that did not say how far it came.
+ */
+async function pickEmail(env: Env): Promise<EmailRow | null> {
+  const now = Date.now();
+  const note: HistoryEntry = {
+    provider: 'None', type: 'none', error: 'Picked up, nothing sent yet', timestamp: now, outcome: 'temporary', picked: true,
+  };
+  return env.DB.prepare(`
+    UPDATE emails
+    SET status = 'sending', error = NULL, updated_at = ?1,
+        failover_history = CASE WHEN json_valid(failover_history) THEN
+          CASE json_type(failover_history) WHEN 'array' THEN json_insert(failover_history, '$[#]', json(?2)) ELSE json_array(json(?2)) END
+          ELSE json_array(json(?2)) END
+    WHERE id = (
+      SELECT id FROM (
+        SELECT * FROM (
+          SELECT id, priority_rank, created_at FROM emails
+          WHERE status = 'queued' OR (status = 'failed' AND attempts < 3 AND updated_at < (?1 - (attempts * 30000)))
+          ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT id, priority_rank, created_at FROM emails
+          WHERE status = 'sending' AND ${IS_WAITING_SQL} AND updated_at <= ?1 - ${gapSql(CONFIRMATION_LONGEST_GAP_MS)}
+          ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+        )
+      )
+      ORDER BY priority_rank ASC, created_at ASC LIMIT 1
+    )
+    RETURNING *
+  `).bind(now, JSON.stringify(note)).first<EmailRow>();
+}
+
+/** One try of a picked mail: its providers in turn until one takes it, or a repeat at Resend. */
+async function processEmail(run: QueueRun, email: EmailRow): Promise<void> {
+  const { env } = run;
+  const history = readHistory(email.failover_history);
+  const open = openEntry(history);
+
+  let message: EmailMessage;
+  try {
+    message = toMessage(email);
+  } catch (err) {
+    console.error(`Invalid JSON recipients for email ID ${email.id}:`, err);
+    const reason = 'Failed to parse recipient JSON';
+    if (open) return failForGood(run, email, history, uncertainText(`${open.provider}: ${open.error}. ${reason}`), true);
+    return failForGood(run, email, [...history, noProvider(reason, 'permanent')], reason, false);
+  }
+  if (open) return repeatAtResend(run, email, message, history, open);
+
+  const { routes, refusal, atOnce } = await findRoutes(env, email);
+  /** What happened in this try. */
+  const tries: HistoryEntry[] = refusal ? [refusal] : [];
+  if (refusal && atOnce) return failForGood(run, email, [...history, refusal], refusal.error, false);
+
+  for (const route of routes) {
+    const { provider } = route;
+    const entry: HistoryEntry = {
+      provider: route.name,
+      type: route.type,
+      error: '',
+      timestamp: Date.now(),
+      ...(provider ? { provider_id: provider.id } : {}),
+    };
+    tries.push(entry);
+
+    // The place in the daily limit is taken before sending, so that parallel workers can't exceed it.
+    if (provider) {
+      const problem = await reserveQuota(env, provider);
+      if (problem) {
+        console.log(`Provider "${provider.name}" skipped: ${problem}`);
+        Object.assign(entry, { outcome: 'temporary', error: problem });
+        continue;
+      }
+    }
+
+    entry.outcome = 'trying';
+    if (provider?.type === 'resend') {
+      entry.key = nextResendKey(email, [...history, ...tries]);
+      entry.from_email = route.fromEmail;
+      entry.from_name = route.fromName;
+      entry.credentials_hash = await credentialsHash(provider);
+    }
+    let stillOurs = false;
+    try {
+      stillOurs = await saveHistory(env, email, [...history, ...tries]);
+    } catch (err) {
+      console.error(`Could not record the try for email ${email.id}; not sending:`, err);
+      if (provider) await releaseQuota(env, provider);
+      Object.assign(entry, { outcome: 'temporary', error: 'The try could not be recorded in the database, so nothing was sent' });
+      delete entry.key;
+      break;
+    }
+    if (!stillOurs) {
+      console.error(`Email ${email.id} was taken over by another run; not sending.`);
+      if (provider) await releaseQuota(env, provider);
+      return;
+    }
+
+    try {
+      console.log(`Attempting send for email ${email.id} via "${route.name}" (${route.type})...`);
+      const result = await sendVia(run, route, email, message, entry.key);
+      tries.pop();
+      return await markSent(run, email, [...history, ...tries], route, result.messageId || null);
+    } catch (err) {
+      if (!(err instanceof DeliveryError)) throw err;
+      console.error(`"${route.name}" failed for email ${email.id}:`, err.message);
+      Object.assign(entry, { outcome: err.kind, error: clipError(err.message) });
+      if (err.kind !== 'unknown') {
+        if (provider) await releaseQuota(env, provider);
+        continue;
+      }
+      // The mail may have been accepted: no other provider, and its place in the daily limit stays taken.
+      if (!err.repeatable) entry.repeatable = false;
+      const stored = [...history, ...tries];
+      if (canRepeat(entry, Date.now())) return waitForConfirmation(run, email, stored);
+      return failForGood(run, email, stored, uncertainText(`${entry.provider}: ${entry.error}`), true);
+    }
+  }
+
+  const summary = tries.map((t) => `[${t.provider}]: ${t.error}`).join(' | ');
+  await failTry(run, email, [...history, ...tries], summary, 'failed');
+}
+
+/** Repeat a request that Resend may have accepted, under the same key and with the same content. */
+async function repeatAtResend(
+  run: QueueRun, email: EmailRow, message: EmailMessage, history: HistoryEntry[], open: HistoryEntry
+): Promise<void> {
+  const stop = (reason: string) =>
+    failForGood(run, email, history, uncertainText(`${open.provider}: ${open.error || 'no answer'}. ${reason}`), true);
+
+  if (!canRepeat(open, Date.now())) return stop('It was not confirmed in time');
+  let provider: ProviderRecord | null;
+  try {
+    provider = await getProviderById(run.env.DB, open.provider_id || '');
+  } catch (err) {
+    console.error('Failed to read the provider:', err);
+    return waitForConfirmation(run, email, history);
+  }
+  if (!provider || provider.type !== 'resend' || provider.is_active !== 1) return stop('The provider is not active any more');
+  if (await credentialsHash(provider) !== open.credentials_hash) return stop('The credentials of the provider were changed since');
+
+  // The sender as in the first request, whatever the provider entry says now.
+  const route: Route = {
+    name: provider.name,
+    type: provider.type,
+    provider: { ...provider, from_email: open.from_email || '', from_name: open.from_name || '' },
+    fromEmail: open.from_email || '',
+    fromName: open.from_name || '',
+  };
+  try {
+    const result = await sendVia(run, route, email, message, open.key);
+    return await markSent(run, email, history.slice(0, -1), route, result.messageId || null);
+  } catch (err) {
+    if (!(err instanceof DeliveryError)) throw err;
+    console.error(`No confirmation from "${provider.name}" for email ${email.id}:`, err.message);
+    open.error = clipError(err.message);
+    // A refusal now does not say what became of the first request.
+    if (err.kind === 'permanent') return stop('It could not be confirmed');
+    if (!err.repeatable) {
+      open.repeatable = false;
+      return stop('It could not be confirmed');
+    }
+    return waitForConfirmation(run, email, history);
+  }
+}
+
+const noProvider = (error: string, outcome: 'permanent' | 'temporary'): HistoryEntry =>
+  ({ provider: 'None', type: 'none', error, timestamp: Date.now(), outcome });
+
+const credentialsHash = async (provider: ProviderRecord): Promise<string> =>
+  (await sha256Hex(provider.credentials_json)).slice(0, 16);
+
+/** The stored mail as a message. Throws if the recipients can't be read. */
+function toMessage(email: EmailRow): EmailMessage {
+  const optional = (json: string | null | undefined): any => {
+    try {
+      return json ? JSON.parse(json) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const to = JSON.parse(email.to_json);
+  if (!Array.isArray(to)) throw new Error('to_json is not a list');
+  const headers = optional(email.headers_json);
+  const attachments = optional(email.attachments_json);
+  return {
+    emailId: email.id,
+    to,
+    cc: email.cc_json ? JSON.parse(email.cc_json) : undefined,
+    bcc: email.bcc_json ? JSON.parse(email.bcc_json) : undefined,
+    subject: email.subject,
+    body: email.body,
+    text: email.text_body || undefined,
+    fromEmail: email.from_email || undefined,
+    fromName: email.from_name || undefined,
+    replyTo: email.reply_to || undefined,
+    headers: headers && typeof headers === 'object' && !Array.isArray(headers) && Object.keys(headers).length > 0 ? headers : undefined,
+    attachments: Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined,
+  };
+}
+
+/**
+ * The ways to send this mail, in order. `refusal` says why there is none; with `atOnce` the mail fails
+ * without further tries.
+ */
+async function findRoutes(env: Env, email: EmailRow): Promise<{ routes: Route[]; refusal?: HistoryEntry; atOnce?: boolean }> {
+  const viaProvider = (provider: ProviderRecord): Route => ({
+    name: provider.name,
+    type: provider.type,
+    provider,
+    fromEmail: email.from_email || provider.from_email,
+    fromName: email.from_name || provider.from_name || '',
+  });
+
+  let active: ProviderRecord[];
+  try {
+    // A provider requested by ID is the only one that may be used.
+    if (email.provider_id) {
+      const provider = await getProviderById(env.DB, email.provider_id);
+      if (provider?.is_active === 1) return { routes: [viaProvider(provider)] };
+      const reason = `Explicitly requested provider "${email.provider_id}" is inactive or not found`;
+      return { routes: [], refusal: noProvider(reason, 'permanent'), atOnce: true };
+    }
+    active = await getActiveProviders(env.DB);
+  } catch (err) {
+    // Not the same as "no provider": the mail waits for its next try.
+    console.error('Failed to read providers:', err);
+    return { routes: [], refusal: noProvider('The providers could not be read from the database.', 'temporary') };
+  }
+
+  // Default first, then by priority, then the last-resort ones. 'direct_only' entries must be requested by ID.
+  const normal = active
+    .filter((p) => !p.routing_policy || p.routing_policy === 'priority')
+    .sort((a, b) => (b.is_default - a.is_default) || (a.priority - b.priority) || a.id.localeCompare(b.id));
+  const lastResort = active
+    .filter((p) => p.routing_policy === 'last_resort')
+    .sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
+  // A mail with a sender address goes only through providers configured for that address, never through
+  // unrelated ones that are not set up (or authorized) for it.
+  const from = email.from_email?.toLowerCase();
+  const routes = [...normal, ...lastResort]
+    .filter((p) => !from || p.from_email.toLowerCase() === from)
+    .map(viaProvider);
+
+  // The SMTP settings in the environment come last, under the same rule for the sender.
+  const envSenderMatches = !from || from === env.SMTP_FROM_EMAIL?.toLowerCase();
+  if (envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
+    routes.push({
+      name: 'Env SMTP',
+      type: 'smtp',
+      provider: null,
+      fromEmail: email.from_email || env.SMTP_FROM_EMAIL || env.SMTP_USERNAME,
+      fromName: safeDisplayName(email.from_name || env.SMTP_FROM_NAME || ''),
+    });
+  }
+  if (routes.length > 0) return { routes };
+  return {
+    routes,
+    refusal: noProvider(envSenderMatches
+      ? 'No email providers configured in D1 database or environment variables.'
+      : `No active provider is configured to send as "${email.from_email}" (providers with routing_policy "direct_only" must be targeted with provider_id).`,
+    'permanent'),
+  };
+}
+
+/** Take one place in the provider's daily limit. Returns why that is not possible. */
+async function reserveQuota(env: Env, provider: ProviderRecord): Promise<string | null> {
+  try {
+    if (await reserveProviderDailyQuota(env.DB, provider.id)) return null;
+    return `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)`;
+  } catch (err) {
+    console.error(`Failed to reserve daily quota for provider "${provider.id}":`, err);
+    return 'The daily limit could not be read from the database';
+  }
+}
+
+async function releaseQuota(env: Env, provider: ProviderRecord): Promise<void> {
+  await releaseProviderDailyQuota(env.DB, provider.id).catch((err) => {
+    console.error(`Failed to release daily quota for provider "${provider.id}":`, err);
+  });
+}
+
+/** Hand the mail over. Throws a DeliveryError if it was refused or not answered. */
+async function sendVia(
+  run: QueueRun, route: Route, email: EmailRow, message: EmailMessage, idempotencyKey?: string
+): Promise<ProviderSendResult> {
+  const { env } = run;
+  const owner = route.provider?.id ?? ENV_SMTP;
+  let shared: WorkerMailer | null = null;
+  if (route.type === 'smtp' && run.smtp) {
+    if (run.smtp.owner === owner) shared = run.smtp.mailer;
+    else await closeMailer(run.smtp.mailer);
+    // Put back below; after an error the connection is closed.
+    run.smtp = null;
+  }
+  const result = route.provider
+    ? await sendEmailViaProvider(route.provider, { ...message, idempotencyKey }, shared, credentialKeys(env), env)
+    : await sendViaEnvSmtp(env, route, email, message, shared);
+  if (result.mailerInstance) run.smtp = { mailer: result.mailerInstance, owner };
+  return result;
+}
+
+async function sendViaEnvSmtp(
+  env: Env, route: Route, email: EmailRow, message: EmailMessage, shared: WorkerMailer | null
+): Promise<ProviderSendResult> {
+  const port = parseInt(env.SMTP_PORT || '587', 10);
+  try {
+    // Same SSRF guard as D1 SMTP providers, unless explicitly allowed for local testing.
+    const allowPrivate = (env.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() === 'true';
+    if (isDisallowedHost(env.SMTP_HOST!) && !allowPrivate) {
+      throw new Error('SSRF protection: SMTP_HOST is a prohibited or invalid host (set ALLOW_PRIVATE_SMTP_HOST=true only for local testing)');
+    }
+    const ALLOWED_SMTP_PORTS = [25, 465, 587, 2525];
+    if (allowPrivate) {
+      if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid SMTP_PORT ${env.SMTP_PORT}`);
+      }
+    } else if (!ALLOWED_SMTP_PORTS.includes(port)) {
+      throw new Error(`SSRF protection: SMTP_PORT ${port} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
+    }
+    assertDeliverableMessage({ ...message, fromEmail: route.fromEmail });
+  } catch (err) {
+    // Our own settings or data are refused: nothing was sent, and trying again changes nothing.
+    await closeMailer(shared);
+    throw new DeliveryError('permanent', err instanceof Error ? err.message : String(err));
+  }
+
+  const isHtml = email.body.trim().startsWith('<') || email.body.toLowerCase().includes('html');
+  const mailerInstance = await sendOverSmtp({
+    host: env.SMTP_HOST!,
+    port,
+    secure: env.SMTP_SECURE === 'true',
+    startTls: env.SMTP_STARTTLS !== 'false',
+    credentials: {
+      username: env.SMTP_USERNAME!,
+      password: env.SMTP_PASSWORD!,
+    },
+    authType: (env.SMTP_AUTH_TYPE as any) || 'plain',
+    socketTimeoutMs: 15000,
+    responseTimeoutMs: 15000,
+  }, {
+    from: { name: route.fromName, email: route.fromEmail },
+    to: message.to,
+    cc: message.cc,
+    bcc: message.bcc,
+    reply: message.replyTo,
+    headers: message.headers ? { ...message.headers } : undefined,
+    subject: email.subject,
+    text: email.text_body || (!isHtml ? email.body : undefined),
+    html: isHtml ? email.body : undefined,
+    attachments: message.attachments?.map((a) => ({ filename: a.filename, content: a.content, mimeType: a.mimeType })),
+  }, shared);
+  return { success: true, mailerInstance };
+}
+
+// ── Writing down what happened ──────────────────────────────────────────────
+
+/** The mail is still the one this run picked up: nobody has decided about it in the meantime. */
+const STILL_OURS = "id = ?1 AND status = 'sending' AND updated_at = ?2";
+
+async function saveHistory(env: Env, email: EmailRow, history: HistoryEntry[]): Promise<boolean> {
+  const res = await env.DB.prepare(`UPDATE emails SET failover_history = ?3 WHERE ${STILL_OURS}`)
+    .bind(email.id, email.updated_at, writeHistory(history)).run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+/** Run a final update, again after a database error. True if it changed the mail. */
+async function changed(statement: D1PreparedStatement): Promise<boolean> {
+  for (const wait of [200, 800, 0]) {
+    try {
+      return ((await statement.run()).meta?.changes ?? 0) > 0;
+    } catch (err) {
+      if (!wait) throw err;
+      console.error('Database error while storing a result, trying again:', err);
+      await pause(wait);
+    }
+  }
+  return false;
+}
+
+/** The provider has the mail. This counts even if another run has decided something else meanwhile. */
+async function markSent(
+  run: QueueRun, email: EmailRow, history: HistoryEntry[], route: Route, messageId: string | null
+): Promise<void> {
+  const { provider } = route;
+  const stored = await changed(run.env.DB.prepare(`
+    UPDATE emails
+    SET status = 'sent', provider_used = ?2, delivered_provider_id = ?3, provider_message_id = ?4,
+        from_email = ?5, from_name = ?6, failover_history = ?7, error = NULL, updated_at = ?8
+    WHERE id = ?1 AND status != 'sent'
+  `).bind(
+    email.id,
+    provider ? `${provider.name} (${provider.type})` : 'Default Env SMTP',
+    provider?.id ?? null,
+    messageId,
+    route.fromEmail,
+    route.fromName,
+    writeHistory(history),
+    Date.now()
+  ));
+  if (!stored) return;
+  console.log(`Email ID ${email.id} sent via "${route.name}".`);
+  run.webhooksEnqueued += await emitEmailWebhook(run.env, {
+    type: 'email.sent',
+    email,
+    status: 'sent',
+    attempts: (email.attempts || 0) + 1,
+    fromEmail: route.fromEmail || null,
+    provider: provider
+      ? { id: provider.id, name: provider.name, type: provider.type }
+      : { id: null, name: 'Environment SMTP', type: 'smtp' },
+    providerMessageId: messageId,
+    error: null,
+  });
+}
+
+/** Resend may have the mail: it stays `sending` until a repeat of the same request settles it. */
+async function waitForConfirmation(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Promise<void> {
+  await changed(run.env.DB.prepare(
+    `UPDATE emails SET error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6 WHERE ${STILL_OURS}`
+  ).bind(
+    email.id, email.updated_at, WAITING_TEXT, writeHistory(history), finalAttempts((email.attempts || 0) + 1), Date.now()
+  ));
+}
+
+/** A try is over and the mail was certainly not accepted: next try later, or the end. */
+async function failTry(
+  run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, waitingStatus: 'queued' | 'failed'
+): Promise<void> {
+  const attempts = (email.attempts || 0) + 1;
+  if (attempts >= LAST_QUICK_TRY) return failForGood(run, email, history, error, false);
+  await changed(run.env.DB.prepare(
+    `UPDATE emails SET status = ?3, error = ?4, failover_history = ?5, attempts = ?6, updated_at = ?7 WHERE ${STILL_OURS}`
+  ).bind(email.id, email.updated_at, waitingStatus, error, writeHistory(history), attempts, Date.now()));
+}
+
+/** The end of a mail that was not sent, or perhaps was (`uncertain`). */
+async function failForGood(
+  run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, uncertain: boolean
+): Promise<void> {
+  const attempts = finalAttempts((email.attempts || 0) + 1);
+  const stored = await changed(run.env.DB.prepare(
+    `UPDATE emails SET status = 'failed', error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6 WHERE ${STILL_OURS}`
+  ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now()));
+  if (!stored) return;
+  run.webhooksEnqueued += await emitEmailWebhook(run.env, {
+    type: 'email.failed',
+    email,
+    status: 'failed',
+    attempts,
+    fromEmail: email.from_email || null,
+    provider: null,
+    providerMessageId: email.provider_message_id || null,
+    error,
+    deliveryUncertain: uncertain,
+  });
 }

@@ -129,6 +129,8 @@ export interface EmitEmailWebhookInput {
   provider: WebhookProviderInfo | null;
   providerMessageId: string | null;
   error?: string | null;
+  /** For `email.failed`: the mail may have been accepted all the same. */
+  deliveryUncertain?: boolean;
   event?: WebhookEmailEventDetail | null;
 }
 
@@ -445,6 +447,7 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
       provider: input.provider,
       provider_message_id: input.providerMessageId ?? null,
       error: input.error ?? null,
+      ...(input.deliveryUncertain !== undefined ? { delivery_uncertain: input.deliveryUncertain } : {}),
       event: input.event ?? null,
     },
   };

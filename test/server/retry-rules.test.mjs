@@ -1,7 +1,10 @@
 // Unit tests of the pure retry rules (no worker needed).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyHttpStatus, classifySmtpError } from '../../src/retry.ts';
+import {
+  canRepeat, classifyHttpStatus, classifySmtpError, decideCutOff, finalAttempts, isUncertain, nextResendKey, publicHistory,
+  readHistory, writeHistory,
+} from '../../src/retry.ts';
 
 describe('what an answer means', () => {
   test('HTTP status codes', () => {
@@ -45,5 +48,68 @@ describe('what an answer means', () => {
       ['WorkerMailer is shutting down', 'unknown'],
     ];
     for (const [message, outcome] of cases) assert.equal(classifySmtpError(message, true), outcome, message);
+  });
+});
+
+describe('history of the tries', () => {
+  const entry = (extra) => ({ provider: 'P', type: 'postmark', error: 'e', timestamp: 1000, ...extra });
+
+  test('broken or missing histories read as empty', () => {
+    for (const json of [null, undefined, '', '{', '{}', '3', '[null, 1]']) assert.deepEqual(readHistory(json), []);
+  });
+
+  test('the public form has no internal fields, picks or open entries', () => {
+    const stored = JSON.stringify([
+      entry({ outcome: 'temporary', provider_id: 'p', key: 'k-1', from_email: 'a@example.com', credentials_hash: 'h', repeatable: false }),
+      entry({ outcome: 'trying' }),
+      entry({ outcome: 'temporary', picked: true }),
+    ]);
+    assert.deepEqual(JSON.parse(publicHistory(stored)), [entry({ outcome: 'temporary' })]);
+    assert.equal(publicHistory(JSON.stringify([entry({ outcome: 'trying' })])), null);
+    assert.equal(publicHistory(null), null);
+  });
+
+  test('is capped, but keeps the newest key', () => {
+    const entries = [entry({ key: 'unsent-1-2-7', outcome: 'temporary' }), ...Array.from({ length: 80 }, () => entry())];
+    const kept = JSON.parse(writeHistory(entries));
+    assert.equal(kept.length, 51);
+    assert.equal(nextResendKey({ id: 1, created_at: 2 }, kept), 'unsent-1-2-8');
+    assert.equal(nextResendKey({ id: 1, created_at: 2 }, []), 'unsent-1-2-1');
+  });
+
+  test('uncertain: finally failed after an open or unknown answer', () => {
+    const row = (status, outcome) => ({ status, failover_history: JSON.stringify([entry({ outcome })]) });
+    assert.equal(isUncertain(row('failed', 'unknown')), true);
+    assert.equal(isUncertain(row('failed', 'trying')), true);
+    assert.equal(isUncertain(row('failed', 'permanent')), false);
+    assert.equal(isUncertain(row('failed', undefined)), false);
+    assert.equal(isUncertain(row('sending', 'unknown')), false);
+  });
+
+  test('repeats only at Resend, with a key, for 23 hours', () => {
+    const open = entry({ type: 'resend', key: 'k-1' });
+    const end = open.timestamp + 23 * 3_600_000;
+    assert.equal(canRepeat(open, end - 1), true);
+    assert.equal(canRepeat(open, end), false);
+    assert.equal(canRepeat({ ...open, repeatable: false }, 2000), false);
+    assert.equal(canRepeat({ ...open, key: undefined }, 2000), false);
+    assert.equal(canRepeat({ ...open, type: 'postmark' }, 2000), false);
+  });
+
+  test('a cut-off worker', () => {
+    const next = (entries, updatedAt = 1000) => decideCutOff(entries && JSON.stringify(entries), updatedAt, 400_000).next;
+    const picked = entry({ timestamp: 1000, outcome: 'temporary', picked: true });
+    assert.equal(next(null), 'uncertain');
+    assert.equal(next([entry({ outcome: 'temporary' })], 1001), 'uncertain');
+    assert.equal(next([picked]), 'queue');
+    assert.equal(next([entry({ outcome: 'permanent' })]), 'queue');
+    assert.equal(next([entry({ outcome: 'trying' })]), 'uncertain');
+    assert.equal(next([entry({ type: 'resend', key: 'k-1', outcome: 'trying' })]), 'repeat');
+    // Cut off during a repeat: the entry is older than the pick.
+    assert.equal(next([entry({ type: 'resend', key: 'k-1', outcome: 'unknown', timestamp: 5 }), picked]), 'repeat');
+  });
+
+  test('final failures have at least 3 attempts', () => {
+    assert.deepEqual([1, 2, 3, 4, 11].map(finalAttempts), [3, 3, 3, 4, 11]);
   });
 });

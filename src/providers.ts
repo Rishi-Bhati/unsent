@@ -1,4 +1,4 @@
-import { sendOverSmtp, type WorkerMailer } from './mailer';
+import { closeMailer, sendOverSmtp, type WorkerMailer } from './mailer';
 import { DeliveryError, classifyHttpStatus } from './retry';
 import { decryptCredentials, encryptCredentials, isCurrentCredentialEnvelope, type CredentialKeys } from './crypto';
 import { assertDeliverableMessage, formatMailbox, safeDisplayName } from './validation';
@@ -83,6 +83,8 @@ export interface EmailMessage {
   replyTo?: string;
   headers?: Record<string, string>;
   attachments?: EmailAttachment[];
+  /** Resend only: repeats under the same key are not sent twice. */
+  idempotencyKey?: string;
 }
 
 export interface SendResult {
@@ -401,7 +403,9 @@ export async function sendEmailViaProvider(
   } catch (err: any) {
     // Everything around the provider call itself throws a DeliveryError, so this is a problem with our own
     // data (credentials, addresses, settings): nothing was sent, and trying again changes nothing.
-    throw err instanceof DeliveryError ? err : new DeliveryError('permanent', err?.message || String(err));
+    if (err instanceof DeliveryError) throw err;
+    await closeMailer(sharedMailer);
+    throw new DeliveryError('permanent', err?.message || String(err));
   }
 }
 
@@ -489,6 +493,8 @@ async function deliver(
       const res = await callProviderApi('Resend', resendUrl, {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        ...(message.idempotencyKey ? { 'Idempotency-Key': message.idempotencyKey } : {}),
+        // Repeats must be the same byte for byte: Resend refuses another body under a known key.
       }, JSON.stringify({
         from: formattedFrom,
         to: message.to,

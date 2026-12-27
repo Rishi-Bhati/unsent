@@ -46,3 +46,153 @@ export function classifySmtpError(message: string, textHandedOver: boolean): Fai
   }
   return firstDigit === '5' ? 'permanent' : 'temporary';
 }
+
+/** One line of `emails.failover_history`. Only PUBLIC_FIELDS leave the server. */
+export interface HistoryEntry {
+  provider: string;
+  type: string;
+  error: string;
+  /** When this try began. For a repeat under the same key it stays the time of the first request. */
+  timestamp: number;
+  /** `trying`: request handed over, answer not stored yet. Missing in entries of version 1.2.1 and older. */
+  outcome?: FailureKind | 'trying';
+  provider_id?: string;
+  /** Resend only: Idempotency-Key, and what a repeat needs to send exactly the same request. */
+  key?: string;
+  from_email?: string;
+  from_name?: string;
+  credentials_hash?: string;
+  repeatable?: false;
+  /** Written when a run picks the mail up; shows that this version did, and that nothing was sent yet. */
+  picked?: true;
+}
+
+const PUBLIC_FIELDS = ['provider', 'type', 'error', 'timestamp', 'outcome'] as const;
+const MAX_HISTORY_ENTRIES = 50;
+const MAX_ERROR_CHARS = 1000;
+
+export const clipError = (text: string): string =>
+  text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}...` : text;
+
+function parseEntries(json: string | null | undefined): HistoryEntry[] {
+  try {
+    const parsed: unknown = JSON.parse(json || '[]');
+    return Array.isArray(parsed) ? parsed.filter((e) => e && typeof e === 'object') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The stored history without the picked-up notes. */
+export function readHistory(json: string | null | undefined): HistoryEntry[] {
+  return parseEntries(json).filter((e) => !e.picked);
+}
+
+/** The history as stored: the newest entries, and always the newest key, because the next key counts on from it. */
+export function writeHistory(entries: HistoryEntry[]): string | null {
+  if (entries.length === 0) return null;
+  const kept = entries.slice(-MAX_HISTORY_ENTRIES);
+  const newestKey = entries.filter((e) => e.key).at(-1);
+  if (newestKey && !kept.includes(newestKey)) kept.unshift(newestKey);
+  return JSON.stringify(kept);
+}
+
+/** The history as the API shows it: finished tries only, without internal fields. */
+export function publicHistory(json: string | null | undefined): string | null {
+  const shown = readHistory(json)
+    .filter((e) => e.outcome !== 'trying')
+    .map((e) => Object.fromEntries(PUBLIC_FIELDS.filter((f) => e[f] !== undefined).map((f) => [f, e[f]])));
+  return shown.length > 0 ? JSON.stringify(shown) : null;
+}
+
+/** The last entry if the mail may have been accepted there. After such an entry nothing else is tried. */
+export function openEntry(history: HistoryEntry[]): HistoryEntry | null {
+  const last = history.at(-1);
+  return last && (last.outcome === 'unknown' || last.outcome === 'trying') ? last : null;
+}
+
+/** Finally failed, but the mail may have been accepted. */
+export function isUncertain(email: { status: string; failover_history?: string | null }): boolean {
+  return email.status === 'failed' && openEntry(readHistory(email.failover_history)) !== null;
+}
+
+/** Idempotency-Key for the next new request to Resend. */
+export function nextResendKey(email: { id: number; created_at: number }, history: HistoryEntry[]): string {
+  const lastNumber = Number(history.filter((e) => e.key).at(-1)?.key?.split('-').at(-1)) || 0;
+  return `unsent-${email.id}-${email.created_at}-${lastNumber + 1}`;
+}
+
+/** Resend remembers a key for 24 hours; one hour is kept as a margin. */
+const CONFIRMATION_WINDOW_MS = 23 * 60 * 60_000;
+
+/** Whether the same request may be repeated, so that Resend tells what became of the first one. */
+export function canRepeat(entry: HistoryEntry, now: number): boolean {
+  return entry.type === 'resend' && !!entry.key && entry.repeatable !== false
+    && now - entry.timestamp < CONFIRMATION_WINDOW_MS;
+}
+
+export const LAST_QUICK_TRY = 3;
+
+/**
+ * Attempts of a mail that failed for good or waits for a confirmation. At least 3: clients stop waiting
+ * only there, and older versions send a failed mail with fewer attempts again.
+ */
+export const finalAttempts = (attempts: number): number => Math.max(attempts, LAST_QUICK_TRY);
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** Gap after try 1, 2, ... */
+const GAPS_MS = [30_000, MINUTE, 2 * MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR];
+
+export function gapAfter(attempts: number, longest = Infinity): number {
+  if (attempts < 1) return 0;
+  return Math.min(GAPS_MS[Math.min(attempts, GAPS_MS.length) - 1], longest);
+}
+
+/** SQL for `gapAfter(attempts, longest)`. */
+export function gapSql(longest = Infinity): string {
+  const cases = GAPS_MS.slice(0, -1).map((_, i) => `WHEN ${i + 1} THEN ${gapAfter(i + 1, longest)}`).join(' ');
+  return `CASE WHEN attempts < 1 THEN 0 ELSE CASE attempts ${cases} ELSE ${gapAfter(GAPS_MS.length, longest)} END END`;
+}
+
+/** Longest gap between two repeats, so that the end of the 23 hours is noticed in time. */
+export const CONFIRMATION_LONGEST_GAP_MS = HOUR;
+
+/**
+ * Start of `emails.error` while a mail waits for Resend's confirmation. Its status is then `sending`.
+ * The text marks the state, because older versions can leave other errors on a mail they are sending.
+ */
+export const WAITING_PREFIX = 'Waiting for confirmation from Resend';
+export const WAITING_TEXT = `${WAITING_PREFIX}. The mail may already be on its way, so the same request is repeated `
+  + 'until Resend confirms it. Resend does not send it twice.';
+
+export function uncertainText(whatHappened: string): string {
+  return `Delivery uncertain: ${clipError(whatHappened).replace(/[\s.]+$/, '')}. `
+    + 'Check at the provider whether the mail went out, then use Send again if it did not.';
+}
+
+export type CutOffDecision =
+  | { next: 'repeat' | 'uncertain'; entry: HistoryEntry; reason: string }
+  | { next: 'queue' };
+
+/** What to do with a mail whose worker was cut off. `updatedAt` is when that worker last wrote to it. */
+export function decideCutOff(historyJson: string | null | undefined, updatedAt: number, now: number): CutOffDecision {
+  const all = parseEntries(historyJson);
+  if (!all.some((e) => e.timestamp >= updatedAt)) {
+    // Picked up by an older version, which writes nothing down before it sends.
+    const reason = 'the sending run was interrupted, and nothing shows how far it came';
+    return {
+      next: 'uncertain',
+      reason,
+      entry: { provider: 'None', type: 'none', error: 'The sending run was interrupted', timestamp: now, outcome: 'unknown' },
+    };
+  }
+  const open = openEntry(all.filter((e) => !e.picked));
+  if (!open) return { next: 'queue' };
+  const error = open.outcome === 'trying' ? 'The sending run was interrupted before the answer was stored' : open.error;
+  return {
+    next: canRepeat(open, now) ? 'repeat' : 'uncertain',
+    reason: `${open.provider}: ${error}`,
+    entry: { ...open, error, outcome: 'unknown' },
+  };
+}
