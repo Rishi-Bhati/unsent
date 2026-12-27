@@ -21,6 +21,7 @@ describe('dashboard: failed and waiting emails', () => {
       return found[0];
     });
     const all = { esc: String, escWrap: String, fmt: (ms) => `<${ms}>`, ...world };
+    if (!all.loadErrorToast && typeof all.toast === 'function') all.loadErrorToast = (m) => all.toast(m, false);
     return new Function(...Object.keys(all), `${code.join('\n')}\nreturn { ${names.join(', ')} };`)(...Object.values(all));
   }
 
@@ -63,7 +64,7 @@ describe('dashboard: failed and waiting emails', () => {
   /** Pick functions and optional const objects from the page. Missing optional items are omitted so tests also run on older commits. */
   function pickWithHelpers(names, world = {}) {
     const picked = [];
-    const optionalFns = ['unconfirmedResult', 'failureText'];
+    const optionalFns = ['isConfirmedChange', 'unconfirmedResult', 'failureText'];
     for (const name of [...optionalFns, ...names]) {
       const found = new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}`, 'm').exec(js);
       if (found) picked.push([name, found[0]]);
@@ -72,6 +73,7 @@ describe('dashboard: failed and waiting emails', () => {
     const textConst = /^const UNCONFIRMED_TEXT = \{[\s\S]*?^};/m.exec(js);
     const constCode = textConst ? [textConst[0]] : [];
     const all = { esc: String, escWrap: String, fmt: (ms) => `<${ms}>`, ...world };
+    if (!all.loadErrorToast) all.loadErrorToast = (m) => all.toast(m, false);
     const retNames = picked.map(([n]) => n);
     return new Function(
       ...Object.keys(all),
@@ -403,17 +405,34 @@ describe('dashboard: failed and waiting emails', () => {
       ['JSON array', async () => response(200, '[]', 'application/json'), 200],
       ['JSON null', async () => response(200, 'null', 'application/json'), 200],
       ['JSON 502 without error', async () => response(502, { message: 'proxy down' }, 'application/json'), 502],
+      ['JSON 400 blank error', async () => response(400, { error: '   ', code: 'x' }, 'application/json'), 400],
+      ['change 200 empty object', async () => response(200, {}, 'application/json'), 200],
+      ['change 200 success false', async () => response(200, { success: false }, 'application/json'), 200],
       ['dropped connection', async () => { throw new Error('network reset'); }, undefined],
     ];
     for (const [label, fetchImpl, expectedStatus] of badCases) {
       const res = await makeApi(fetchImpl).api('/api/api-keys/k1', { method: 'DELETE' });
       assert.equal(typeof res.error, 'string', `${label}: must have error string`);
-      assert.ok(res.error.length > 0, `${label}: error must not be empty`);
+      assert.ok(res.error.trim().length > 0, `${label}: error must not be blank`);
       assert.equal(res._unconfirmed, true, `${label}: must be marked _unconfirmed`);
       assert.equal(res._status, expectedStatus, `${label}: _status`);
       assert.equal(res._text, undefined, `${label}: must not expose raw HTML`);
       assert.doesNotMatch(res.error, /<html|Bad Gateway|login page/i, `${label}: must not leak HTML in error`);
     }
+
+    const changeOkCases = [
+      ['POST /api/send success true', '/api/send', 'POST', { success: true, id: 1 }],
+      ['POST /api/api-keys api_key object', '/api/api-keys', 'POST', { api_key: { id: 'k1' }, key: 'k', secret: 's' }],
+      ['PATCH /api/webhooks webhook object', '/api/webhooks/w1', 'PATCH', { webhook: { id: 'w1' } }],
+      ['POST /api/inbound-addresses inbound_address object', '/api/inbound-addresses', 'POST', { inbound_address: { id: 'i1' } }],
+      ['POST /api/webhooks/w1/test delivered boolean', '/api/webhooks/w1/test', 'POST', { delivered: true, status: 200, error: null }],
+    ];
+    for (const [label, path, method, body] of changeOkCases) {
+      const res = await makeApi(async () => response(200, body)).api(path, { method, body: {} });
+      assert.equal(res._unconfirmed, undefined, label);
+    }
+    const sendNoFlag = await makeApi(async () => response(202, { id: 1 })).api('/api/send', { method: 'POST', body: {} });
+    assert.equal(sendNoFlag._unconfirmed, true, 'POST /api/send without success:true is unconfirmed');
   });
 
   test('revoke API key does not report success when unconfirmed', async () => {
@@ -544,8 +563,10 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(reveals.length, 0);
     assert.equal(toasts[0][1], false);
     assert.match(toasts[0][0], /not confirmed/i);
-    assert.match(toasts[0][0], /old secret may no longer work/i);
-    assert.match(toasts[0][0], /refresh and check/i);
+    assert.match(toasts[0][0], /rotated without the new one being shown/i);
+    assert.match(toasts[0][0], /24 more hours/i);
+    assert.match(toasts[0][0], /rotate again/i);
+    assert.match(toasts[0][0], /at the receiver at once/i);
 
     const okReveals = [];
     await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
@@ -584,8 +605,9 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(keyReveals.length, 0);
     assert.equal(keyEls['kf-label'].value, 'Example App');
     assert.equal(keyToasts[0][1], false);
-    assert.match(keyToasts[0][0], /without its secret/i);
-    assert.match(keyToasts[0][0], /delete it if it is there/i);
+    assert.match(keyToasts[0][0], /without its secret being shown/i);
+    assert.match(keyToasts[0][0], /before pressing again/i);
+    assert.match(keyToasts[0][0], /revoke it/i);
 
     const whEls = {
       'wf-id': { value: '' },
@@ -615,8 +637,9 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(whReveals.length, 0);
     assert.equal(whEls['wf-url'].value, 'https://example.com/hook');
     assert.equal(whToasts[0][1], false);
-    assert.match(whToasts[0][0], /without its secret/i);
-    assert.match(whToasts[0][0], /delete it if it is there/i);
+    assert.match(whToasts[0][0], /without its secret being shown/i);
+    assert.match(whToasts[0][0], /before pressing again/i);
+    assert.match(whToasts[0][0], /delete it/i);
 
     const okReveals = [];
     const okClosed = [];
@@ -654,6 +677,25 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(toasts[0][1], false);
     assert.doesNotMatch(toasts[0][0], /queued to be sent again/i);
     assert.match(toasts[0][0], /unclear.*Logs/i);
+
+    const secondToasts = [];
+    let step = 0;
+    await pickWithHelpers(['sendEmailAgain', 'errText'], {
+      logEmailCache: { 5: { id: 5, updated_at: 1234 } },
+      sendAgainRunning: {},
+      setBtnBusy: () => {},
+      api: makeApi(async () => (step++ === 0
+        ? response(409, { error: 'may have arrived', code: 'delivery_uncertain' })
+        : response(502, '<html>502</html>', 'text/html'))).api,
+      showConfirmModal: async () => true,
+      toast: (t, ok) => secondToasts.push([t, ok !== false]),
+      fetchLogs: async () => {},
+      fetchDash: async () => {},
+      document: { getElementById: () => ({ classList: { contains: () => true } }) },
+    }).sendEmailAgain('5');
+    assert.equal(secondToasts[0][1], false);
+    assert.doesNotMatch(secondToasts[0][0], /queued to be sent again/i);
+    assert.match(secondToasts[0][0], /unclear.*Logs/i);
   });
 
   test('test sends (quick send, provider test, webhook test) report unclear state when unconfirmed', async () => {
@@ -846,6 +888,34 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(dashEls['dash-emails'].innerHTML, '<tr><td>Recent mail</td></tr>');
     assert.equal(dashToasts[0][1], false);
     assert.match(dashToasts[0][0], /Error loading telemetry/i);
+
+    const statusOnlyToasts = [];
+    await pickWithHelpers(['fetchDash', 'errText'], {
+      document: { getElementById: (id) => dashEls[id] },
+      api: makeApi(async (p) => (p === '/api/status'
+        ? response(502, '<html>502</html>', 'text/html')
+        : response(200, { emails: [{ id: 2, subject: 'Fresh mail' }] }))).api,
+      renderQueuedByPriority: () => {},
+      renderLogRow: (e) => e.subject,
+      toast: (t, ok) => statusOnlyToasts.push([t, ok !== false]),
+    }).fetchDash();
+    assert.equal(dashEls['count-sent'].textContent, '12', 'failed status keeps counts');
+    assert.equal(dashEls['dash-emails'].innerHTML, 'Fresh mail', 'working emails still render');
+    assert.match(statusOnlyToasts[0][0], /Error loading telemetry/i);
+
+    const emailsOnlyToasts = [];
+    await pickWithHelpers(['fetchDash', 'errText'], {
+      document: { getElementById: (id) => dashEls[id] },
+      api: makeApi(async (p) => (p === '/api/status'
+        ? response(200, { queued: 4, sending: 2, sent: 9, failed: 1, queued_by_priority: {} })
+        : response(502, '<html>502</html>', 'text/html'))).api,
+      renderQueuedByPriority: () => {},
+      renderLogRow: (e) => e.subject,
+      toast: (t, ok) => emailsOnlyToasts.push([t, ok !== false]),
+    }).fetchDash();
+    assert.equal(dashEls['count-sent'].textContent, 9, 'working status still updates counts');
+    assert.equal(dashEls['dash-emails'].innerHTML, 'Fresh mail', 'failed emails keeps rows');
+    assert.match(emailsOnlyToasts[0][0], /Error loading telemetry/i);
   });
 
   test('normal answers and inbound unconfirmed errors work across remaining callers', async () => {
@@ -859,16 +929,31 @@ describe('dashboard: failed and waiting emails', () => {
       'if-subject': { checked: false },
       'if-save-btn': { textContent: '', disabled: false, dataset: {} },
     };
+    let inboundClosed = false;
     await pickWithHelpers(['saveInbound', 'errText'], {
       inboundEditing: null,
       setBtnBusy: () => {},
       document: { getElementById: (id) => inboundEls[id] },
       api: html502,
-      closeModal: () => { throw new Error('modal must stay open'); },
+      closeModal: () => { inboundClosed = true; },
       fetchInbound: () => {},
       toast: (t, ok) => inboundToasts.push([t, ok !== false]),
     }).saveInbound({ preventDefault: () => {} });
+    assert.equal(inboundClosed, false);
     assert.match(inboundToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const inbound200EmptyToasts = [];
+    await pickWithHelpers(['saveInbound', 'errText'], {
+      inboundEditing: null,
+      setBtnBusy: () => {},
+      document: { getElementById: (id) => inboundEls[id] },
+      api: makeApi(async () => response(200, {})).api,
+      closeModal: () => { inboundClosed = true; },
+      fetchInbound: () => {},
+      toast: (t, ok) => inbound200EmptyToasts.push([t, ok !== false]),
+    }).saveInbound({ preventDefault: () => {} });
+    assert.equal(inboundClosed, false);
+    assert.match(inbound200EmptyToasts[0][0], /not confirmed.*refresh and check/i);
 
     const tiToasts = [];
     await pickWithHelpers(['toggleInbound', 'errText'], {
@@ -925,6 +1010,16 @@ describe('dashboard: failed and waiting emails', () => {
       deliveryStatusTag: () => 'Delivered',
     }).loadDeliveries();
     assert.match(delivBox.innerHTML, /webhook\.test/);
+
+    await pickWithHelpers(['loadDeliveries', 'errText'], {
+      deliveriesWebhookId: 'w1',
+      document: { getElementById: () => delivBox },
+      api: html502,
+      fmtTimeCell: () => 'now',
+      deliveryStatusTag: () => 'Delivered',
+    }).loadDeliveries();
+    assert.doesNotMatch(delivBox.innerHTML, /No deliveries yet/i);
+    assert.match(delivBox.innerHTML, /No clear answer/i);
 
     const evEl = { dataset: {}, innerHTML: '' };
     await pickWithHelpers(['loadDrawerEvents'], {
@@ -1012,7 +1107,7 @@ describe('dashboard: failed and waiting emails', () => {
       assert.equal(reveals.length, 0, `saveApiKey ${name}: must not open reveal box`);
       assert.equal(closed.length, 0, `saveApiKey ${name}: must keep modal open`);
       assert.equal(toasts[0][1], false, `saveApiKey ${name}`);
-      assert.match(toasts[0][0], /without its secret.*delete it if it is there/i, `saveApiKey ${name}`);
+      assert.match(toasts[0][0], /without its secret being shown.*revoke it/i, `saveApiKey ${name}`);
     }
 
     const whEls = {
@@ -1043,7 +1138,7 @@ describe('dashboard: failed and waiting emails', () => {
       assert.equal(reveals.length, 0, `saveWebhook ${name}: must not open reveal box`);
       assert.equal(closed.length, 0, `saveWebhook ${name}: must keep modal open`);
       assert.equal(toasts[0][1], false, `saveWebhook ${name}`);
-      assert.match(toasts[0][0], /without its secret.*delete it if it is there/i, `saveWebhook ${name}`);
+      assert.match(toasts[0][0], /without its secret being shown.*delete it/i, `saveWebhook ${name}`);
     }
 
     for (const [name, payload] of [['empty object', {}], ['whitespace secret', { webhook: { id: 'w1' }, secret: '  ' }]]) {
@@ -1059,7 +1154,178 @@ describe('dashboard: failed and waiting emails', () => {
       }).rotateWebhookSecret('w1');
       assert.equal(reveals.length, 0, `rotateWebhookSecret ${name}: must not open reveal box`);
       assert.equal(toasts[0][1], false, `rotateWebhookSecret ${name}`);
-      assert.match(toasts[0][0], /old secret may no longer work.*refresh and check/i, `rotateWebhookSecret ${name}`);
+      assert.match(toasts[0][0], /rotated without the new one being shown.*24 more hours.*at the receiver at once/i, `rotateWebhookSecret ${name}`);
     }
+  });
+
+  test('editing API key and webhook report unconfirmed change text and keep modals open', async () => {
+    const html502 = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+    const keyEls = {
+      'kf-id': { value: 'k1' },
+      'kf-label': { value: 'Renamed' },
+      'kf-save-btn': { textContent: 'Save Changes', disabled: false, dataset: {} },
+    };
+    const keyToasts = [];
+    let keyClosed = false;
+    await pickWithHelpers(['saveApiKey', 'errText'], {
+      keyScope: () => 'any',
+      kfAddrs: [],
+      addAddrFromInput: () => true,
+      setBtnBusy: () => {},
+      document: { getElementById: (id) => keyEls[id] },
+      api: html502,
+      closeModal: () => { keyClosed = true; },
+      fetchApiKeys: async () => {},
+      showReveal: () => { throw new Error('must not reveal'); },
+      toast: (t, ok) => keyToasts.push([t, ok !== false]),
+    }).saveApiKey({ preventDefault: () => {} });
+    assert.equal(keyClosed, false);
+    assert.equal(keyToasts[0][1], false);
+    assert.match(keyToasts[0][0], /not confirmed.*refresh and check/i);
+    assert.doesNotMatch(keyToasts[0][0], /revoke it|without its secret/i);
+
+    const whEls = {
+      'wf-id': { value: 'w1' },
+      'wf-url': { value: 'https://example.com/hook' },
+      'wf-desc': { value: 'Updated' },
+      'wf-scope': { value: '' },
+      'wf-save-btn': { textContent: 'Save Changes', disabled: false, dataset: {} },
+    };
+    const whToasts = [];
+    let whClosed = false;
+    await pickWithHelpers(['saveWebhook', 'errText'], {
+      webhooksCache: [{ id: 'w1', api_key_id: '' }],
+      setBtnBusy: () => {},
+      setWebhooksSupported: () => {},
+      document: {
+        getElementById: (id) => whEls[id],
+        querySelectorAll: () => [{ value: 'email.sent' }],
+      },
+      api: html502,
+      closeModal: () => { whClosed = true; },
+      fetchWebhooks: async () => {},
+      revealWebhookSecret: () => { throw new Error('must not reveal'); },
+      toast: (t, ok) => whToasts.push([t, ok !== false]),
+    }).saveWebhook({ preventDefault: () => {} });
+    assert.equal(whClosed, false);
+    assert.equal(whToasts[0][1], false);
+    assert.match(whToasts[0][0], /not confirmed.*refresh and check/i);
+    assert.doesNotMatch(whToasts[0][0], /delete it|without its secret/i);
+  });
+
+  test('loadErrorToast keeps change message first, avoids piling up, and hides over sign-in', () => {
+    const el = { innerHTML: '', className: '', textContent: '', style: { top: '' }, _t: 0, _p: 0 };
+    const overlay = { style: { display: 'none' } };
+    const ctx = new Function(
+      'document', 'escWrap', 'placeToast', 'toastScrolledAt',
+      `let toastBaseMsg = ''; let toastBaseIsLoad = false;\n`
+      + `${/^function toast\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function loadErrorToast\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function hideToast\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `return { toast, loadErrorToast, hideToast };`,
+    )(
+      { getElementById: (id) => (id === 'toast' ? el : id === 'auth-overlay' ? overlay : null) },
+      String,
+      () => {},
+      Date.now(),
+    );
+
+    ctx.toast('Not confirmed: check Logs first.', false);
+    ctx.loadErrorToast('Error loading logs: HTTP 502');
+    assert.ok(el.innerHTML.includes('Not confirmed: check Logs first.'), el.innerHTML);
+    assert.ok(el.innerHTML.includes('Error loading logs: HTTP 502'), el.innerHTML);
+    assert.ok(el.innerHTML.indexOf('Not confirmed') < el.innerHTML.indexOf('Error loading logs'), 'change message comes first');
+
+    ctx.loadErrorToast('Error loading telemetry: HTTP 502');
+    assert.ok(el.innerHTML.includes('Not confirmed: check Logs first.'), 'change message still there');
+    assert.ok(el.innerHTML.includes('Error loading telemetry: HTTP 502'), 'latest load error shown');
+    assert.ok(!el.innerHTML.includes('Error loading logs'), 'repeated load errors do not pile up');
+
+    ctx.hideToast();
+    ctx.loadErrorToast('Error loading providers: HTTP 502');
+    assert.ok(!el.innerHTML.includes('Not confirmed'), 'expired change toast is not resurrected');
+    assert.ok(el.innerHTML.includes('Error loading providers: HTTP 502'));
+
+    overlay.style.display = '';
+    el.innerHTML = '';
+    ctx.loadErrorToast('Error loading telemetry: Unauthorized');
+    assert.equal(el.innerHTML, '', 'no load error over sign-in screen');
+  });
+
+  test('nextLogs and prevLogs revert page number after failed load but not after newer load or filter reset', async () => {
+    const logsEls = {
+      'lf-q': { value: '' },
+      'lf-status': { value: '' },
+      'lf-prio': { value: '' },
+      'btn-lf-reset': { style: {} },
+      'logs-body': { innerHTML: '' },
+      'pag-info': { textContent: '' },
+      'btn-prev': { disabled: false },
+      'btn-next': { disabled: false },
+    };
+    const seenUrls = [];
+    let handler;
+    const ctx = new Function(
+      'document', 'api', 'errText', 'renderLogs', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
+      `let logsFetchSeq = 0, logsPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
+      + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function applyLogsFilter\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
+      + `${/^function nextLogs\(.*$/m.exec(js)[0]}\n`
+      + `return { fetchLogs, applyLogsFilter, prevLogs, nextLogs, getPage: () => logsPage, setPage: (p) => { logsPage = p; } };`,
+    )(
+      { getElementById: (id) => logsEls[id] },
+      async (url) => { seenUrls.push(url); return handler(url); },
+      (r) => r.error,
+      (list) => { logsEls['logs-body'].innerHTML = list.map((e) => e.id).join(','); },
+      () => {},
+      () => {},
+      () => true,
+    );
+
+    const apiReal = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+    handler = () => apiReal('/api/logs');
+    ctx.nextLogs();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'failed Next reverts to page 0');
+
+    handler = async () => ({ emails: [{ id: 21 }], total: 60 });
+    ctx.nextLogs();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.match(seenUrls[seenUrls.length - 1], /offset=20/, 'next Next fetches page 1 instead of skipping to page 2');
+    assert.equal(ctx.getPage(), 1);
+
+    handler = () => ({ error: 'No clear answer', _unconfirmed: true });
+    ctx.setPage(2);
+    ctx.prevLogs();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 2, 'failed Previous reverts to page 2');
+
+    // Missing emails array also reverts
+    handler = () => ({});
+    ctx.setPage(0);
+    ctx.nextLogs();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'missing emails array reverts page');
+
+    // Stale failed Next must not disturb a newer filter reset
+    let rejectOld;
+    handler = () => new Promise((res) => { rejectOld = () => res({ error: 'No clear answer', _unconfirmed: true }); });
+    ctx.nextLogs();
+    assert.equal(ctx.getPage(), 1);
+    handler = async () => ({ emails: [{ id: 1 }], total: 60 });
+    ctx.applyLogsFilter();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0);
+    rejectOld();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'stale load does not change page after newer load');
+
+    // Failed filter stays on page 0
+    ctx.setPage(2);
+    handler = () => ({ error: 'No clear answer', _unconfirmed: true });
+    ctx.applyLogsFilter();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'failed filter stays at page 0');
   });
 });

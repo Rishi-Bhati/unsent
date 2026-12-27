@@ -3355,9 +3355,14 @@ let provsLoaded = false;
 let currentLogsCache = [];
 
 // ── Helpers ────────────────────────────────────────────────
+let toastBaseMsg = '';
+let toastBaseIsLoad = false;
+
 function toast(msg, ok = true) {
   const el = document.getElementById('toast');
   hideToast();
+  toastBaseMsg = msg;
+  toastBaseIsLoad = false;
   el.innerHTML = '<span style="min-width:0">' + escWrap(msg) + '</span>';
   el.style.top = '';
   placeToast();
@@ -3368,10 +3373,28 @@ function toast(msg, ok = true) {
   el._p = setInterval(() => { if (Date.now() - toastScrolledAt > 200) placeToast(); }, 300);
 }
 
+function loadErrorToast(msg) {
+  const overlay = document.getElementById('auth-overlay');
+  if (overlay && overlay.style.display !== 'none') return;
+  const el = document.getElementById('toast');
+  if (el && String(el.className || '').includes('show') && toastBaseMsg && !toastBaseIsLoad) {
+    el.innerHTML = '<span style="min-width:0"><div>' + escWrap(toastBaseMsg) + '</div><div style="margin-top:4px;opacity:0.9;">' + escWrap(msg) + '</div></span>';
+    el.className = 'show terr';
+    clearTimeout(el._t);
+    el._t = setTimeout(hideToast, Math.min(15000, Math.max(6000, (toastBaseMsg.length + msg.length) * 70)));
+    placeToast();
+    return;
+  }
+  toast(msg, false);
+  toastBaseIsLoad = true;
+}
+
 function hideToast() {
   const el = document.getElementById('toast');
   clearTimeout(el._t);
   clearInterval(el._p);
+  toastBaseMsg = '';
+  toastBaseIsLoad = false;
   el.className = '';
 }
 
@@ -3426,6 +3449,15 @@ async function buildHdrs(bodyStr, qual = '') {
   const canon = (qual ? [ts, n, qual, bh] : [ts, n, bh]).join(String.fromCharCode(10));
   const sig = await hmacHex(authSecret, canon);
   return { 'Content-Type': 'application/json', 'X-API-Key': authToken, 'X-Timestamp': ts, 'X-Nonce': n, 'X-Signature': sig };
+}
+
+function isConfirmedChange(data) {
+  const isObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  return data.success === true
+    || isObj(data.api_key)
+    || isObj(data.webhook)
+    || isObj(data.inbound_address)
+    || typeof data.delivered === 'boolean';
 }
 
 function unconfirmedResult(status, detail) {
@@ -3483,6 +3515,9 @@ async function api(path, opts = {}) {
       Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
       return data;
     }
+    return unconfirmedResult(res.status);
+  }
+  if (String(method).toUpperCase() !== 'GET' && !isConfirmedChange(data)) {
     return unconfirmedResult(res.status);
   }
   Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
@@ -4081,24 +4116,28 @@ async function fetchDash(btn) {
   if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
   try {
     const [st, em] = await Promise.all([api('/api/status'), api('/api/emails?limit=10')]);
-    if (st.error || em.error) {
-      toast('Error loading telemetry: ' + errText(st.error ? st : em), false);
-      return;
+    if (st.error) {
+      loadErrorToast('Error loading telemetry: ' + errText(st));
+    } else {
+      document.getElementById('count-staged').textContent = st.queued ?? '0';
+      document.getElementById('count-transit').textContent = st.sending ?? '0';
+      document.getElementById('count-sent').textContent = st.sent ?? '0';
+      document.getElementById('count-failed').textContent = st.failed ?? '0';
+      renderQueuedByPriority(st.queued_by_priority);
     }
-    document.getElementById('count-staged').textContent = st.queued ?? '0';
-    document.getElementById('count-transit').textContent = st.sending ?? '0';
-    document.getElementById('count-sent').textContent = st.sent ?? '0';
-    document.getElementById('count-failed').textContent = st.failed ?? '0';
-    renderQueuedByPriority(st.queued_by_priority);
-    const tb = document.getElementById('dash-emails');
-    const emails = em.emails || [];
-    if (!emails.length) {
-      tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div><div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div></div></td></tr>';
-      return;
+    if (em.error || !Array.isArray(em.emails)) {
+      loadErrorToast('Error loading telemetry: ' + errText(em));
+    } else {
+      const tb = document.getElementById('dash-emails');
+      const emails = em.emails;
+      if (!emails.length) {
+        tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div><div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div></div></td></tr>';
+      } else {
+        tb.innerHTML = emails.map(e => renderLogRow(e, 'dash-', 6)).join('');
+      }
     }
-    tb.innerHTML = emails.map(e => renderLogRow(e, 'dash-', 6)).join('');
   } catch (e) {
-    toast('Error loading telemetry: ' + e.message, false);
+    loadErrorToast('Error loading telemetry: ' + e.message);
   } finally {
     if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
   }
@@ -4200,7 +4239,7 @@ async function fetchProviders(btn) {
   try {
     const r = await api('/api/providers');
     if (r.error || !Array.isArray(r.providers)) {
-      toast('Error loading providers: ' + errText(r), false);
+      loadErrorToast('Error loading providers: ' + errText(r));
       return;
     }
     provsCache = r.providers;
@@ -4211,7 +4250,7 @@ async function fetchProviders(btn) {
     document.getElementById('qr-provs').textContent = provsCache.filter(p => p.is_active).length + ' Active';
     if (activeDocsSubTab === 'sdks') renderDocCodeSnippets();
   } catch (e) {
-    toast('Error loading providers: ' + e.message, false);
+    loadErrorToast('Error loading providers: ' + e.message);
   } finally {
     if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
   }
@@ -4483,7 +4522,7 @@ async function doTestProv(ev) {
 }
 
 // ── Logs ───────────────────────────────────────────────────
-async function fetchLogs(btn) {
+async function fetchLogs(btn, revertPage) {
   const seq = ++logsFetchSeq;
   if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
   const rawQ = document.getElementById('lf-q').value.trim();
@@ -4512,7 +4551,8 @@ async function fetchLogs(btn) {
         document.getElementById('btn-next').disabled = true;
         return;
       }
-      toast('Error loading logs: ' + errText(r), false);
+      loadErrorToast('Error loading logs: ' + errText(r));
+      if (typeof revertPage === 'number') { logsPage = revertPage; syncLogsUrl(true); }
       return;
     }
     const emails = r.emails;
@@ -4528,7 +4568,10 @@ async function fetchLogs(btn) {
       await ensureLogEmailExpanded(activeLogEmailId, seq);
     }
   } catch (e) {
-    if (seq === logsFetchSeq) toast('Error loading logs: ' + e.message, false);
+    if (seq === logsFetchSeq) {
+      loadErrorToast('Error loading logs: ' + e.message);
+      if (typeof revertPage === 'number') { logsPage = revertPage; syncLogsUrl(true); }
+    }
   } finally {
     if (btn) { btn.textContent = 'Filter'; btn.disabled = false; }
   }
@@ -4569,7 +4612,7 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
     if (expectedSeq && expectedSeq !== logsFetchSeq) return;
     if (String(activeLogEmailId) !== strId) return;
     if (r && r._unconfirmed) {
-      toast('Error loading email #' + strId + ': ' + errText(r), false);
+      loadErrorToast('Error loading email #' + strId + ': ' + errText(r));
       return;
     }
     if (!r || r.error || !r.email) {
@@ -4590,7 +4633,7 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
     expandLogRowById(strId);
   } catch (e) {
     if (!expectedSeq || expectedSeq === logsFetchSeq) {
-      toast('Error loading email #' + strId + ': ' + e.message, false);
+      loadErrorToast('Error loading email #' + strId + ': ' + e.message);
     }
   }
 }
@@ -4627,8 +4670,8 @@ function resetLogsFilter() {
   syncLogsUrl(true);
   fetchLogs();
 }
-function prevLogs() { if (logsPage > 0) { logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); } }
-function nextLogs() { logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); }
+function prevLogs() { if (logsPage > 0) { const prev = logsPage; logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(null, prev); } }
+function nextLogs() { const prev = logsPage; logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(null, prev); }
 
 // ── Accordion Inspection Drawer ────────────────────────────
 const EMAIL_PREVIEW_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
@@ -6971,8 +7014,9 @@ function errText(r) {
 
 const UNCONFIRMED_TEXT = {
   change: 'Not confirmed: no clear answer from Unsent. The change may have been made. Refresh and check.',
-  create_secret: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh, and delete it if it is there.',
-  rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated, and the old secret may no longer work. Refresh and check.',
+  create_key: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, revoke it.',
+  create_webhook: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, delete it.',
+  rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated without the new one being shown; the old one then works for 24 more hours. To get a secret, rotate again and enter the new one at the receiver at once.',
   send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Logs before pressing again.',
   provider_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test email was sent. Check the inbox of the test address before pressing again.',
   webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test was sent. Check Deliveries before pressing again.',
@@ -7056,7 +7100,7 @@ async function fetchApiKeys(btn, quiet) {
 }
 
 function apiKeysLoadFailed(message, quiet) {
-  if (!quiet) toast('Error loading API keys: ' + message, false);
+  if (!quiet) loadErrorToast('Error loading API keys: ' + message);
   if (apiKeysLoaded) return;
   const tb = document.getElementById('keys-body');
   if (tb) tb.innerHTML = '<tr><td colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the API keys: ' + escWrap(message) + '</div></div></td></tr>';
@@ -7220,14 +7264,14 @@ async function saveApiKey(ev) {
   const body = { label: label, allowed_from: scope === 'list' ? kfAddrs.slice() : null };
   const btn = document.getElementById('kf-save-btn');
   setBtnBusy(btn, true, 'Saving…');
-  const kind = id ? 'change' : 'create_secret';
+  const kind = id ? 'change' : 'create_key';
   try {
     const r = id
       ? await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: body })
       : await api('/api/api-keys', { method: 'POST', body: body });
     if (r.error) { toast(failureText(r, kind), false); return; }
     if (!id && (typeof r.key !== 'string' || !r.key.trim() || typeof r.secret !== 'string' || !r.secret.trim())) {
-      toast(UNCONFIRMED_TEXT.create_secret, false);
+      toast(UNCONFIRMED_TEXT.create_key, false);
       return;
     }
     closeModal('key-modal');
@@ -7310,7 +7354,7 @@ async function fetchWebhooks(btn) {
 }
 
 function webhooksLoadFailed(message) {
-  toast('Error loading webhooks: ' + message, false);
+  loadErrorToast('Error loading webhooks: ' + message);
   if (webhooksLoaded) return;
   document.getElementById('wh-body').innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the webhooks: ' + escWrap(message) + '</div></div></td></tr>';
 }
@@ -7395,7 +7439,7 @@ async function saveWebhook(ev) {
   }
   const btn = document.getElementById('wf-save-btn');
   setBtnBusy(btn, true, 'Saving…');
-  const kind = id ? 'change' : 'create_secret';
+  const kind = id ? 'change' : 'create_webhook';
   try {
     const r = id
       ? await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: body })
@@ -7403,7 +7447,7 @@ async function saveWebhook(ev) {
     if (r._status === 404 && !id) { setWebhooksSupported(false); closeModal('wh-modal'); return; }
     if (r.error) { toast(failureText(r, kind), false); return; }
     if (!id && (typeof r.secret !== 'string' || !r.secret.trim())) {
-      toast(UNCONFIRMED_TEXT.create_secret, false);
+      toast(UNCONFIRMED_TEXT.create_webhook, false);
       return;
     }
     closeModal('wh-modal');
@@ -7494,7 +7538,7 @@ async function fetchInbound(btn) {
 }
 
 function inboundLoadFailed(message) {
-  toast('Error loading received-mail addresses: ' + message, false);
+  loadErrorToast('Error loading received-mail addresses: ' + message);
   if (inboundCache) return;
   document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the addresses: ' + escWrap(message) + '</div></div></td></tr>';
 }
