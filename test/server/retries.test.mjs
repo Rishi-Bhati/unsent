@@ -668,9 +668,30 @@ describe('retries', () => {
         const email = await waitFor(id, 'given back', (e) => e.status !== 'sending' && historyOf(e).length > 0);
         assert.equal(requestsOf(provider).length, 1);
         assert.deepEqual([email.status, email.attempts], ['queued', 0]);
+        const [{ failover_history: stored }] = await localD1(`SELECT failover_history FROM emails WHERE id = ${id}`);
+        const first = JSON.parse(stored).find((e) => !e.picked).provider_id;
+        assert.ok(!email.failover_history.includes('round'), 'internal');
+        await runQueue();
+        const { delivered_provider_id: second } = await waitFor(id, 'sent', (e) => e.status === 'sent')
+          .then(() => localD1(`SELECT delivered_provider_id FROM emails WHERE id = ${id}`)).then((rows) => rows[0]);
+        assert.ok(second.startsWith(provider.id) && second !== first, 'the next run goes on with the other provider');
+        assert.equal(acceptedBy(provider), 1);
+        await remove(provider);
+      });
+
+      test('a try that took two runs counts once, with every provider asked once', async () => {
+        const provider = await manyProviders(2, [{ status: 500, delay_ms: 12_500 }, { status: 500 }]);
+        const id = await send({ from: provider.from_email });
+        await waitFor(id, 'given back', (e) => e.status !== 'sending' && historyOf(e).length > 0);
+        await runQueue();
+        const email = await waitFor(id, 'tried', tried);
+        assert.deepEqual([email.status, email.attempts, historyOf(email).length], ['queued', 1, 2]);
+        // The next try begins with the first provider again.
+        await age(id, 6 * MINUTES);
         await runQueue();
         await waitFor(id, 'sent', (e) => e.status === 'sent');
-        assert.equal(acceptedBy(provider), 1);
+        const [{ delivered_provider_id: by }] = await localD1(`SELECT delivered_provider_id FROM emails WHERE id = ${id}`);
+        assert.equal(by, provider.id);
         await remove(provider);
       });
 

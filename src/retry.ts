@@ -65,6 +65,8 @@ export interface HistoryEntry {
   repeatable?: false;
   /** Written when a run picks the mail up; shows that this version did, and that nothing was sent yet. */
   picked?: true;
+  /** The `attempts` of the mail when a run stopped in the middle of a try: the next run goes on from here. */
+  round?: number;
   /** Left over from before "Send again": keeps the count of the Resend keys, says nothing about this round. */
   closed?: true;
 }
@@ -105,6 +107,15 @@ export function publicHistory(json: string | null | undefined): string | null {
     .filter((e) => e.outcome !== 'trying' && !e.closed)
     .map((e) => Object.fromEntries(PUBLIC_FIELDS.filter((f) => e[f] !== undefined).map((f) => [f, e[f]])));
   return shown.length > 0 ? JSON.stringify(shown) : null;
+}
+
+/** Splits off the entries of a try that a run had to stop in the middle, see `round`. */
+export function splitUnfinished(history: HistoryEntry[], attempts: number): { before: HistoryEntry[]; unfinished: HistoryEntry[] } {
+  const isUnfinished = (e: HistoryEntry) => e.round === attempts && !e.closed;
+  return {
+    before: history.filter((e) => !isUnfinished(e)),
+    unfinished: history.filter(isUnfinished).map(({ round, ...entry }) => entry),
+  };
 }
 
 /** The last entry if the mail may have been accepted there. After such an entry nothing else is tried. */

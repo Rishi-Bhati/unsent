@@ -18,6 +18,7 @@ import {
   nextResendKey,
   openEntry,
   readHistory,
+  splitUnfinished,
   uncertainText,
   writeHistory,
   type HistoryEntry,
@@ -297,8 +298,8 @@ async function pickEmail(env: Env): Promise<EmailRow | null> {
  */
 async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): Promise<void | 'given back'> {
   const { env, budget } = run;
-  const history = readHistory(email.failover_history);
-  const open = openEntry(history);
+  const stored = readHistory(email.failover_history);
+  const open = openEntry(stored);
 
   let message: EmailMessage;
   try {
@@ -306,23 +307,27 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
   } catch (err) {
     console.error(`Invalid JSON recipients for email ID ${email.id}:`, err);
     const reason = 'Failed to parse recipient JSON';
-    if (open) return failForGood(run, email, history, uncertainText(`${open.provider}: ${open.error}. ${reason}`), true);
-    return failForGood(run, email, [...history, noProvider(reason, 'permanent')], reason, false);
+    if (open) return failForGood(run, email, stored, uncertainText(`${open.provider}: ${open.error}. ${reason}`), true);
+    return failForGood(run, email, [...stored, noProvider(reason, 'permanent')], reason, false);
   }
-  if (isExpired(email, Date.now())) return endExpired(run, email, history);
-  if (open) return repeatAtResend(run, email, message, history, open);
+  if (isExpired(email, Date.now())) return endExpired(run, email, stored);
+  if (open) return repeatAtResend(run, email, message, stored, open);
 
-  const { routes, refusal, atOnce } = await findRoutes(env, email);
+  const { routes: allRoutes, refusal, atOnce } = await findRoutes(env, email);
+  // Go on where the last run had to stop. Otherwise each run could spend its time on the same slow provider.
+  const { before: history, unfinished } = splitUnfinished(stored, email.attempts || 0);
+  const triedAlready = new Set(unfinished.filter((e) => e.type !== 'none').map((e) => e.provider_id ?? ENV_SMTP));
+  const routes = allRoutes.filter((r) => !triedAlready.has(r.provider?.id ?? ENV_SMTP));
   /** What happened in this try. */
-  const tries: HistoryEntry[] = refusal ? [refusal] : [];
+  const tries: HistoryEntry[] = [...unfinished, ...(refusal ? [refusal] : [])];
   if (refusal && atOnce) return failForGood(run, email, [...history, refusal], refusal.error, false);
 
   // Rather a whole try later than half a try now. The first mail always goes, or it might never.
-  if (!isFirst && routes.length > budget.providerTries) return giveBack(run, email, history);
+  if (!isFirst && routes.length > budget.providerTries) return giveBack(run, email, history, unfinished);
 
   for (const route of routes) {
     if (isExpired(email, Date.now())) return endExpired(run, email, [...history, ...tries]);
-    if (Date.now() > budget.triesUntil) return giveBack(run, email, [...history, ...tries]);
+    if (Date.now() > budget.triesUntil) return giveBack(run, email, history, tries);
     if (budget.providerTries <= 0) break;
     const { provider } = route;
     const entry: HistoryEntry = {
@@ -383,15 +388,16 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
       }
       // The mail may have been accepted: no other provider, and its place in the daily limit stays taken.
       if (!err.repeatable) entry.repeatable = false;
-      const stored = [...history, ...tries];
-      if (canRepeat(entry, Date.now())) return waitForConfirmation(run, email, stored);
-      return failForGood(run, email, stored, uncertainText(`${entry.provider}: ${entry.error}`), true);
+      const withUnknown = [...history, ...tries];
+      if (canRepeat(entry, Date.now())) return waitForConfirmation(run, email, withUnknown);
+      return failForGood(run, email, withUnknown, uncertainText(`${entry.provider}: ${entry.error}`), true);
     }
   }
 
   const summary = tries.map((t) => `[${t.provider}]: ${t.error}`).join(' | ');
   // A provider that was not reached might still take the mail.
-  const refused = (refusal !== undefined || tries.length === routes.length) && tries.every((t) => t.outcome === 'permanent');
+  const refused = (refusal !== undefined || tries.length === unfinished.length + routes.length)
+    && tries.every((t) => t.outcome === 'permanent');
   await failTry(run, email, [...history, ...tries], summary, refused);
 }
 
@@ -710,8 +716,11 @@ async function failTry(
   ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now()));
 }
 
-/** Put a mail back that is still due. This does not count as a try. */
-async function giveBack(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Promise<'given back'> {
+/** Put a mail back that is still due. This does not count as a try; the next run goes on after `unfinished`. */
+async function giveBack(
+  run: QueueRun, email: EmailRow, before: HistoryEntry[], unfinished: HistoryEntry[]
+): Promise<'given back'> {
+  const history = [...before, ...unfinished.map((e) => ({ ...e, round: email.attempts || 0 }))];
   const last = history.at(-1);
   await changed(run.env.DB.prepare(
     `UPDATE emails SET status = 'queued', error = ?3, failover_history = ?4, updated_at = ?5 WHERE ${STILL_OURS}`
