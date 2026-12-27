@@ -164,6 +164,7 @@ describe('dashboard: failed and waiting emails', () => {
         renderInbound: () => {},
         api: apiImpl,
         errText: (r) => r.error,
+        escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
         document: { getElementById: (id) => (id === 'wh-body' ? body : null) },
       });
@@ -173,12 +174,12 @@ describe('dashboard: failed and waiting emails', () => {
 
     const apiErr = await load(false, async () => ({ error: 'boom', _status: 500 }));
     assert.ok(!apiErr.html.includes('Loading…'), apiErr.html);
-    assert.match(apiErr.html, /Could not load the webhooks: boom/);
+    assert.match(apiErr.html, /Could not load the webhooks: <escaped>boom<\/escaped>/);
     assert.deepEqual(apiErr.toasts, [['Error loading webhooks: boom', false]]);
 
     const netErr = await load(false, async () => { throw new Error('offline'); });
     assert.ok(!netErr.html.includes('Loading…'), netErr.html);
-    assert.match(netErr.html, /Could not load the webhooks: offline/);
+    assert.match(netErr.html, /Could not load the webhooks: <escaped>offline<\/escaped>/);
 
     const refreshErr = await load(true, async () => ({ error: 'boom', _status: 500 }));
     assert.match(refreshErr.html, /Loading…/, 'keeps existing table content after a first load');
