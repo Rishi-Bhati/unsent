@@ -110,6 +110,21 @@ describe('history of the tries', () => {
     assert.equal(next([entry({ type: 'resend', key: 'k-1', outcome: 'unknown', timestamp: 5 }), picked]), 'repeat');
   });
 
+  test('a clean-up that is cut off itself: the next one decides the same', () => {
+    const resend = { type: 'resend', key: 'k-1' };
+    for (const [entries, updatedAt] of [
+      [[entry({ ...resend, outcome: 'trying' })], 1000],
+      [[entry({ ...resend, outcome: 'unknown', timestamp: 5 })], 1000], // an older version had it last
+      [[entry({ outcome: 'trying' })], 1000],
+      [[entry({ outcome: 'temporary' })], 1000],
+      [[], 1000],
+    ]) {
+      const first = decideCutOff(JSON.stringify(entries), updatedAt, 400_000);
+      const stored = [...first.history, entry({ timestamp: 400_000, outcome: 'temporary', picked: true })];
+      assert.deepEqual(decideCutOff(JSON.stringify(stored), 400_000, 800_000), first);
+    }
+  });
+
   test('final failures have at least 3 attempts', () => {
     assert.deepEqual([1, 2, 3, 4, 11].map(finalAttempts), [3, 3, 3, 4, 11]);
   });

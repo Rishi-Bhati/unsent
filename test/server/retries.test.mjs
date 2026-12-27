@@ -454,6 +454,22 @@ describe('retries', () => {
         assert.equal(requests[0].headers['idempotency-key'], 'unsent-left-1');
       });
 
+      test('during the call to Resend, and the clean-up is cut off too: repeated under the same key', async () => {
+        const provider = await addProvider('resend');
+        const id = await leftBehind(provider, [await openAt(provider)]);
+        const [{ updated_at: before }] = await localD1(`SELECT updated_at FROM emails WHERE id = ${id}`);
+        await withBrokenUpdates("NEW.error LIKE 'Waiting%'", async () => {
+          await runQueue();
+          await pause(1500); // the last try to store the decision
+        });
+        const [{ updated_at: claimed }] = await localD1(`SELECT updated_at FROM emails WHERE id = ${id}`);
+        assert.ok(claimed > before, 'the clean-up had the mail');
+        await age(id, 6 * MINUTES);
+        await runQueue();
+        await waitForDue(id);
+        assert.deepEqual(requestsOf(provider).map((r) => r.headers['idempotency-key']), ['unsent-left-1']);
+      });
+
       test('during the call to Resend, noticed after 23 hours: uncertain', async () => {
         const provider = await addProvider('resend');
         const id = await leftBehind(provider, [await openAt(provider)], { ago: 23 * 60 * MINUTES });

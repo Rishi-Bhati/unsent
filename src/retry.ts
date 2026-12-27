@@ -226,29 +226,36 @@ export function uncertainText(whatHappened: string): string {
     + 'Check at the provider whether the mail went out, then use Send again if it did not.';
 }
 
-export type CutOffDecision =
-  | { next: 'repeat' | 'uncertain'; entry: HistoryEntry; reason: string }
-  | { next: 'queue' };
+/** `reason`: what happened, for an uncertain mail. */
+export interface CutOffDecision {
+  next: 'repeat' | 'uncertain' | 'queue';
+  history: HistoryEntry[];
+  reason: string;
+}
 
-/** What to do with a mail whose worker was cut off. `updatedAt` is when that worker last wrote to it. */
+/**
+ * What to do with a mail whose worker was cut off. `updatedAt` is when that worker last wrote to it. Stored
+ * together with a new picked-up note, the returned history leads to the same decision again.
+ */
 export function decideCutOff(historyJson: string | null | undefined, updatedAt: number, now: number): CutOffDecision {
   const all = parseEntries(historyJson);
+  const history = all.filter((e) => !e.picked);
   if (!all.some((e) => e.timestamp >= updatedAt)) {
     // Picked up by an older version, which writes nothing down before it sends.
-    const reason = 'the sending run was interrupted, and nothing shows how far it came';
+    const error = 'The sending run was interrupted, and nothing shows how far it came';
     return {
       next: 'uncertain',
-      reason,
-      entry: { provider: 'None', type: 'none', error: 'The sending run was interrupted', timestamp: now, outcome: 'unknown' },
+      reason: error,
+      history: [...history, { provider: 'None', type: 'none', error, timestamp: now, outcome: 'unknown' }],
     };
   }
-  const open = openEntry(all.filter((e) => !e.picked));
-  if (!open) return { next: 'queue' };
+  const open = openEntry(history);
+  if (!open) return { next: 'queue', history, reason: 'The sending run was interrupted before the mail was sent' };
   const error = open.outcome === 'trying' ? 'The sending run was interrupted before the answer was stored' : open.error;
   return {
     next: canRepeat(open, now) ? 'repeat' : 'uncertain',
-    reason: `${open.provider}: ${error}`,
-    entry: { ...open, error, outcome: 'unknown' },
+    reason: open.type === 'none' ? error : `${open.provider}: ${error}`,
+    history: [...history.slice(0, -1), { ...open, error, outcome: 'unknown' }],
   };
 }
 

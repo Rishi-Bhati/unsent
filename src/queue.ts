@@ -189,22 +189,18 @@ async function settleCutOffMails(run: QueueRun): Promise<void> {
 
   for (const email of results) {
     // A slow worker may still have the mail, and may have begun a new try since the mail was read. From
-    // here on it can't: its next try starts only if `updated_at` is unchanged.
+    // here on it can't: its next try starts only if `updated_at` is unchanged. The decision is stored with
+    // it: if this run is cut off as well, the next one decides the same.
+    const { next, history, reason } = decideCutOff(email.failover_history, email.updated_at, now);
     const claimedAt = Date.now();
     const claimed = await changed(run.env.DB.prepare(
-      `UPDATE emails SET updated_at = ?3 WHERE ${STILL_OURS} AND failover_history IS ?4`
-    ).bind(email.id, email.updated_at, claimedAt, email.failover_history ?? null));
+      `UPDATE emails SET updated_at = ?3, failover_history = ?5 WHERE ${STILL_OURS} AND failover_history IS ?4`
+    ).bind(email.id, email.updated_at, claimedAt, email.failover_history ?? null, writeHistory([...history, pickedNote(claimedAt)])));
     if (!claimed) continue;
-    const decision = decideCutOff(email.failover_history, email.updated_at, now);
-    const history = readHistory(email.failover_history);
     email.updated_at = claimedAt;
-    if (decision.next === 'repeat') {
-      await waitForConfirmation(run, email, withOpenEntry(history, decision.entry));
-    } else if (decision.next === 'uncertain') {
-      await failForGood(run, email, withOpenEntry(history, decision.entry), uncertainText(decision.reason), true);
-    } else {
-      await failTry(run, email, history, 'The sending run was interrupted before the mail was sent', false);
-    }
+    if (next === 'repeat') await waitForConfirmation(run, email, history);
+    else if (next === 'uncertain') await failForGood(run, email, history, uncertainText(reason), true);
+    else await failTry(run, email, history, reason, false);
   }
 }
 
@@ -226,10 +222,9 @@ function endExpired(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Pr
     : failForGood(run, email, history, TIME_LIMIT_TEXT, false);
 }
 
-/** The history with its open entry replaced by `entry`, or with `entry` added. */
-function withOpenEntry(history: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
-  return [...(openEntry(history) ? history.slice(0, -1) : history), entry];
-}
+/** Shows that this version has the mail, and that nothing has been sent since `now`. */
+const pickedNote = (now: number): HistoryEntry =>
+  ({ provider: 'None', type: 'none', error: 'Picked up, nothing sent yet', timestamp: now, outcome: 'temporary', picked: true });
 
 /** Whether another worker may start, depending on how many are active and how much waits. */
 async function mayStart(env: Env): Promise<boolean> {
@@ -263,9 +258,6 @@ async function mayStart(env: Env): Promise<boolean> {
  */
 async function pickEmail(env: Env): Promise<EmailRow | null> {
   const now = Date.now();
-  const note: HistoryEntry = {
-    provider: 'None', type: 'none', error: 'Picked up, nothing sent yet', timestamp: now, outcome: 'temporary', picked: true,
-  };
   return env.DB.prepare(`
     UPDATE emails
     SET status = 'sending', error = NULL, updated_at = ?1,
@@ -289,7 +281,7 @@ async function pickEmail(env: Env): Promise<EmailRow | null> {
       ORDER BY priority_rank ASC, created_at ASC LIMIT 1
     )
     RETURNING *
-  `).bind(now, JSON.stringify(note)).first<EmailRow>();
+  `).bind(now, JSON.stringify(pickedNote(now))).first<EmailRow>();
 }
 
 /**
