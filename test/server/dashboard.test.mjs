@@ -696,7 +696,9 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(tpClosed, false);
     assert.equal(tpToasts[0][1], false);
     assert.doesNotMatch(tpToasts[0][0], /sent successfully/i);
-    assert.match(tpToasts[0][0], /unclear.*Logs/i);
+    assert.doesNotMatch(tpToasts[0][0], /\bLogs\b/i);
+    assert.match(tpToasts[0][0], /not confirmed/i);
+    assert.match(tpToasts[0][0], /unclear.*test email was sent.*inbox of the test address/i);
 
     const resBox = { innerHTML: '' };
     await pickWithHelpers(['testWebhook', 'errText'], {
@@ -810,6 +812,20 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
     assert.equal(logToasts[0][1], false);
     assert.match(logToasts[0][0], /Error loading logs/i);
+
+    logsReply = async () => response(200, {});
+    await fl.fetchLogs();
+    assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
+    assert.match(logToasts[1][0], /Error loading logs/i);
+
+    logsReply = async () => response(400, { error: 'bad filter', code: 'validation_error' });
+    await fl.fetchLogs();
+    assert.equal(logsEls['logs-body'].innerHTML, '');
+    assert.equal(logsEls['pag-info'].textContent, 'No logs found');
+    assert.equal(logsEls['btn-prev'].disabled, true);
+    assert.equal(logsEls['btn-next'].disabled, true);
+    assert.equal(logToasts[2][1], false);
+    assert.equal(logToasts[2][0], 'Filter rejected: bad filter');
 
     const dashEls = {
       'count-staged': { textContent: '3' },
@@ -940,5 +956,110 @@ describe('dashboard: failed and waiting emails', () => {
     }).ensureLogEmailExpanded('5', 1);
     assert.equal(cleared, false);
     assert.match(exToasts[0][0], /Error loading email #5/i);
+  });
+
+  test('loadDrawerEvents handles HTML 502 without throwing ReferenceError', async () => {
+    const fnMatch = /^async function loadDrawerEvents\([\s\S]*?^}/m.exec(js);
+    assert.ok(fnMatch, 'the page has a function loadDrawerEvents');
+    const instrumented = fnMatch[0].replace('} catch (err) {', '} catch (err) { __caught.push(err);');
+    const caught = [];
+    const toasts = [];
+    const el = { dataset: {}, innerHTML: '' };
+    const { loadDrawerEvents } = new Function(
+      'document', 'api', 'errText', 'toast', 'renderEventTimeline', '__caught',
+      `${instrumented}\nreturn { loadDrawerEvents };`,
+    )(
+      { getElementById: () => el },
+      makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      (r) => r.error,
+      (t, ok) => toasts.push([t, ok !== false]),
+      () => 'events',
+      caught,
+    );
+    await loadDrawerEvents(5, 'log-5');
+    assert.equal(caught.length, 0, caught[0] ? String(caught[0]) : '');
+    assert.equal(el.dataset.loaded, '');
+    assert.match(el.innerHTML, /Could not load provider events\./);
+    assert.deepEqual(toasts, []);
+  });
+
+  test('2xx JSON without secrets does not open reveal box for new key, new webhook, or rotate', async () => {
+    const keyEls = {
+      'kf-id': { value: '' },
+      'kf-label': { value: 'Example App' },
+      'kf-save-btn': { textContent: 'Create Key', disabled: false, dataset: {} },
+    };
+    for (const [name, payload] of [
+      ['empty object', {}],
+      ['blank key', { api_key: { id: 'k1', label: 'Example App' }, key: '   ', secret: 'us_1' }],
+      ['missing secret', { api_key: { id: 'k1', label: 'Example App' }, key: 'uk_1' }],
+    ]) {
+      const toasts = [];
+      const reveals = [];
+      const closed = [];
+      await pickWithHelpers(['saveApiKey', 'errText'], {
+        keyScope: () => 'any',
+        kfAddrs: [],
+        addAddrFromInput: () => true,
+        setBtnBusy: () => {},
+        document: { getElementById: (id) => keyEls[id] },
+        api: makeApi(async () => response(201, payload)).api,
+        closeModal: (id) => closed.push(id),
+        fetchApiKeys: async () => {},
+        showReveal: (...args) => reveals.push(args),
+        toast: (t, ok) => toasts.push([t, ok !== false]),
+      }).saveApiKey({ preventDefault: () => {} });
+      assert.equal(reveals.length, 0, `saveApiKey ${name}: must not open reveal box`);
+      assert.equal(closed.length, 0, `saveApiKey ${name}: must keep modal open`);
+      assert.equal(toasts[0][1], false, `saveApiKey ${name}`);
+      assert.match(toasts[0][0], /without its secret.*delete it if it is there/i, `saveApiKey ${name}`);
+    }
+
+    const whEls = {
+      'wf-id': { value: '' },
+      'wf-url': { value: 'https://example.com/hook' },
+      'wf-desc': { value: 'Main hook' },
+      'wf-scope': { value: '' },
+      'wf-save-btn': { textContent: 'Add Endpoint', disabled: false, dataset: {} },
+    };
+    for (const [name, payload] of [['empty object', {}], ['empty secret', { webhook: { id: 'w1' }, secret: '' }]]) {
+      const toasts = [];
+      const reveals = [];
+      const closed = [];
+      await pickWithHelpers(['saveWebhook', 'errText'], {
+        webhooksCache: [],
+        setBtnBusy: () => {},
+        setWebhooksSupported: () => {},
+        document: {
+          getElementById: (id) => whEls[id],
+          querySelectorAll: () => [{ value: 'email.sent' }],
+        },
+        api: makeApi(async () => response(201, payload)).api,
+        closeModal: (id) => closed.push(id),
+        fetchWebhooks: async () => {},
+        revealWebhookSecret: (...args) => reveals.push(args),
+        toast: (t, ok) => toasts.push([t, ok !== false]),
+      }).saveWebhook({ preventDefault: () => {} });
+      assert.equal(reveals.length, 0, `saveWebhook ${name}: must not open reveal box`);
+      assert.equal(closed.length, 0, `saveWebhook ${name}: must keep modal open`);
+      assert.equal(toasts[0][1], false, `saveWebhook ${name}`);
+      assert.match(toasts[0][0], /without its secret.*delete it if it is there/i, `saveWebhook ${name}`);
+    }
+
+    for (const [name, payload] of [['empty object', {}], ['whitespace secret', { webhook: { id: 'w1' }, secret: '  ' }]]) {
+      const toasts = [];
+      const reveals = [];
+      await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
+        webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
+        confirm: () => true,
+        api: makeApi(async () => response(200, payload)).api,
+        toast: (t, ok) => toasts.push([t, ok !== false]),
+        fetchWebhooks: () => {},
+        revealWebhookSecret: (...args) => reveals.push(args),
+      }).rotateWebhookSecret('w1');
+      assert.equal(reveals.length, 0, `rotateWebhookSecret ${name}: must not open reveal box`);
+      assert.equal(toasts[0][1], false, `rotateWebhookSecret ${name}`);
+      assert.match(toasts[0][0], /old secret may no longer work.*refresh and check/i, `rotateWebhookSecret ${name}`);
+    }
   });
 });

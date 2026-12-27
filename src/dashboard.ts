@@ -4468,14 +4468,14 @@ async function doTestProv(ev) {
   btn.disabled = true;
   try {
     const r = await api('/api/providers/test', { method: 'POST', body: { id, to } });
-    if (r.error) toast(failureText(r, 'send', 'Test failed: '), false);
+    if (r.error) toast(failureText(r, 'provider_test', 'Test failed: '), false);
     else {
       toast('Test email sent successfully');
       closeTestModal();
       fetchProviders();
     }
   } catch (e) {
-    toast(UNCONFIRMED_TEXT.send, false);
+    toast(UNCONFIRMED_TEXT.provider_test, false);
   } finally {
     btn.textContent = 'Send Test Email';
     btn.disabled = false;
@@ -4503,7 +4503,16 @@ async function fetchLogs(btn) {
     const r = await api(url);
     if (seq !== logsFetchSeq) return;
     if (r.error || !Array.isArray(r.emails)) {
-      toast((r._unconfirmed ? 'Error loading logs: ' : 'Filter rejected: ') + errText(r), false);
+      if (r.error && !r._unconfirmed) {
+        toast('Filter rejected: ' + errText(r), false);
+        currentLogsCache = [];
+        renderLogs([]);
+        document.getElementById('pag-info').textContent = 'No logs found';
+        document.getElementById('btn-prev').disabled = true;
+        document.getElementById('btn-next').disabled = true;
+        return;
+      }
+      toast('Error loading logs: ' + errText(r), false);
       return;
     }
     const emails = r.emails;
@@ -6832,10 +6841,6 @@ async function loadDrawerEvents(id, bid) {
   el.dataset.loaded = '1';
   try {
     const r = await api('/api/emails/' + encodeURIComponent(id));
-    if (r && r._unconfirmed) {
-      toast('Error loading email #' + strId + ': ' + errText(r), false);
-      return;
-    }
     if (!r || r.error || !r.email) {
       el.dataset.loaded = '';
       el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
@@ -6969,6 +6974,7 @@ const UNCONFIRMED_TEXT = {
   create_secret: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh, and delete it if it is there.',
   rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated, and the old secret may no longer work. Refresh and check.',
   send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Logs before pressing again.',
+  provider_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test email was sent. Check the inbox of the test address before pressing again.',
   webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test was sent. Check Deliveries before pressing again.',
 };
 
@@ -7220,6 +7226,10 @@ async function saveApiKey(ev) {
       ? await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: body })
       : await api('/api/api-keys', { method: 'POST', body: body });
     if (r.error) { toast(failureText(r, kind), false); return; }
+    if (!id && (typeof r.key !== 'string' || !r.key.trim() || typeof r.secret !== 'string' || !r.secret.trim())) {
+      toast(UNCONFIRMED_TEXT.create_secret, false);
+      return;
+    }
     closeModal('key-modal');
     await fetchApiKeys();
     if (id) {
@@ -7392,6 +7402,10 @@ async function saveWebhook(ev) {
       : await api('/api/webhooks', { method: 'POST', body: body });
     if (r._status === 404 && !id) { setWebhooksSupported(false); closeModal('wh-modal'); return; }
     if (r.error) { toast(failureText(r, kind), false); return; }
+    if (!id && (typeof r.secret !== 'string' || !r.secret.trim())) {
+      toast(UNCONFIRMED_TEXT.create_secret, false);
+      return;
+    }
     closeModal('wh-modal');
     await fetchWebhooks();
     if (id) toast('Webhook updated');
@@ -7431,6 +7445,10 @@ async function rotateWebhookSecret(id) {
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/rotate-secret', { method: 'POST', body: {} });
     if (r.error) { toast(failureText(r, 'rotate_secret'), false); return; }
+    if (typeof r.secret !== 'string' || !r.secret.trim()) {
+      toast(UNCONFIRMED_TEXT.rotate_secret, false);
+      return;
+    }
     fetchWebhooks();
     revealWebhookSecret('New signing secret', r.secret);
   } catch (e) {
