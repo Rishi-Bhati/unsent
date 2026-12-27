@@ -1216,11 +1216,12 @@ describe('dashboard: failed and waiting emails', () => {
   test('loadErrorToast keeps change message first, avoids piling up, and hides over sign-in', () => {
     const el = { innerHTML: '', className: '', textContent: '', style: { top: '' }, _t: 0, _p: 0 };
     const overlay = { style: { display: 'none' } };
+    const loadErrMatch = /^function loadErrorToast\([\s\S]*?^}/m.exec(js);
     const ctx = new Function(
       'document', 'escWrap', 'placeToast', 'toastScrolledAt',
       `let toastBaseMsg = ''; let toastBaseIsLoad = false;\n`
       + `${/^function toast\([\s\S]*?^}/m.exec(js)[0]}\n`
-      + `${/^function loadErrorToast\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${loadErrMatch ? loadErrMatch[0] : 'function loadErrorToast(msg) { toast(msg, false); }'}\n`
       + `${/^function hideToast\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `return { toast, loadErrorToast, hideToast };`,
     )(
@@ -1266,18 +1267,19 @@ describe('dashboard: failed and waiting emails', () => {
     const seenUrls = [];
     let handler;
     const ctx = new Function(
-      'document', 'api', 'errText', 'renderLogs', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
-      `let logsFetchSeq = 0, logsPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
+      'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
+      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
       + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function applyLogsFilter\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
       + `${/^function nextLogs\(.*$/m.exec(js)[0]}\n`
-      + `return { fetchLogs, applyLogsFilter, prevLogs, nextLogs, getPage: () => logsPage, setPage: (p) => { logsPage = p; } };`,
+      + `return { fetchLogs, applyLogsFilter, prevLogs, nextLogs, getPage: () => logsPage, setPage: (p) => { logsPage = p; logsShownPage = p; } };`,
     )(
       { getElementById: (id) => logsEls[id] },
       async (url) => { seenUrls.push(url); return handler(url); },
       (r) => r.error,
       (list) => { logsEls['logs-body'].innerHTML = list.map((e) => e.id).join(','); },
+      () => {},
       () => {},
       () => {},
       () => true,
@@ -1327,5 +1329,66 @@ describe('dashboard: failed and waiting emails', () => {
     ctx.applyLogsFilter();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(ctx.getPage(), 0, 'failed filter stays at page 0');
+  });
+
+  test('double-clicked Next and replaced Next revert to the page actually shown', async () => {
+    const logsEls = {
+      'lf-q': { value: '' },
+      'lf-status': { value: '' },
+      'lf-prio': { value: '' },
+      'btn-lf-reset': { style: {} },
+      'logs-body': { innerHTML: '' },
+      'pag-info': { textContent: '' },
+      'btn-prev': { disabled: false },
+      'btn-next': { disabled: false },
+    };
+    let handler;
+    const ctx = new Function(
+      'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
+      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
+      + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
+      + `${/^function nextLogs\(.*$/m.exec(js)[0]}\n`
+      + `return { fetchLogs, prevLogs, nextLogs, getPage: () => logsPage };`,
+    )(
+      { getElementById: (id) => logsEls[id] },
+      async (url) => handler(url),
+      (r) => r.error,
+      (list) => { logsEls['logs-body'].innerHTML = list.map((e) => e.id).join(','); },
+      () => {},
+      () => {},
+      () => {},
+      () => true,
+    );
+
+    // Start on page 0 rendered successfully
+    handler = async () => ({ emails: [{ id: 1 }], total: 80 });
+    await ctx.fetchLogs();
+    assert.equal(ctx.getPage(), 0);
+
+    // Double-click Next quickly: click 1 (0->1) replaced by click 2 (1->2), click 2 fails -> back to shown page 0
+    let finishFirst;
+    let calls = 0;
+    handler = () => (++calls === 1
+      ? new Promise((res) => { finishFirst = () => res({ emails: [{ id: 21 }], total: 80 }); })
+      : Promise.resolve({ error: 'No clear answer', _unconfirmed: true }));
+    ctx.nextLogs();
+    ctx.nextLogs();
+    await new Promise((r) => setTimeout(r, 10));
+    finishFirst();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'double-clicked Next reverts to shown page 0, not intermediate page 1');
+
+    // Reload without revertPage (e.g. after Send again) replaces a pending Next, then fails -> back to shown page 0
+    let finishNext;
+    calls = 0;
+    handler = () => (++calls === 1
+      ? new Promise((res) => { finishNext = () => res({ emails: [{ id: 21 }], total: 80 }); })
+      : Promise.resolve({ error: 'No clear answer', _unconfirmed: true }));
+    ctx.nextLogs();
+    await ctx.fetchLogs();
+    finishNext();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctx.getPage(), 0, 'failed reload replacing pending Next reverts to shown page 0');
   });
 });

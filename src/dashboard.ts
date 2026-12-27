@@ -3347,7 +3347,7 @@ let serverApiKey = '', serverApiSecret = '', serverSecurityMode = 'full';
 let serverBaseUrl = window.location.origin;
 let injectKeysInDocs = true;
 let activeDocsSubTab = 'sdks', activeLangTab = 'curl';
-let logsPage = 0, logsPerPage = 20, logsTotal = 0;
+let logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0;
 let activeLogEmailId = null;
 let logsFetchSeq = 0;
 let provsCache = [];
@@ -4522,7 +4522,7 @@ async function doTestProv(ev) {
 }
 
 // ── Logs ───────────────────────────────────────────────────
-async function fetchLogs(btn, revertPage) {
+async function fetchLogs(btn) {
   const seq = ++logsFetchSeq;
   if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
   const rawQ = document.getElementById('lf-q').value.trim();
@@ -4552,13 +4552,14 @@ async function fetchLogs(btn, revertPage) {
         return;
       }
       loadErrorToast('Error loading logs: ' + errText(r));
-      if (typeof revertPage === 'number') { logsPage = revertPage; syncLogsUrl(true); }
+      if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
       return;
     }
     const emails = r.emails;
     logsTotal = r.total || emails.length;
     currentLogsCache = emails;
     renderLogs(emails);
+    logsShownPage = logsPage;
     const start = emails.length ? offset + 1 : 0;
     const end = Math.min(offset + emails.length, logsTotal);
     document.getElementById('pag-info').textContent = emails.length ? 'Showing ' + start + '–' + end + ' of ' + logsTotal : 'No logs found';
@@ -4570,7 +4571,7 @@ async function fetchLogs(btn, revertPage) {
   } catch (e) {
     if (seq === logsFetchSeq) {
       loadErrorToast('Error loading logs: ' + e.message);
-      if (typeof revertPage === 'number') { logsPage = revertPage; syncLogsUrl(true); }
+      if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
     }
   } finally {
     if (btn) { btn.textContent = 'Filter'; btn.disabled = false; }
@@ -4650,6 +4651,7 @@ function renderLogs(emails) {
 function applyLogsFilter(btn) {
   if (!consumeMetaFilterInput()) return;
   logsPage = 0;
+  logsShownPage = 0;
   activeLogEmailId = null;
   syncLogsUrl(true);
   fetchLogs(btn);
@@ -4666,12 +4668,13 @@ function resetLogsFilter() {
   const resetBtn = document.getElementById('btn-lf-reset');
   if (resetBtn) resetBtn.style.display = 'none';
   logsPage = 0;
+  logsShownPage = 0;
   activeLogEmailId = null;
   syncLogsUrl(true);
   fetchLogs();
 }
-function prevLogs() { if (logsPage > 0) { const prev = logsPage; logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(null, prev); } }
-function nextLogs() { const prev = logsPage; logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(null, prev); }
+function prevLogs() { if (logsPage > 0) { logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); } }
+function nextLogs() { logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); }
 
 // ── Accordion Inspection Drawer ────────────────────────────
 const EMAIL_PREVIEW_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
@@ -6945,6 +6948,7 @@ function addMetaFilterFromInput() {
 function addMetaFilter(key, value) {
   if (!pushMetaFilter(key, value)) return false;
   logsPage = 0;
+  logsShownPage = 0;
   activeLogEmailId = null;
   if (document.getElementById('v-logs').classList.contains('active')) {
     syncLogsUrl(true);
@@ -7870,7 +7874,7 @@ function applyRoute(route, isInitial) {
       syncLogsUrl(true);
       return;
     }
-    if (filtersChanged) logsPage = 0;
+    if (filtersChanged) { logsPage = 0; logsShownPage = 0; }
   }
   switchView(route.viewId, false);
 }
