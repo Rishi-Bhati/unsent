@@ -3780,7 +3780,8 @@ async function doAuth() {
     fetchDash();
     fetchProviders();
     fetchKeys();
-    fetchApiKeys(null, true);
+    if (document.getElementById('v-int').classList.contains('active')) fetchIntegrations();
+    else fetchApiKeys(null, true);
     fetchLogs();
   } catch (e) {
     errEl.textContent = 'Connection error: ' + e.message;
@@ -7219,16 +7220,22 @@ async function fetchWebhooks(btn) {
     const r = await api('/api/webhooks');
     if (r._status === 404) { setWebhooksSupported(false); return; }
     setWebhooksSupported(true);
-    if (r.error) { toast('Error loading webhooks: ' + errText(r), false); return; }
+    if (r.error) { webhooksLoadFailed(errText(r)); return; }
     webhooksCache = r.webhooks || [];
     webhooksLoaded = true;
     renderWebhooks();
     renderInbound();
   } catch (e) {
-    toast('Error loading webhooks: ' + e.message, false);
+    webhooksLoadFailed(e.message);
   } finally {
     setBtnBusy(btn, false);
   }
+}
+
+function webhooksLoadFailed(message) {
+  toast('Error loading webhooks: ' + message, false);
+  if (webhooksLoaded) return;
+  document.getElementById('wh-body').innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the webhooks: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 function whScopeLabel(id) {
