@@ -463,7 +463,11 @@ export async function emailEventInserts(
 /** Put an event that does not end a mail (opened, bounced, ...) into the outbox. Returns the number of rows. */
 export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): Promise<number> {
   try {
-    const inserts = await emailEventInserts(env, input);
+    // Each step is repeated on its own: repeating both together could store the event under two IDs.
+    const inserts = await emailEventInserts(env, input).catch((err) => {
+      console.error('Reading the webhooks for an event failed, trying once more:', err);
+      return emailEventInserts(env, input);
+    });
     if (inserts.length > 0) {
       await env.DB.batch(inserts).catch((err) => {
         console.error('Storing an event for the webhooks failed, trying once more:', err);

@@ -71,13 +71,43 @@ test('a queue run looks through the waiting emails once, not again for each emai
   const { processQueue } = await load('queue.ts');
   const statements = [];
   const statement = { bind: () => statement, run: async () => ({ meta: { changes: 0 } }), all: async () => ({ results: [] }), first: async () => null };
-  const DB = { prepare: (sql) => { statements.push(sql); return statement; }, batch: async () => [] };
+  // Two emails that end at once, because their recipients can't be read.
+  const waiting = [1, 2].map((id) => ({ id, status: 'sending', to_json: 'not JSON', subject: 's', body: 'b', attempts: 0, failover_history: null, created_at: Date.now(), updated_at: Date.now() }));
+  const isPick = (sql) => /UPDATE emails\s+SET status = 'sending'/.test(sql);
+  const DB = {
+    prepare: (sql) => {
+      statements.push(sql);
+      return isPick(sql) ? { bind: () => ({ first: async () => waiting.shift() ?? null }) } : statement;
+    },
+    batch: async (list) => list.map(() => ({ meta: { changes: 1 }, results: [] })),
+  };
   await processQueue({ DB });
 
   const plans = statements.map((sql) => ({ sql, steps: plan(sql).map((r) => r.detail).join('\n') }));
   assert.equal(plans.filter((p) => p.steps.includes('idx_emails_next_try')).length, 1);
-  const pick = plans.filter((p) => /UPDATE emails\s+SET status = 'sending'/.test(p.sql));
-  assert.equal(pick.length, 1);
+  const pick = plans.filter((p) => isPick(p.sql));
+  assert.equal(pick.length, 3); // two emails, and one look that finds nothing
   assert.match(pick[0].steps, /SEARCH emails USING INTEGER PRIMARY KEY/);
-  assert.doesNotMatch(pick[0].steps, /idx_emails_(next_try|status)/);
+  assert.doesNotMatch(pick[0].steps, /SCAN emails|idx_emails_(next_try|status)/);
 });
+
+for (const failing of ['reading the webhooks', 'storing the event']) {
+  test(`an event is still stored for the webhooks if ${failing} fails once`, async () => {
+    const { emitEmailWebhook } = await load('webhooks.ts');
+    let failures = 1;
+    const mayFail = (step) => { if (step === failing && failures-- > 0) throw new Error('D1_ERROR: made up'); };
+    const stored = [];
+    const webhook = { id: 1, is_active: 1, api_key_id: null, events_json: '["email.opened"]' };
+    const DB = {
+      prepare: () => ({
+        all: async () => { mayFail('reading the webhooks'); return { results: [webhook] }; },
+        bind: (...values) => values,
+      }),
+      batch: async (list) => { mayFail('storing the event'); stored.push(...list); return []; },
+    };
+    const email = { id: 7, to_json: '["anna@example.com"]', subject: 's' };
+    const rows = await emitEmailWebhook({ DB }, { email, type: 'email.opened', status: 'sent', fromEmail: 'news@example.com', attempts: 1, provider: 'p' });
+    assert.equal(rows, 1);
+    assert.equal(stored.length, 1);
+  });
+}
