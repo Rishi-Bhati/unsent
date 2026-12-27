@@ -522,7 +522,10 @@ async function deliver(
         if (res.status === 409 && resBody.name === 'invalid_idempotent_request') {
           throw new DeliveryError('unknown', errorText, false);
         }
-        throw new DeliveryError(classifyHttpStatus(res.status), errorText);
+        const kind = classifyHttpStatus(res.status);
+        // Resend stores a refusal under the Idempotency-Key and gives it again, unless the API key itself was refused.
+        const apiKeyRefused = res.status === 401 || (res.status === 403 && resBody.name !== 'validation_error');
+        throw new DeliveryError(kind, errorText, kind !== 'permanent' || apiKeyRefused);
       }
 
       return { success: true, messageId: textOrNothing(resBody.id) };

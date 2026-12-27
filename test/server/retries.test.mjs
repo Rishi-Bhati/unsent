@@ -371,7 +371,8 @@ describe('retries', () => {
     });
 
     for (const [what, answer] of Object.entries({
-      'another 4xx': { status: 403 },
+      'refused API key': { status: 403 },
+      'another 4xx': { status: 422 },
       '409 invalid_idempotent_request': { status: 409, json: { name: 'invalid_idempotent_request', message: 'other body' } },
     })) {
       test(`Resend, unconfirmed, then ${what}: uncertain`, async () => {
@@ -869,6 +870,20 @@ describe('retries', () => {
         assert.equal(new Set(requests.map((r) => r.raw)).size, 1);
         assert.equal(acceptedBy(provider), 1);
         assert.equal(sent.provider_message_id, requests[0].id);
+      });
+
+      test('uncertain at Resend, which gives a stored refusal under the old key: a new key after the confirmation', async () => {
+        const provider = await addProvider('resend', [{ end: 'cut' }, { status: 422 }]);
+        const id = await send({ provider_id: provider.id });
+        await waitFor(id, 'waiting', waiting);
+        await age(id, 61 * MINUTES);
+        await runQueue();
+        const mail = await failed(id);
+        await assertRefused(await askAgain(id, { updated_at: mail.updated_at }), 409, 'delivery_uncertain');
+        assert.equal((await askAgain(id, { updated_at: mail.updated_at, confirm_uncertain: true })).status, 202);
+        await isSent(id);
+        assert.deepEqual(requestsOf(provider).map((r) => r.headers['idempotency-key'].split('-').at(-1)), ['1', '1', '2']);
+        assert.equal(acceptedBy(provider), 1);
       });
 
       for (const [what, change] of Object.entries({

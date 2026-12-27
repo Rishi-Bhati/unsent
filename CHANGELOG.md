@@ -53,7 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Longer retries**: an email that providers refuse for now (rate limit, server error, no connection, daily limit) is tried up to 10 times in about 23 hours. A waiting email is `queued`, and email objects have the time of the next try in `next_try_at`. An email that every provider refuses for good still fails after three tries.
-- **Send again**: a finally failed email can be put back into the queue from the dashboard logs or with `POST /api/emails/{id}/send-again`. If it may already have been delivered, Unsent asks for confirmation first (`409 delivery_uncertain`).
+- **Send again**: a finally failed email can be put back into the queue from the dashboard logs or with `POST /api/emails/{id}/send-again`. If it may already have been delivered, Unsent asks for confirmation first (`409 delivery_uncertain`). Resend then gets the old `Idempotency-Key` again, or a new one if it has stored a refusal under the old one.
 - **`delivery_uncertain`** on email objects and in `email.failed`: `true` if the provider may have accepted the failed email.
 - **`expires_in_seconds`** on `POST /api/send` (60 to 86400): no new try starts after this time, and the email fails with "Time limit reached". Email objects have `expires_at`. Needs migration `0013_expires_at.sql`.
 - **U1 (`reply_to` and allowlisted `headers`)**: `POST /api/send` accepts optional `reply_to` (single bare address) and allowlisted `headers` (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, matched case-insensitively and sent with canonical casing), delivered across all providers and returned on email objects (`400 invalid_reply_to`, `invalid_headers`, `header_not_allowed`, `invalid_header_value`).

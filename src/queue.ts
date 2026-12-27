@@ -427,12 +427,9 @@ async function repeatAtResend(
     if (!(err instanceof DeliveryError)) throw err;
     console.error(`No confirmation from "${provider.name}" for email ${email.id}:`, err.message);
     open.error = clipError(err.message);
+    if (!err.repeatable) open.repeatable = false;
     // A refusal now does not say what became of the first request.
-    if (err.kind === 'permanent') return stop('It could not be confirmed');
-    if (!err.repeatable) {
-      open.repeatable = false;
-      return stop('It could not be confirmed');
-    }
+    if (err.kind === 'permanent' || !err.repeatable) return stop('It could not be confirmed');
     return waitForConfirmation(run, email, history);
   }
 }

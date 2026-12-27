@@ -366,7 +366,7 @@ A `500` from a provider counts as refused, so an email that was accepted in spit
 
 After no clear answer:
 
-- **Resend** is asked again with the same `Idempotency-Key` and the same content, which Resend does not send twice. The email stays `sending` for up to 23 hours until Resend confirms or refuses it.
+- **Resend** is asked again with the same `Idempotency-Key` and the same content, which Resend does not send twice. The email stays `sending` for up to 23 hours until Resend confirms or refuses it. A refusal at this point does not show whether the first request was accepted, so the email then ends as uncertain.
 - **SMTP, SendGrid, Mailgun and Postmark** offer no such protection, so the email ends as `failed` with `"delivery_uncertain": true`. The error says what happened. Check at the provider whether the email went out before you send it again.
 
 While an email waits, its status is `queued` (or `sending` while Resend is asked), and `next_try_at` has the time of the next try. `GET /api/emails`, `GET /api/emails/{id}` and the `email.failed` webhook carry `delivery_uncertain`.
@@ -380,6 +380,8 @@ A finally failed email can be put back into the queue with **Send again** in the
 ```
 
 `updated_at` is the value from the email you looked at, so a repeated request does not send twice. The answer is `202`, and the tries start again from the beginning. If the email fails again, `email.failed` is sent again with a new event ID. A managed API key can send only its own emails again.
+
+If the email is uncertain at Resend, it goes to Resend under its old `Idempotency-Key` for up to 23 hours, so it does not arrive twice. After a refusal that Resend has stored under that key, Resend would only repeat the refusal, so a confirmed "Send again" uses a new key.
 
 | `409` code | Meaning |
 |---|---|
