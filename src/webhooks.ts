@@ -13,6 +13,7 @@ import {
   encryptCredentials,
   hmacSha256Hex,
 } from './crypto';
+import { httpBudget, type RunBudget } from './retry';
 import { isDisallowedHost } from './providers';
 import { ROOT_KEY_ID } from './apiKeys';
 import { receivedMailEnabled } from './inboundMail';
@@ -524,13 +525,14 @@ async function failWaitingNotices(db: D1Database, now: number): Promise<void> {
  * Safe to invoke concurrently from `ctx.waitUntil` and `scheduled`: each row is
  * leased atomically before sending.
  */
-export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promise<number> {
+export async function dispatchDueWebhookDeliveries(env: Env, budget: RunBudget = httpBudget()): Promise<number> {
+  if (budget.webhookCalls <= 0) return 0;
   const now = Date.now();
   const withNotices = receivedMailEnabled(env);
   if (!withNotices) await failWaitingNotices(env.DB, now);
   let due: DueDeliveryRow[];
   try {
-    due = await findDueDeliveries(env.DB, now, limit, withNotices);
+    due = await findDueDeliveries(env.DB, now, budget.webhookCalls, withNotices);
   } catch (err) {
     console.error('Failed to scan due webhook deliveries:', err);
     return 0;
@@ -538,6 +540,9 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
 
   let processed = 0;
   for (const row of due) {
+    // Taken before the first await, because another dispatcher may share this budget.
+    if (budget.webhookCalls <= 0) break;
+    budget.webhookCalls--;
     const leaseNow = Date.now();
     const leaseUntil = leaseNow + DELIVERY_LEASE_MS;
     const claimed = await env.DB.prepare(`
@@ -545,7 +550,10 @@ export async function dispatchDueWebhookDeliveries(env: Env, limit = 20): Promis
       SET next_attempt_at = ?1, updated_at = ?2
       WHERE id = ?3 AND status = 'pending' AND next_attempt_at = ?4
     `).bind(leaseUntil, leaseNow, row.id, row.next_attempt_at).run();
-    if (!claimed.meta?.changes) continue;
+    if (!claimed.meta?.changes) {
+      budget.webhookCalls++;
+      continue;
+    }
 
     processed++;
 

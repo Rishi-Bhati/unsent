@@ -9,13 +9,16 @@ import {
   clipError,
   decideCutOff,
   finalAttempts,
+  gapAfter,
   gapSql,
+  httpBudget,
   nextResendKey,
   openEntry,
   readHistory,
   uncertainText,
   writeHistory,
   type HistoryEntry,
+  type RunBudget,
 } from './retry';
 import { credentialKeys, sha256Hex } from './crypto';
 import { assertDeliverableMessage, safeDisplayName } from './validation';
@@ -100,7 +103,7 @@ export interface EmailRow {
 /** What one invocation of the queue shares between its mails. */
 interface QueueRun {
   env: Env;
-  startedAt: number;
+  budget: RunBudget;
   webhooksEnqueued: number;
   /** The open SMTP connection and whose it is: a provider ID or ENV_SMTP. */
   smtp: { mailer: WorkerMailer; owner: string } | null;
@@ -117,7 +120,6 @@ interface Route {
 
 const ENV_SMTP = '__env__';
 const MAX_PER_BATCH = 25;
-const RUN_TIME_LIMIT_MS = 20_000;
 const CUT_OFF_AFTER_MS = 5 * 60_000;
 
 /** What the end of a mail needs. Bodies and attachments of many mails at once would not fit into memory. */
@@ -127,14 +129,19 @@ const WITHOUT_CONTENT = `id, to_json, subject, status, attempts, error, from_ema
 /** Matches mails that wait for Resend's confirmation (see WAITING_PREFIX). */
 const IS_WAITING_SQL = `COALESCE(error, '') LIKE '${WAITING_PREFIX}%'`;
 
-export async function processQueue(env: Env): Promise<void> {
-  const run: QueueRun = { env, startedAt: Date.now(), webhooksEnqueued: 0, smtp: null };
+export async function processQueue(env: Env, budget: RunBudget = httpBudget()): Promise<void> {
+  const run: QueueRun = { env, budget, webhooksEnqueued: 0, smtp: null };
   try {
     await settleCutOffMails(run).catch((err) => console.error('Failed to settle interrupted mails:', err));
     if (!(await mayStart(env))) return;
 
     const throttleDelay = parseInt(env.SMTP_THROTTLE_DELAY_MS || '250', 10);
     for (let count = 0; count < MAX_PER_BATCH; count++) {
+      // Cloudflare ends long invocations: leave the rest to the next one.
+      if (budget.providerTries <= 0 || Date.now() > budget.mailsUntil) {
+        console.log('Queue run reached its limits; the next one goes on.');
+        break;
+      }
       const email = await pickEmail(env);
       if (!email) {
         console.log('Queue empty or all eligible emails processed.');
@@ -142,13 +149,7 @@ export async function processQueue(env: Env): Promise<void> {
       }
       console.log(`Processing email ID: ${email.id}`);
       // An unexpected error ends the run. The mail stays `sending`; settleCutOffMails() decides about it later.
-      await processEmail(run, email);
-
-      // Cloudflare ends long invocations: leave the rest to the next one.
-      if (Date.now() - run.startedAt > RUN_TIME_LIMIT_MS) {
-        console.log('Queue run reached its time limit; the next one goes on.');
-        break;
-      }
+      if (await processEmail(run, email, count === 0) === 'given back') break;
       if (throttleDelay > 0) await pause(Math.min(throttleDelay, 500));
     }
   } catch (err) {
@@ -156,7 +157,7 @@ export async function processQueue(env: Env): Promise<void> {
   } finally {
     await closeMailer(run.smtp?.mailer ?? null);
     if (run.webhooksEnqueued > 0) {
-      await dispatchDueWebhookDeliveries(env).catch((err) => {
+      await dispatchDueWebhookDeliveries(env, budget).catch((err) => {
         console.error('Webhook dispatch failed:', err);
       });
     }
@@ -261,9 +262,12 @@ async function pickEmail(env: Env): Promise<EmailRow | null> {
   `).bind(now, JSON.stringify(note)).first<EmailRow>();
 }
 
-/** One try of a picked mail: its providers in turn until one takes it, or a repeat at Resend. */
-async function processEmail(run: QueueRun, email: EmailRow): Promise<void> {
-  const { env } = run;
+/**
+ * One try of a picked mail: its providers in turn until one takes it, or a repeat at Resend.
+ * `given back`: this run has too little time or too few tries left, so the next one takes the mail.
+ */
+async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): Promise<void | 'given back'> {
+  const { env, budget } = run;
   const history = readHistory(email.failover_history);
   const open = openEntry(history);
 
@@ -283,7 +287,12 @@ async function processEmail(run: QueueRun, email: EmailRow): Promise<void> {
   const tries: HistoryEntry[] = refusal ? [refusal] : [];
   if (refusal && atOnce) return failForGood(run, email, [...history, refusal], refusal.error, false);
 
+  // Rather a whole try later than half a try now. The first mail always goes, or it might never.
+  if (!isFirst && routes.length > budget.providerTries) return giveBack(run, email, history);
+
   for (const route of routes) {
+    if (Date.now() > budget.triesUntil) return giveBack(run, email, [...history, ...tries]);
+    if (budget.providerTries <= 0) break;
     const { provider } = route;
     const entry: HistoryEntry = {
       provider: route.name,
@@ -327,6 +336,7 @@ async function processEmail(run: QueueRun, email: EmailRow): Promise<void> {
       return;
     }
 
+    budget.providerTries--;
     try {
       console.log(`Attempting send for email ${email.id} via "${route.name}" (${route.type})...`);
       const result = await sendVia(run, route, email, message, entry.key);
@@ -378,6 +388,7 @@ async function repeatAtResend(
     fromEmail: open.from_email || '',
     fromName: open.from_name || '',
   };
+  run.budget.providerTries--;
   try {
     const result = await sendVia(run, route, email, message, open.key);
     return await markSent(run, email, history.slice(0, -1), route, result.messageId || null);
@@ -663,6 +674,18 @@ async function failTry(
   await changed(run.env.DB.prepare(
     `UPDATE emails SET status = ?3, error = ?4, failover_history = ?5, attempts = ?6, updated_at = ?7 WHERE ${STILL_OURS}`
   ).bind(email.id, email.updated_at, waitingStatus, error, writeHistory(history), attempts, Date.now()));
+}
+
+/** Put a mail back that is still due. This does not count as a try. */
+async function giveBack(run: QueueRun, email: EmailRow, history: HistoryEntry[]): Promise<'given back'> {
+  const last = history.at(-1);
+  await changed(run.env.DB.prepare(
+    `UPDATE emails SET status = 'queued', error = ?3, failover_history = ?4, updated_at = ?5 WHERE ${STILL_OURS}`
+  ).bind(
+    email.id, email.updated_at, last ? `[${last.provider}]: ${last.error}` : null, writeHistory(history),
+    Date.now() - gapAfter(email.attempts || 0)
+  ));
+  return 'given back';
 }
 
 /** The end of a mail that was not sent, or perhaps was (`uncertain`). */

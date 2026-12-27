@@ -250,6 +250,9 @@ describe('retries', () => {
   });
 
   describe('never twice', () => {
+    // Mails still waiting from the tests above are older, so a queue run would send them first and reach its time limit.
+    before(() => localD1("UPDATE emails SET status = 'failed', attempts = 3 WHERE status != 'sent'"));
+
     let webhookId;
 
     before(async () => {
@@ -555,6 +558,69 @@ describe('retries', () => {
         assert.equal(acceptedBy(provider), 1);
       });
     }
+
+    describe('limits per run', () => {
+      /** `count` providers for one address, all with the same key at the fake. */
+      async function manyProviders(count, answers) {
+        const provider = await addProvider('postmark', answers, { routing_policy: 'priority' });
+        const columns = (await localD1("SELECT name FROM pragma_table_info('providers')")).map((c) => c.name).filter((c) => c !== 'id');
+        await localD1(`INSERT INTO providers (id, ${columns}) WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+          SELECT p.id || '-' || i, ${columns.map((c) => `p.${c}`)} FROM providers p, n WHERE p.id = '${provider.id}'`);
+        return provider;
+      }
+      const remove = (provider) => localD1(`DELETE FROM providers WHERE id LIKE '${provider.id}%'`);
+      const refusals = (n) => Array(n).fill({ status: 500 });
+
+      test('a mail with more than 25 providers stops at 25 tries and waits', async () => {
+        const provider = await manyProviders(28, refusals(28));
+        const email = await waitFor(await send({ from: provider.from_email }), 'tried', tried);
+        assert.equal(requestsOf(provider).length, 25);
+        assert.equal(email.attempts, 1);
+        await remove(provider);
+      });
+
+      test('a mail that may need more tries than are left waits for the next run', async () => {
+        const provider = await manyProviders(15, refusals(15));
+        const [first, second] = await localD1(`INSERT INTO emails (to_json, subject, body, from_email, status, attempts, created_at, updated_at)
+          SELECT '["someone@example.com"]', 'Budget', 'Hello', '${provider.from_email}', 'queued', 0, column1, 1 FROM (VALUES (1), (2)) RETURNING id`);
+        await runQueue();
+        await waitFor(first.id, 'tried', tried);
+        await pause(1000);
+        const email = await getEmail(second.id);
+        assert.equal(requestsOf(provider).length, 15);
+        assert.deepEqual([email.status, email.attempts], ['queued', 0]);
+        await runQueue();
+        await waitFor(second.id, 'sent', (e) => e.status === 'sent');
+        await remove(provider);
+      });
+
+      test('a run started by a request tries no other provider after 12 seconds', async () => {
+        const provider = await manyProviders(2, [{ status: 500, delay_ms: 12_500 }]);
+        const id = await send({ from: provider.from_email });
+        const email = await waitFor(id, 'given back', (e) => e.status !== 'sending' && historyOf(e).length > 0);
+        assert.equal(requestsOf(provider).length, 1);
+        assert.deepEqual([email.status, email.attempts], ['queued', 0]);
+        await runQueue();
+        await waitFor(id, 'sent', (e) => e.status === 'sent');
+        assert.equal(acceptedBy(provider), 1);
+        await remove(provider);
+      });
+
+      test('one run makes at most 20 webhook calls, also with a queue run beside it', async () => {
+        const provider = await addProvider('postmark');
+        const id = await leftBehind(provider, []);
+        await localD1(`UPDATE emails SET status = 'queued', to_json = '[broken' WHERE id = ${id}`);
+        await localD1(`INSERT INTO webhook_deliveries (webhook_id, event_id, event_type, payload_json, status, attempts, next_attempt_at, created_at, updated_at)
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 45)
+          SELECT '${webhookId}', 'evt_budget_' || i, 'email.failed', '{}', 'pending', 0, 1, 1, 1 FROM n`);
+        const called = async () => (await localD1("SELECT COUNT(*) AS n FROM webhook_deliveries WHERE event_id LIKE 'evt_budget_%' AND next_attempt_at > 1"))[0].n;
+        await runQueue();
+        await waitFor(id, 'failed', (e) => e.status === 'failed');
+        for (let last = -1, now = 0; last !== now; now = await called()) { last = now; await pause(1500); }
+        assert.equal(await called(), 20);
+        await localD1("DELETE FROM webhook_deliveries WHERE event_id LIKE 'evt_budget_%'");
+      });
+    });
 
     describe('every final failure has at least 3 attempts and one event', () => {
       test('refused', async () => {

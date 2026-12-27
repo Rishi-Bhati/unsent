@@ -196,3 +196,29 @@ export function decideCutOff(historyJson: string | null | undefined, updatedAt: 
     entry: { ...open, error, outcome: 'unknown' },
   };
 }
+
+/**
+ * What one invocation may still do. Cloudflare allows 50 outgoing requests per invocation on the free
+ * plan, so everything that runs in one invocation shares one budget.
+ */
+export interface RunBudget {
+  providerTries: number;
+  webhookCalls: number;
+  /** No further mail is started after this time. */
+  mailsUntil: number;
+  /** No provider is tried after this time, not even as the next one for a mail already begun. */
+  triesUntil: number;
+}
+
+const PROVIDER_TRIES_PER_RUN = 25;
+const WEBHOOK_CALLS_PER_RUN = 20;
+
+/** For work after an HTTP answer, which Cloudflare stops after 30 seconds. */
+export function httpBudget(now = Date.now()): RunBudget {
+  const until = now + 12_000;
+  return { providerTries: PROVIDER_TRIES_PER_RUN, webhookCalls: WEBHOOK_CALLS_PER_RUN, mailsUntil: until, triesUntil: until };
+}
+
+export function cronBudget(now = Date.now()): RunBudget {
+  return { providerTries: PROVIDER_TRIES_PER_RUN, webhookCalls: WEBHOOK_CALLS_PER_RUN, mailsUntil: now + 20_000, triesUntil: Infinity };
+}

@@ -1,5 +1,5 @@
 import { type Env, processQueue } from './queue';
-import { isUncertain, publicHistory } from './retry';
+import { cronBudget, isUncertain, publicHistory } from './retry';
 import { renderDashboard } from './dashboard';
 import {
   verifyRequest,
@@ -1611,8 +1611,9 @@ const handlers = {
   // 8. Cron trigger entrypoint
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     console.log('Cron trigger activated. Running queue processor...');
-    ctx.waitUntil(processQueue(env));
-    ctx.waitUntil(dispatchDueWebhookDeliveries(env).catch(err => {
+    const budget = cronBudget();
+    ctx.waitUntil(processQueue(env, budget));
+    ctx.waitUntil(dispatchDueWebhookDeliveries(env, budget).catch(err => {
       console.error('Scheduled webhook dispatch failed:', err);
     }));
     ctx.waitUntil(deleteOldReceivedMailNotices(env).catch(err => {
