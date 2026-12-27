@@ -1,4 +1,5 @@
-import { WorkerMailer } from './mailer';
+import { closeMailer, sendOverSmtp, type WorkerMailer } from './mailer';
+import { DeliveryError, type FailureKind } from './retry';
 import { credentialKeys } from './crypto';
 import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
@@ -156,7 +157,7 @@ export async function processQueue(env: Env): Promise<void> {
 
   console.log(`Starting queue processor. Active: ${activeCount}, Allowed: ${allowedWorkers}, Queued: ${queuedCount}`);
 
-  let sharedSmtpMailer: any = null;
+  let sharedSmtpMailer: WorkerMailer | null = null;
   let sharedSmtpMailerKey: string | null = null;
   let processedCount = 0;
   const MAX_PER_BATCH = 25;
@@ -240,11 +241,24 @@ export async function processQueue(env: Env): Promise<void> {
 
       // 5. Determine candidate providers
       let candidateProviders: ProviderRecord[] = [];
-      const activeProviders = await getActiveProviders(env.DB).catch(() => []);
+      let activeProviders: ProviderRecord[] = [];
+      let explicitProvider: ProviderRecord | null = null;
+      let providersUnreadable = false;
+      try {
+        if (emailRow.provider_id) {
+          explicitProvider = await getProviderById(env.DB, emailRow.provider_id);
+        } else {
+          activeProviders = await getActiveProviders(env.DB);
+        }
+      } catch (err) {
+        console.error('Failed to read providers:', err);
+        providersUnreadable = true;
+      }
 
-      if (emailRow.provider_id) {
+      if (providersUnreadable) {
+        // Not the same as "no provider": the mail waits for its next try.
+      } else if (emailRow.provider_id) {
         // Explicit provider ID was requested (direct targeting)
-        const explicitProvider = await getProviderById(env.DB, emailRow.provider_id);
         if (explicitProvider && explicitProvider.is_active === 1) {
           candidateProviders = [explicitProvider];
         } else {
@@ -299,11 +313,21 @@ export async function processQueue(env: Env): Promise<void> {
       let usedFromEmail = emailRow.from_email || '';
       let usedFromName = emailRow.from_name || '';
 
-      let failoverHistory: Array<{ provider: string; type: string; error: string; timestamp: number }> = [];
+      let failoverHistory: Array<{ provider: string; type: string; error: string; timestamp: number; outcome?: FailureKind }> = [];
       if (emailRow.failover_history) {
         try {
           failoverHistory = JSON.parse(emailRow.failover_history);
         } catch (_) {}
+      }
+
+      if (providersUnreadable) {
+        failoverHistory.push({
+          provider: 'None',
+          type: 'none',
+          error: 'The providers could not be read from the database.',
+          timestamp: Date.now(),
+          outcome: 'temporary',
+        });
       }
 
       // Check if we have D1-configured providers
@@ -319,6 +343,7 @@ export async function processQueue(env: Env): Promise<void> {
               type: provider.type,
               error: `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)`,
               timestamp: Date.now(),
+              outcome: 'temporary',
             });
             continue;
           }
@@ -328,7 +353,7 @@ export async function processQueue(env: Env): Promise<void> {
 
             const mailerToPass = (provider.type === 'smtp' && sharedSmtpMailerKey === provider.id) ? sharedSmtpMailer : null;
             if (provider.type === 'smtp' && sharedSmtpMailer && sharedSmtpMailerKey !== provider.id) {
-              try { await sharedSmtpMailer.close(); } catch (_) {}
+              await closeMailer(sharedSmtpMailer);
               sharedSmtpMailer = null;
               sharedSmtpMailerKey = null;
             }
@@ -361,11 +386,11 @@ export async function processQueue(env: Env): Promise<void> {
               type: provider.type,
               error: errText,
               timestamp: Date.now(),
+              outcome: sendErr instanceof DeliveryError ? sendErr.kind : 'unknown',
             });
 
-            // If SMTP failure, reset shared connection
-            if (provider.type === 'smtp' && sharedSmtpMailer) {
-              try { await sharedSmtpMailer.close(); } catch (_) {}
+            // A failed send closes the connection.
+            if (provider.type === 'smtp') {
               sharedSmtpMailer = null;
               sharedSmtpMailerKey = null;
             }
@@ -378,12 +403,15 @@ export async function processQueue(env: Env): Promise<void> {
       // circuit, or a sender address other than SMTP_FROM_EMAIL.
       const envSenderMatches = !emailRow.from_email
         || (!!env.SMTP_FROM_EMAIL && emailRow.from_email.toLowerCase() === env.SMTP_FROM_EMAIL.toLowerCase());
-      if (!sendSuccess && !emailRow.provider_id && emailRow.from_email && !envSenderMatches && candidateProviders.length === 0) {
+      if (providersUnreadable) {
+        // Decided above.
+      } else if (!sendSuccess && !emailRow.provider_id && emailRow.from_email && !envSenderMatches && candidateProviders.length === 0) {
         failoverHistory.push({
           provider: 'None',
           type: 'none',
           error: `No active provider is configured to send as "${emailRow.from_email}" (providers with routing_policy "direct_only" must be targeted with provider_id).`,
           timestamp: Date.now(),
+          outcome: 'permanent',
         });
       } else if (!sendSuccess && !emailRow.provider_id && envSenderMatches && env.SMTP_HOST && env.SMTP_USERNAME && env.SMTP_PASSWORD) {
         try {
@@ -402,22 +430,9 @@ export async function processQueue(env: Env): Promise<void> {
           } else if (!ALLOWED_SMTP_PORTS.includes(envSmtpPort)) {
             throw new Error(`SSRF protection: SMTP_PORT ${envSmtpPort} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
           }
-          if (!sharedSmtpMailer || sharedSmtpMailerKey !== '__env__') {
-            if (sharedSmtpMailer) { try { await sharedSmtpMailer.close(); } catch (_) {} }
-            sharedSmtpMailer = await WorkerMailer.connect({
-              host: env.SMTP_HOST,
-              port: envSmtpPort,
-              secure: env.SMTP_SECURE === 'true',
-              startTls: env.SMTP_STARTTLS !== 'false',
-              credentials: {
-                username: env.SMTP_USERNAME,
-                password: env.SMTP_PASSWORD,
-              },
-              authType: (env.SMTP_AUTH_TYPE as any) || 'plain',
-              socketTimeoutMs: 15000,
-              responseTimeoutMs: 15000,
-            });
-            sharedSmtpMailerKey = '__env__';
+          if (sharedSmtpMailer && sharedSmtpMailerKey !== '__env__') {
+            await closeMailer(sharedSmtpMailer);
+            sharedSmtpMailer = null;
           }
 
           const fallbackFromEmail = emailRow.from_email || env.SMTP_FROM_EMAIL || env.SMTP_USERNAME;
@@ -427,7 +442,19 @@ export async function processQueue(env: Env): Promise<void> {
           const htmlBody: string | undefined = isHtml ? emailRow.body : undefined;
           const textBody: string | undefined = emailRow.text_body || (!isHtml ? emailRow.body : undefined);
 
-          await sharedSmtpMailer.send({
+          sharedSmtpMailer = await sendOverSmtp({
+            host: env.SMTP_HOST,
+            port: envSmtpPort,
+            secure: env.SMTP_SECURE === 'true',
+            startTls: env.SMTP_STARTTLS !== 'false',
+            credentials: {
+              username: env.SMTP_USERNAME,
+              password: env.SMTP_PASSWORD,
+            },
+            authType: (env.SMTP_AUTH_TYPE as any) || 'plain',
+            socketTimeoutMs: 15000,
+            responseTimeoutMs: 15000,
+          }, {
             from: { name: fallbackFromName, email: fallbackFromEmail },
             to,
             cc,
@@ -440,7 +467,8 @@ export async function processQueue(env: Env): Promise<void> {
             attachments: emailMessage.attachments
               ? emailMessage.attachments.map(a => ({ filename: a.filename, content: a.content, mimeType: a.mimeType }))
               : undefined,
-          });
+          }, sharedSmtpMailer);
+          sharedSmtpMailerKey = '__env__';
 
           sendSuccess = true;
           usedProviderName = 'Default Env SMTP';
@@ -454,11 +482,11 @@ export async function processQueue(env: Env): Promise<void> {
             type: 'smtp',
             error: errText,
             timestamp: Date.now(),
+            // Without a DeliveryError the settings above were refused: nothing was sent.
+            outcome: envErr instanceof DeliveryError ? envErr.kind : 'permanent',
           });
-          if (sharedSmtpMailer) {
-            try { await sharedSmtpMailer.close(); } catch (_) {}
-            sharedSmtpMailer = null;
-          }
+          sharedSmtpMailer = null;
+          sharedSmtpMailerKey = null;
         }
       } else if (!sendSuccess && candidateProviders.length === 0) {
         failoverHistory.push({
@@ -466,6 +494,7 @@ export async function processQueue(env: Env): Promise<void> {
           type: 'none',
           error: 'No email providers configured in D1 database or environment variables.',
           timestamp: Date.now(),
+          outcome: 'permanent',
         });
       }
 
@@ -554,14 +583,7 @@ export async function processQueue(env: Env): Promise<void> {
     }
   } finally {
     // 10. Clean SMTP connection
-    if (sharedSmtpMailer) {
-      try {
-        console.log('Closing shared SMTP connection.');
-        await sharedSmtpMailer.close();
-      } catch (closeErr) {
-        console.error('Error closing SMTP connection:', closeErr);
-      }
-    }
+    await closeMailer(sharedSmtpMailer);
     if (webhooksEnqueued > 0) {
       await dispatchDueWebhookDeliveries(env).catch(err => {
         console.error('Webhook dispatch failed:', err);

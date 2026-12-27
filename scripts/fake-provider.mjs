@@ -5,12 +5,23 @@
 // Controllable failure / latency:
 //   - Credential value (api_key or server_token) === 'fail' (or starts with 'fail:') -> HTTP 500
 //   - Credential value 'delay:<ms>' (e.g. 'delay:250') -> sleeps <ms> ms before responding
-//   - POST /_control with JSON { delay_ms?, fail?, fail_next?, reset? } -> dynamic test control
+//   - POST /_control with JSON { delay_ms?, fail?, fail_next?, answers?, reset? } -> dynamic test control
+//     answers: { "<credential>": [answer, ...] }: one answer per request with that credential, then normal again.
+//     answer: { status?, json?, delay_ms?, accept?, end?, remember? }
+//       accept: true = the mail counts as accepted whatever the answer says (default: only for 2xx)
+//       end: 'cut' closes the connection instead of answering, 'cut-body' breaks off inside the answer's body
+//       remember: false = this answer is not stored under the Idempotency-Key
+//
+// Like Resend, the fake keeps the answer given under an Idempotency-Key (errors too): the same key gives the
+// same answer again without a second acceptance, another body gives 409 invalid_idempotent_request, and a
+// request that is still running gives 409 concurrent_idempotent_requests.
+//
+// Each recorded request has `accepted` (this request made the provider take the mail) and `status`.
 //
 // usage: node scripts/fake-provider.mjs <outfile> [port=3525]
 import http from 'node:http';
 import { appendFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const outFile = process.argv[2];
 const port = Number(process.argv[3] || 3525);
@@ -19,7 +30,9 @@ let control = {
   delay_ms: 0,
   fail: false,
   fail_next: 0,
+  answers: {},
 };
+const resendKeys = new Map(); // "<credential> <key>" -> { bodyHash, running, status, json }
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -121,7 +134,7 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(buf.toString('utf8') || '{}'); } catch {}
       if (body.reset) {
-        control = { delay_ms: 0, fail: false, fail_next: 0 };
+        control = { delay_ms: 0, fail: false, fail_next: 0, answers: {} };
       } else {
         if (typeof body.delay_ms === 'number' && Number.isFinite(body.delay_ms) && body.delay_ms >= 0) {
           control.delay_ms = body.delay_ms;
@@ -131,6 +144,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (typeof body.fail_next === 'number' && Number.isInteger(body.fail_next) && body.fail_next >= 0) {
           control.fail_next = body.fail_next;
+        }
+        if (body.answers && typeof body.answers === 'object') {
+          Object.assign(control.answers, structuredClone(body.answers));
         }
       }
       return sendJson(res, 200, { ok: true, control });
@@ -167,54 +183,94 @@ const server = http.createServer(async (req, res) => {
       delayMs = Math.max(delayMs, queryDelay);
     }
 
+    const record = (accepted, status, extra = {}) => {
+      if (!outFile) return;
+      appendFileSync(outFile, JSON.stringify({
+        provider: match.provider,
+        method: req.method,
+        path: pathname,
+        headers: req.headers,
+        ...(jsonBody !== undefined ? { json: jsonBody, raw: buf.toString('utf8') } : {}),
+        ...(formBody !== undefined ? { form: formBody } : {}),
+        accepted,
+        status,
+        ...extra,
+        received_at: Date.now(),
+      }) + '\n');
+    };
+
+    // Resend: look the key up before anything else.
+    const key = match.provider === 'resend' ? req.headers['idempotency-key'] : undefined;
+    const memoryKey = key ? `${cred} ${key}` : null;
+    const bodyHash = createHash('sha256').update(buf).digest('hex');
+    const known = memoryKey ? resendKeys.get(memoryKey) : undefined;
+    if (known) {
+      const refuse = known.bodyHash !== bodyHash ? 'invalid_idempotent_request'
+        : known.running ? 'concurrent_idempotent_requests' : null;
+      if (refuse) {
+        record(false, 409, { refused: refuse });
+        return sendJson(res, 409, { statusCode: 409, name: refuse, message: `Simulated ${refuse}` });
+      }
+    }
+
+    const answer = control.answers[cred]?.shift();
+    if (known && !answer) {
+      record(false, known.status, { replayed: true });
+      return sendJson(res, known.status, known.json);
+    }
+    if (memoryKey && !known) resendKeys.set(memoryKey, { bodyHash, running: true });
+
+    if (typeof answer?.delay_ms === 'number') delayMs = answer.delay_ms;
     if (delayMs > 0) {
       await new Promise((r) => setTimeout(r, delayMs));
     }
 
-    const record = {
-      provider: match.provider,
-      method: req.method,
-      path: pathname,
-      headers: req.headers,
-      ...(jsonBody !== undefined ? { json: jsonBody } : {}),
-      ...(formBody !== undefined ? { form: formBody } : {}),
-      received_at: Date.now(),
-    };
-    if (outFile) {
-      appendFileSync(outFile, JSON.stringify(record) + '\n');
-    }
-
     let shouldFail = cred === 'fail' || cred.startsWith('fail:') || control.fail;
-    if (!shouldFail && control.fail_next > 0) {
+    if (!shouldFail && !answer && control.fail_next > 0) {
       control.fail_next--;
       shouldFail = true;
     }
 
-    if (shouldFail) {
-      if (match.provider === 'postmark') {
-        return sendJson(res, 500, { ErrorCode: 500, Message: 'Simulated Postmark failure' });
-      }
-      if (match.provider === 'sendgrid') {
-        return sendJson(res, 500, { errors: [{ message: 'Simulated SendGrid failure' }] });
-      }
-      return sendJson(res, 500, { message: `Simulated ${match.provider} failure` });
-    }
-
     const idHex = randomBytes(8).toString('hex');
-    if (match.provider === 'resend') {
-      return sendJson(res, 200, { id: `re_${idHex}` });
+    const failure = {
+      postmark: { ErrorCode: 500, Message: 'Simulated Postmark failure' },
+      sendgrid: { errors: [{ message: 'Simulated SendGrid failure' }] },
+    }[match.provider] || { message: `Simulated ${match.provider} failure` };
+    const success = {
+      resend: { id: `re_${idHex}` },
+      postmark: { MessageID: `pm_${idHex}`, ErrorCode: 0, Message: 'OK' },
+      mailgun: { id: `<mg_${idHex}@${match.domain}>`, message: 'Queued. Thank you.' },
+      sendgrid: null,
+    }[match.provider];
+    const okStatus = match.provider === 'sendgrid' ? 202 : 200;
+
+    const status = answer?.status ?? (shouldFail ? 500 : okStatus);
+    const ok = status >= 200 && status < 300;
+    const accepted = !known && (answer?.accept ?? ok);
+    const json = answer?.json ?? (ok ? success : failure);
+    if (memoryKey && !known) {
+      if (accepted) resendKeys.set(memoryKey, { bodyHash, running: false, status: okStatus, json: success });
+      else if (answer?.end || answer?.remember === false) resendKeys.delete(memoryKey);
+      else resendKeys.set(memoryKey, { bodyHash, running: false, status, json });
     }
-    if (match.provider === 'postmark') {
-      return sendJson(res, 200, { MessageID: `pm_${idHex}`, ErrorCode: 0, Message: 'OK' });
+    record(accepted, status, accepted && success ? { id: success.id || success.MessageID } : {});
+
+    if (answer?.end === 'cut') {
+      req.socket.destroy();
+      return;
     }
-    if (match.provider === 'mailgun') {
-      return sendJson(res, 200, { id: `<mg_${idHex}@${match.domain}>`, message: 'Queued. Thank you.' });
+    if (answer?.end === 'cut-body') {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': 500 });
+      res.write('{"id":');
+      setTimeout(() => req.socket.destroy(), 50);
+      return;
     }
-    if (match.provider === 'sendgrid') {
-      res.writeHead(202, { 'X-Message-Id': `sg_${idHex}` });
+    if (match.provider === 'sendgrid' && ok) {
+      res.writeHead(status, { 'X-Message-Id': `sg_${idHex}` });
       res.end();
       return;
     }
+    return sendJson(res, status, json, status >= 300 && status < 400 ? { Location: 'http://127.0.0.1:9/' } : {});
   } catch (err) {
     sendJson(res, 500, { error: err?.message || String(err) });
   }

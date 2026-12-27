@@ -1,4 +1,5 @@
-import { WorkerMailer } from './mailer';
+import { sendOverSmtp, type WorkerMailer } from './mailer';
+import { DeliveryError, classifyHttpStatus } from './retry';
 import { decryptCredentials, encryptCredentials, isCurrentCredentialEnvelope, type CredentialKeys } from './crypto';
 import { assertDeliverableMessage, formatMailbox, safeDisplayName } from './validation';
 
@@ -340,16 +341,77 @@ function resolveTestProviderBaseUrl(testEnv?: ProviderTestEnv): string | null {
   }
 }
 
+/** The first usable text among the fields of a provider's error answer. */
+function firstText(...candidates: unknown[]): string {
+  return candidates.find((c): c is string => typeof c === 'string' && c.trim() !== '') ?? 'Unknown error';
+}
+
+const textOrNothing = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
+/** The JSON object in an answer; `{}` if it can't be read or is something else. */
+async function readJsonObject(res: Response): Promise<Record<string, any>> {
+  const parsed = await res.json().catch(() => null);
+  return parsed && typeof parsed === 'object' ? parsed as Record<string, any> : {};
+}
+
+/** POST to a provider's API. Throws a DeliveryError `unknown` if there is no answer. */
+async function callProviderApi(label: string, url: string, headers: Record<string, string>, body: BodyInit): Promise<Response> {
+  // Built outside the `try`: an invalid header value fails here, before anything is sent.
+  const request = new Request(url, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'manual',
+    signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
+  });
+  let res: Response;
+  try {
+    res = await fetch(request);
+  } catch (err: any) {
+    throw new DeliveryError('unknown', err?.name === 'TimeoutError'
+      ? `${label} did not answer within ${PROVIDER_HTTP_TIMEOUT_MS / 1000} seconds`
+      : `No answer from ${label}: ${err?.message || String(err)}`);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    throw new DeliveryError('permanent', `${label} API returned unexpected redirect (${res.status})`);
+  }
+  return res;
+}
+
+export interface ProviderSendResult {
+  success: boolean;
+  messageId?: string;
+  /** SMTP only: the open connection, for the next mail. */
+  mailerInstance?: WorkerMailer;
+}
+
 /**
- * Send an email via a specific provider record
+ * Send an email via a specific provider record. Every failure is a DeliveryError that says whether the
+ * provider may have accepted the mail. After an SMTP failure `sharedMailer` is closed.
  */
 export async function sendEmailViaProvider(
   provider: ProviderRecord,
   message: EmailMessage,
-  sharedMailer: any,
+  sharedMailer: WorkerMailer | null,
   keys: CredentialKeys,
   testEnv?: ProviderTestEnv
-): Promise<{ success: boolean; messageId?: string; mailerInstance?: any }> {
+): Promise<ProviderSendResult> {
+  try {
+    return await deliver(provider, message, sharedMailer, keys, testEnv);
+  } catch (err: any) {
+    // Everything around the provider call itself throws a DeliveryError, so this is a problem with our own
+    // data (credentials, addresses, settings): nothing was sent, and trying again changes nothing.
+    throw err instanceof DeliveryError ? err : new DeliveryError('permanent', err?.message || String(err));
+  }
+}
+
+async function deliver(
+  provider: ProviderRecord,
+  message: EmailMessage,
+  sharedMailer: WorkerMailer | null,
+  keys: CredentialKeys,
+  testEnv?: ProviderTestEnv
+): Promise<ProviderSendResult> {
   const testBaseUrl = resolveTestProviderBaseUrl(testEnv);
   const allowPrivateSmtp = (testEnv?.ALLOW_PRIVATE_SMTP_HOST || '').trim().toLowerCase() === 'true';
   let creds: any = {};
@@ -388,24 +450,19 @@ export async function sendEmailViaProvider(
       } else if (!ALLOWED_SMTP_PORTS.includes(port)) {
         throw new Error(`SSRF protection: Port ${port} is not an allowed SMTP port (allowed: ${ALLOWED_SMTP_PORTS.join(', ')})`);
       }
-      let mailer = sharedMailer;
-      if (!mailer) {
-        mailer = await WorkerMailer.connect({
-          host: creds.host,
-          port,
-          secure: creds.secure === true || creds.secure === 'true',
-          startTls: creds.starttls !== false && creds.starttls !== 'false',
-          credentials: {
-            username: creds.username,
-            password: creds.password,
-          },
-          authType: (creds.auth_type as any) || 'plain',
-          socketTimeoutMs: 15000,
-          responseTimeoutMs: 15000,
-        });
-      }
-
-      await mailer.send({
+      const mailer = await sendOverSmtp({
+        host: creds.host,
+        port,
+        secure: creds.secure === true || creds.secure === 'true',
+        startTls: creds.starttls !== false && creds.starttls !== 'false',
+        credentials: {
+          username: creds.username,
+          password: creds.password,
+        },
+        authType: (creds.auth_type as any) || 'plain',
+        socketTimeoutMs: 15000,
+        responseTimeoutMs: 15000,
+      }, {
         from: { name: senderName, email: senderEmail },
         to: message.to,
         cc: message.cc && message.cc.length ? message.cc : undefined,
@@ -418,7 +475,7 @@ export async function sendEmailViaProvider(
         attachments: attachments
           ? attachments.map(a => ({ filename: a.filename, content: a.content, mimeType: a.mimeType }))
           : undefined,
-      });
+      }, sharedMailer);
 
       return { success: true, mailerInstance: mailer };
     }
@@ -429,43 +486,40 @@ export async function sendEmailViaProvider(
 
       const formattedFrom = formatMailbox(senderName, senderEmail);
       const resendUrl = testBaseUrl ? `${testBaseUrl}/resend/emails` : 'https://api.resend.com/emails';
-      const res = await fetch(resendUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: formattedFrom,
-          to: message.to,
-          cc: message.cc && message.cc.length ? message.cc : undefined,
-          bcc: message.bcc && message.bcc.length ? message.bcc : undefined,
-          reply_to: message.replyTo || undefined,
-          headers: message.headers && Object.keys(message.headers).length ? message.headers : undefined,
-          subject: cleanSubject,
-          text: textBody,
-          html: htmlBody,
-          attachments: attachments
-            ? attachments.map(a => ({ filename: a.filename, content: a.content }))
-            : undefined,
-          tags: message.emailId !== undefined
-            ? [{ name: 'unsent_email_id', value: String(message.emailId) }]
-            : undefined,
-        }),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
-      });
+      const res = await callProviderApi('Resend', resendUrl, {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      }, JSON.stringify({
+        from: formattedFrom,
+        to: message.to,
+        cc: message.cc && message.cc.length ? message.cc : undefined,
+        bcc: message.bcc && message.bcc.length ? message.bcc : undefined,
+        reply_to: message.replyTo || undefined,
+        headers: message.headers && Object.keys(message.headers).length ? message.headers : undefined,
+        subject: cleanSubject,
+        text: textBody,
+        html: htmlBody,
+        attachments: attachments
+          ? attachments.map(a => ({ filename: a.filename, content: a.content }))
+          : undefined,
+        tags: message.emailId !== undefined
+          ? [{ name: 'unsent_email_id', value: String(message.emailId) }]
+          : undefined,
+      }));
 
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error(`Resend API returned unexpected redirect (${res.status})`);
-      }
-      const resBody: any = await res.json().catch(() => ({}));
+      const resBody = await readJsonObject(res);
       if (!res.ok) {
-        const errorText = resBody.message || resBody.error || `Resend API Error ${res.status}: ${res.statusText}`;
-        throw new Error(errorText);
+        const errorText = firstText(resBody.message, resBody.error, `Resend API Error ${res.status}: ${res.statusText}`);
+        if (res.status === 409 && (typeof resBody.name !== 'string' || resBody.name === 'concurrent_idempotent_requests')) {
+          throw new DeliveryError('unknown', errorText);
+        }
+        if (res.status === 409 && resBody.name === 'invalid_idempotent_request') {
+          throw new DeliveryError('unknown', errorText, false);
+        }
+        throw new DeliveryError(classifyHttpStatus(res.status), errorText);
       }
 
-      return { success: true, messageId: resBody.id };
+      return { success: true, messageId: textOrNothing(resBody.id) };
     }
 
     case 'sendgrid': {
@@ -513,29 +567,18 @@ export async function sendEmailViaProvider(
       }
 
       const sendgridUrl = testBaseUrl ? `${testBaseUrl}/sendgrid/v3/mail/send` : 'https://api.sendgrid.com/v3/mail/send';
-      const res = await fetch(sendgridUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
-      });
+      const res = await callProviderApi('SendGrid', sendgridUrl, {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      }, JSON.stringify(payload));
 
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error(`SendGrid API returned unexpected redirect (${res.status})`);
-      }
       if (!res.ok) {
-        let errDesc = `SendGrid API Error ${res.status}: ${res.statusText}`;
-        try {
-          const errJson: any = await res.json();
-          if (errJson.errors && Array.isArray(errJson.errors)) {
-            errDesc = errJson.errors.map((e: any) => e.message).join(', ');
-          }
-        } catch (_) {}
-        throw new Error(errDesc);
+        const { errors } = await readJsonObject(res);
+        const details = Array.isArray(errors) ? errors.map((e: any) => e?.message).filter(Boolean).join(', ') : '';
+        throw new DeliveryError(
+          classifyHttpStatus(res.status),
+          firstText(details, `SendGrid API Error ${res.status}: ${res.statusText}`)
+        );
       }
 
       const sgMessageId = res.headers.get('X-Message-Id') || undefined;
@@ -585,25 +628,19 @@ export async function sendEmailViaProvider(
       }
 
       const basicAuth = btoa(`api:${apiKey}`);
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Basic ${basicAuth}`,
-        },
-        body: formData,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
-      });
+      const res = await callProviderApi('Mailgun', endpoint, {
+        'Authorization': `Basic ${basicAuth}`,
+      }, formData);
 
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error(`Mailgun API returned unexpected redirect (${res.status})`);
-      }
-      const resBody: any = await res.json().catch(() => ({}));
+      const resBody = await readJsonObject(res);
       if (!res.ok) {
-        throw new Error(resBody.message || `Mailgun API Error ${res.status}: ${res.statusText}`);
+        throw new DeliveryError(
+          classifyHttpStatus(res.status),
+          firstText(resBody.message, `Mailgun API Error ${res.status}: ${res.statusText}`)
+        );
       }
 
-      return { success: true, messageId: resBody.id };
+      return { success: true, messageId: textOrNothing(resBody.id) };
     }
 
     case 'postmark': {
@@ -636,27 +673,21 @@ export async function sendEmailViaProvider(
       }
 
       const postmarkUrl = testBaseUrl ? `${testBaseUrl}/postmark/email` : 'https://api.postmarkapp.com/email';
-      const res = await fetch(postmarkUrl, {
-        method: 'POST',
-        headers: {
-          'X-Postmark-Server-Token': serverToken,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(PROVIDER_HTTP_TIMEOUT_MS),
-      });
+      const res = await callProviderApi('Postmark', postmarkUrl, {
+        'X-Postmark-Server-Token': serverToken,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      }, JSON.stringify(payload));
 
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error(`Postmark API returned unexpected redirect (${res.status})`);
-      }
-      const resBody: any = await res.json().catch(() => ({}));
+      const resBody = await readJsonObject(res);
       if (!res.ok) {
-        throw new Error(resBody.Message || `Postmark API Error ${res.status}: ${res.statusText}`);
+        throw new DeliveryError(
+          classifyHttpStatus(res.status),
+          firstText(resBody.Message, `Postmark API Error ${res.status}: ${res.statusText}`)
+        );
       }
 
-      return { success: true, messageId: resBody.MessageID };
+      return { success: true, messageId: textOrNothing(resBody.MessageID) };
     }
 
     default:

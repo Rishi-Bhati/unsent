@@ -739,10 +739,11 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
 
   test('AUDIT2-06: outbound HTTP provider fetches enforce redirect: manual and AbortSignal.timeout', () => {
     const provSrc = readFileSync(join(REPO_ROOT, 'src', 'providers.ts'), 'utf8');
-    const redirectManualCount = (provSrc.match(/redirect:\s*'manual'/g) || []).length;
-    const timeoutCount = (provSrc.match(/AbortSignal\.timeout\(/g) || []).length;
-    assert.equal(redirectManualCount, 4, 'all 4 HTTP providers must set redirect: manual');
-    assert.equal(timeoutCount, 4, 'all 4 HTTP providers must set AbortSignal.timeout(...)');
+    // All four go through one function that sets both; no other fetch may be added beside it.
+    assert.equal((provSrc.match(/(?:await|return|=) fetch\(/g) || []).length, 1, 'one fetch for all HTTP providers');
+    assert.equal((provSrc.match(/redirect:\s*'manual'/g) || []).length, 1, 'it must set redirect: manual');
+    assert.equal((provSrc.match(/AbortSignal\.timeout\(/g) || []).length, 1, 'it must set AbortSignal.timeout(...)');
+    assert.equal((provSrc.match(/await callProviderApi\(/g) || []).length, 4, 'all 4 HTTP providers must use it');
   });
 
   test('AUDIT2-07: Mailgun domain validation rejects dot path segments and invalid hostnames', async () => {
