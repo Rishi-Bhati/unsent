@@ -60,12 +60,62 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(errorBox({ id: 5, status: 'sent', attempts: 0 }), '');
   });
 
+  /** Pick functions and optional const objects from the page. Missing optional items are omitted so tests also run on older commits. */
+  function pickWithHelpers(names, world = {}) {
+    const picked = [];
+    const optionalFns = ['unconfirmedResult', 'failureText'];
+    for (const name of [...optionalFns, ...names]) {
+      const found = new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}`, 'm').exec(js);
+      if (found) picked.push([name, found[0]]);
+      else if (names.includes(name)) assert.ok(found, `the page has a function ${name}`);
+    }
+    const textConst = /^const UNCONFIRMED_TEXT = \{[\s\S]*?^};/m.exec(js);
+    const constCode = textConst ? [textConst[0]] : [];
+    const all = { esc: String, escWrap: String, fmt: (ms) => `<${ms}>`, ...world };
+    const retNames = picked.map(([n]) => n);
+    return new Function(
+      ...Object.keys(all),
+      `${constCode.join('\n')}\n${picked.map(([, c]) => c).join('\n')}\nreturn { ${retNames.join(', ')} };`,
+    )(...Object.values(all));
+  }
+
+  function response(status, body, contentType = 'application/json') {
+    const raw = typeof body === 'string' ? body : JSON.stringify(body);
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? contentType : null) },
+      json: async () => JSON.parse(raw),
+      text: async () => raw,
+    };
+  }
+
+  function makeApi(fetchImpl, world = {}) {
+    const storage = new Map(Object.entries(world.session || { unsent_session_token: 'tok', unsent_admin_user: 'admin' }));
+    const overlay = { style: { display: 'none' } };
+    const authErr = { textContent: '', style: { display: 'none' } };
+    const events = [];
+    const { api } = pickWithHelpers(['api'], {
+      fetch: fetchImpl,
+      sessionStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        removeItem: (k) => storage.delete(k),
+        setItem: (k, v) => storage.set(k, v),
+      },
+      hideToast: () => events.push('hideToast'),
+      document: {
+        getElementById: (id) => (id === 'auth-overlay' ? overlay : id === 'auth-err' ? authErr : null),
+      },
+    });
+    return { api, storage, overlay, authErr, events };
+  }
+
   /** Click the button; the server gives `answers` in turn, the user `confirms` or not. */
   function clicking(answers, confirms) {
     const calls = [];
     const toasts = [];
     const questions = [];
-    const { sendEmailAgain } = pick(['sendEmailAgain'], {
+    const { sendEmailAgain } = pickWithHelpers(['sendEmailAgain'], {
       logEmailCache: { 5: { id: 5, updated_at: 1234 } },
       sendAgainRunning: {},
       setBtnBusy: () => {},
@@ -295,5 +345,600 @@ describe('dashboard: failed and waiting emails', () => {
     const unsupported = make(async () => ({ _status: 404, error: 'Not found' }));
     await unsupported.fetchApiKeys();
     assert.match(unsupported.body.innerHTML, /Managed API keys need a newer server\./);
+  });
+
+  test('api() accepts clear Unsent JSON and marks every other reply unconfirmed', async () => {
+    const ok200 = await makeApi(async () => response(200, { ok: true })).api('/api/status');
+    assert.equal(ok200.ok, true);
+    assert.equal(ok200._status, 200);
+    assert.equal(ok200.error, undefined);
+    assert.equal(ok200._unconfirmed, undefined);
+
+    const ok201 = await makeApi(async () => response(201, { webhook: { id: 'w1' }, secret: 's1' })).api('/api/webhooks', { method: 'POST', body: {} });
+    assert.equal(ok201._status, 201);
+    assert.equal(ok201._unconfirmed, undefined);
+
+    const ok202 = await makeApi(async () => response(202, { success: true, id: 7 })).api('/api/send', { method: 'POST', body: {} });
+    assert.equal(ok202._status, 202);
+    assert.equal(ok202._unconfirmed, undefined);
+
+    const webhookTestFail = await makeApi(async () => response(200, { delivered: false, status: 500, error: 'HTTP 500' })).api('/api/webhooks/w1/test', { method: 'POST', body: {} });
+    assert.equal(webhookTestFail.delivered, false);
+    assert.equal(webhookTestFail.status, 500);
+    assert.equal(webhookTestFail.error, 'HTTP 500');
+    assert.equal(webhookTestFail._unconfirmed, undefined);
+
+    const refused = await makeApi(async () => response(400, { error: 'bad input', code: 'validation_error' })).api('/api/send', { method: 'POST', body: {} });
+    assert.equal(refused.error, 'bad input');
+    assert.equal(refused._status, 400);
+    assert.equal(refused._unconfirmed, undefined);
+
+    const notFoundJson = await makeApi(async () => response(404, { error: 'Not Found' })).api('/api/api-keys');
+    assert.equal(notFoundJson._status, 404);
+    assert.equal(notFoundJson.error, 'Not Found');
+    assert.equal(notFoundJson._unconfirmed, undefined);
+
+    const authJson = makeApi(async () => response(401, { error: 'Unauthorized' }));
+    const authRes = await authJson.api('/api/status');
+    assert.equal(authRes._status, 401);
+    assert.equal(authRes.error, 'Unauthorized');
+    assert.equal(authJson.storage.has('unsent_session_token'), false);
+    assert.equal(authJson.storage.has('unsent_admin_user'), false);
+    assert.equal(authJson.overlay.style.display, '');
+    assert.deepEqual(authJson.events, ['hideToast']);
+
+    const authHtml = makeApi(async () => response(401, '<html>401</html>', 'text/html'));
+    const authHtmlRes = await authHtml.api('/api/status');
+    assert.equal(authHtmlRes._status, 401);
+    assert.equal(authHtmlRes._unconfirmed, true);
+    assert.ok(authHtmlRes.error);
+    assert.equal(authHtml.overlay.style.display, '');
+
+    const badCases = [
+      ['204 empty', async () => response(204, '', ''), 204],
+      ['HTML 200', async () => response(200, '<html>login page</html>', 'text/html'), 200],
+      ['HTML 502', async () => response(502, '<html>502 Bad Gateway</html>', 'text/html'), 502],
+      ['HTML 404', async () => response(404, '<html>404 Not Found</html>', 'text/html'), 404],
+      ['broken JSON', async () => response(200, '{broken', 'application/json'), 200],
+      ['JSON array', async () => response(200, '[]', 'application/json'), 200],
+      ['JSON null', async () => response(200, 'null', 'application/json'), 200],
+      ['JSON 502 without error', async () => response(502, { message: 'proxy down' }, 'application/json'), 502],
+      ['dropped connection', async () => { throw new Error('network reset'); }, undefined],
+    ];
+    for (const [label, fetchImpl, expectedStatus] of badCases) {
+      const res = await makeApi(fetchImpl).api('/api/api-keys/k1', { method: 'DELETE' });
+      assert.equal(typeof res.error, 'string', `${label}: must have error string`);
+      assert.ok(res.error.length > 0, `${label}: error must not be empty`);
+      assert.equal(res._unconfirmed, true, `${label}: must be marked _unconfirmed`);
+      assert.equal(res._status, expectedStatus, `${label}: _status`);
+      assert.equal(res._text, undefined, `${label}: must not expose raw HTML`);
+      assert.doesNotMatch(res.error, /<html|Bad Gateway|login page/i, `${label}: must not leak HTML in error`);
+    }
+  });
+
+  test('revoke API key does not report success when unconfirmed', async () => {
+    const html502 = async () => response(502, '<html>502 Bad Gateway</html>', 'text/html');
+    const dropped = async () => { throw new Error('connection dropped'); };
+    for (const [label, fetchImpl] of [['html502', html502], ['dropped', dropped]]) {
+      const toasts = [];
+      const { api } = makeApi(fetchImpl);
+      const { revokeApiKey } = pickWithHelpers(['revokeApiKey', 'errText'], {
+        apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'unk_1234' }],
+        showConfirmModal: async () => true,
+        api,
+        toast: (t, ok) => toasts.push([t, ok !== false]),
+        fetchApiKeys: () => {},
+      });
+      await revokeApiKey('k1');
+      assert.equal(toasts.length, 1, label);
+      assert.equal(toasts[0][1], false, `${label}: ${toasts[0][0]}`);
+      assert.doesNotMatch(toasts[0][0], /revoked/i, label);
+      assert.match(toasts[0][0], /not confirmed/i, label);
+      assert.match(toasts[0][0], /refresh and check/i, label);
+    }
+
+    const okToasts = [];
+    const { revokeApiKey } = pickWithHelpers(['revokeApiKey', 'errText'], {
+      apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'unk_1234' }],
+      showConfirmModal: async () => true,
+      api: makeApi(async () => response(200, { success: true })).api,
+      toast: (t, ok) => okToasts.push([t, ok !== false]),
+      fetchApiKeys: () => {},
+    });
+    await revokeApiKey('k1');
+    assert.deepEqual(okToasts, [['API key revoked', true]]);
+  });
+
+  test('disable API key, webhook, and inbound address do not report success when unconfirmed', async () => {
+    const html502 = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+    const keyToasts = [];
+    await pickWithHelpers(['toggleApiKey', 'errText'], {
+      apiKeysCache: [{ id: 'k1', label: 'App', is_active: true }],
+      confirm: () => true,
+      setBtnBusy: () => {},
+      api: html502,
+      toast: (t, ok) => keyToasts.push([t, ok !== false]),
+      fetchApiKeys: () => {},
+    }).toggleApiKey('k1');
+    assert.equal(keyToasts[0][1], false);
+    assert.doesNotMatch(keyToasts[0][0], /disabled|enabled/i);
+    assert.match(keyToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const whToasts = [];
+    await pickWithHelpers(['toggleWebhook', 'errText'], {
+      webhooksCache: [{ id: 'w1', url: 'https://example.com/hook', is_active: true }],
+      setBtnBusy: () => {},
+      api: html502,
+      toast: (t, ok) => whToasts.push([t, ok !== false]),
+      fetchWebhooks: () => {},
+    }).toggleWebhook('w1');
+    assert.equal(whToasts[0][1], false);
+    assert.doesNotMatch(whToasts[0][0], /disabled|enabled/i);
+    assert.match(whToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const okKeyToasts = [];
+    await pickWithHelpers(['toggleApiKey', 'errText'], {
+      apiKeysCache: [{ id: 'k1', label: 'App', is_active: true }],
+      confirm: () => true,
+      setBtnBusy: () => {},
+      api: makeApi(async () => response(200, { api_key: { id: 'k1', is_active: false } })).api,
+      toast: (t, ok) => okKeyToasts.push([t, ok !== false]),
+      fetchApiKeys: () => {},
+    }).toggleApiKey('k1');
+    assert.deepEqual(okKeyToasts, [['Key disabled', true]]);
+  });
+
+  test('delete webhook, provider, and inbound address do not report success when unconfirmed', async () => {
+    const html502 = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+    const whToasts = [];
+    await pickWithHelpers(['deleteWebhook', 'errText'], {
+      webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
+      RECEIVED_MAIL: false,
+      showConfirmModal: async () => true,
+      api: html502,
+      toast: (t, ok) => whToasts.push([t, ok !== false]),
+      fetchWebhooks: () => {},
+      fetchInbound: () => {},
+    }).deleteWebhook('w1');
+    assert.equal(whToasts[0][1], false);
+    assert.doesNotMatch(whToasts[0][0], /deleted/i);
+    assert.match(whToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const provToasts = [];
+    await pickWithHelpers(['deleteProv', 'errText'], {
+      provsCache: [{ id: 'p1', type: 'resend' }],
+      RECEIVED_MAIL: false,
+      confirm: () => true,
+      api: html502,
+      toast: (t, ok) => provToasts.push([t, ok !== false]),
+      fetchProviders: () => {},
+    }).deleteProv('p1');
+    assert.equal(provToasts[0][1], false);
+    assert.doesNotMatch(provToasts[0][0], /deleted/i);
+    assert.match(provToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const okToasts = [];
+    await pickWithHelpers(['deleteWebhook', 'errText'], {
+      webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
+      RECEIVED_MAIL: false,
+      showConfirmModal: async () => true,
+      api: makeApi(async () => response(200, { success: true })).api,
+      toast: (t, ok) => okToasts.push([t, ok !== false]),
+      fetchWebhooks: () => {},
+      fetchInbound: () => {},
+    }).deleteWebhook('w1');
+    assert.deepEqual(okToasts, [['Webhook deleted', true]]);
+  });
+
+  test('rotate webhook secret does not show empty box and warns old secret may stop working', async () => {
+    const toasts = [];
+    const reveals = [];
+    await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
+      webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
+      confirm: () => true,
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      toast: (t, ok) => toasts.push([t, ok !== false]),
+      fetchWebhooks: () => {},
+      revealWebhookSecret: (...args) => reveals.push(args),
+    }).rotateWebhookSecret('w1');
+    assert.equal(reveals.length, 0);
+    assert.equal(toasts[0][1], false);
+    assert.match(toasts[0][0], /not confirmed/i);
+    assert.match(toasts[0][0], /old secret may no longer work/i);
+    assert.match(toasts[0][0], /refresh and check/i);
+
+    const okReveals = [];
+    await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
+      webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
+      confirm: () => true,
+      api: makeApi(async () => response(200, { webhook: { id: 'w1' }, secret: 'whsec_new' })).api,
+      toast: () => {},
+      fetchWebhooks: () => {},
+      revealWebhookSecret: (...args) => okReveals.push(args),
+    }).rotateWebhookSecret('w1');
+    assert.deepEqual(okReveals, [['New signing secret', 'whsec_new']]);
+  });
+
+  test('create API key and webhook keep the form open and never show empty secrets when unconfirmed', async () => {
+    const keyEls = {
+      'kf-id': { value: '' },
+      'kf-label': { value: 'Example App' },
+      'kf-save-btn': { textContent: 'Create Key', disabled: false, dataset: {} },
+    };
+    const keyToasts = [];
+    const keyReveals = [];
+    const keyClosed = [];
+    await pickWithHelpers(['saveApiKey', 'errText'], {
+      keyScope: () => 'any',
+      kfAddrs: [],
+      addAddrFromInput: () => true,
+      setBtnBusy: () => {},
+      document: { getElementById: (id) => keyEls[id] },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      closeModal: (id) => keyClosed.push(id),
+      fetchApiKeys: async () => {},
+      showReveal: (...args) => keyReveals.push(args),
+      toast: (t, ok) => keyToasts.push([t, ok !== false]),
+    }).saveApiKey({ preventDefault: () => {} });
+    assert.equal(keyClosed.length, 0);
+    assert.equal(keyReveals.length, 0);
+    assert.equal(keyEls['kf-label'].value, 'Example App');
+    assert.equal(keyToasts[0][1], false);
+    assert.match(keyToasts[0][0], /without its secret/i);
+    assert.match(keyToasts[0][0], /delete it if it is there/i);
+
+    const whEls = {
+      'wf-id': { value: '' },
+      'wf-url': { value: 'https://example.com/hook' },
+      'wf-desc': { value: 'Main hook' },
+      'wf-scope': { value: '' },
+      'wf-save-btn': { textContent: 'Add Endpoint', disabled: false, dataset: {} },
+    };
+    const whToasts = [];
+    const whReveals = [];
+    const whClosed = [];
+    await pickWithHelpers(['saveWebhook', 'errText'], {
+      webhooksCache: [],
+      setBtnBusy: () => {},
+      setWebhooksSupported: () => {},
+      document: {
+        getElementById: (id) => whEls[id],
+        querySelectorAll: () => [{ value: 'email.sent' }],
+      },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      closeModal: (id) => whClosed.push(id),
+      fetchWebhooks: async () => {},
+      revealWebhookSecret: (...args) => whReveals.push(args),
+      toast: (t, ok) => whToasts.push([t, ok !== false]),
+    }).saveWebhook({ preventDefault: () => {} });
+    assert.equal(whClosed.length, 0);
+    assert.equal(whReveals.length, 0);
+    assert.equal(whEls['wf-url'].value, 'https://example.com/hook');
+    assert.equal(whToasts[0][1], false);
+    assert.match(whToasts[0][0], /without its secret/i);
+    assert.match(whToasts[0][0], /delete it if it is there/i);
+
+    const okReveals = [];
+    const okClosed = [];
+    await pickWithHelpers(['saveApiKey', 'errText'], {
+      keyScope: () => 'any',
+      kfAddrs: [],
+      addAddrFromInput: () => true,
+      setBtnBusy: () => {},
+      document: { getElementById: (id) => keyEls[id] },
+      api: makeApi(async () => response(201, { api_key: { id: 'k2', label: 'Example App' }, key: 'uk_1', secret: 'us_1' })).api,
+      closeModal: (id) => okClosed.push(id),
+      fetchApiKeys: async () => {},
+      showReveal: (...args) => okReveals.push(args),
+      toast: () => {},
+    }).saveApiKey({ preventDefault: () => {} });
+    assert.deepEqual(okClosed, ['key-modal']);
+    assert.equal(okReveals.length, 1);
+    assert.equal(okReveals[0][2][0].value, 'uk_1');
+    assert.equal(okReveals[0][2][1].value, 'us_1');
+  });
+
+  test('send again reports unclear state when unconfirmed', async () => {
+    const toasts = [];
+    await pickWithHelpers(['sendEmailAgain', 'errText'], {
+      logEmailCache: { 5: { id: 5, updated_at: 1234 } },
+      sendAgainRunning: {},
+      setBtnBusy: () => {},
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      showConfirmModal: async () => true,
+      toast: (t, ok) => toasts.push([t, ok !== false]),
+      fetchLogs: async () => {},
+      fetchDash: async () => {},
+      document: { getElementById: () => ({ classList: { contains: () => true } }) },
+    }).sendEmailAgain('5');
+    assert.equal(toasts[0][1], false);
+    assert.doesNotMatch(toasts[0][0], /queued to be sent again/i);
+    assert.match(toasts[0][0], /unclear.*Logs/i);
+  });
+
+  test('test sends (quick send, provider test, webhook test) report unclear state when unconfirmed', async () => {
+    const sendEls = {
+      'te-btn': { textContent: '', disabled: false },
+      'te-to': { value: 'a@example.com' },
+      'te-subj': { value: 'Hi' },
+      'te-body': { value: '<p>Hi</p>' },
+      'te-text': { value: '' },
+      'te-prov': { value: '' },
+      'te-files': { value: 'keep.txt', files: [] },
+    };
+    const sendToasts = [];
+    await pickWithHelpers(['sendTest', 'errText'], {
+      document: { getElementById: (id) => sendEls[id] },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      updateFileList: () => {},
+      fetchDash: () => {},
+      toast: (t, ok) => sendToasts.push([t, ok !== false]),
+    }).sendTest({ preventDefault: () => {} });
+    assert.equal(sendEls['te-files'].value, 'keep.txt');
+    assert.equal(sendToasts[0][1], false);
+    assert.doesNotMatch(sendToasts[0][0], /queued successfully/i);
+    assert.match(sendToasts[0][0], /unclear.*Logs/i);
+
+    const tpEls = {
+      'tp-prov-id': { value: 'p1' },
+      'tp-to': { value: 'a@example.com' },
+      'tp-btn': { textContent: '', disabled: false },
+    };
+    const tpToasts = [];
+    let tpClosed = false;
+    await pickWithHelpers(['doTestProv', 'errText'], {
+      document: { getElementById: (id) => tpEls[id] },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      closeTestModal: () => { tpClosed = true; },
+      fetchProviders: () => {},
+      toast: (t, ok) => tpToasts.push([t, ok !== false]),
+    }).doTestProv({ preventDefault: () => {} });
+    assert.equal(tpClosed, false);
+    assert.equal(tpToasts[0][1], false);
+    assert.doesNotMatch(tpToasts[0][0], /sent successfully/i);
+    assert.match(tpToasts[0][0], /unclear.*Logs/i);
+
+    const resBox = { innerHTML: '' };
+    await pickWithHelpers(['testWebhook', 'errText'], {
+      openDeliveries: () => {},
+      loadDeliveries: () => {},
+      fetchWebhooks: () => {},
+      document: { getElementById: (id) => (id === 'whd-result' ? resBox : null) },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      esc: String,
+      escWrap: String,
+    }).testWebhook('w1');
+    assert.doesNotMatch(resBox.innerHTML, /Test event (?:not )?delivered/i);
+    assert.match(resBox.innerHTML, /unclear.*Deliveries/i);
+  });
+
+  test('provider save, setDefault, and fetchProviders handle unconfirmed answers safely', async () => {
+    const html502 = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+    const pfEls = {
+      'prov-editing-id': { value: 'p1' },
+      'pf-save-btn': { textContent: '', disabled: false },
+      'pf-type': { value: 'resend' },
+      'pf-name': { value: 'Resend' },
+      'pf-from': { value: 'noreply@example.com' },
+      'pf-fromname': { value: '' },
+      'pf-routing-policy': { value: 'priority' },
+      'pf-prio': { value: '1' },
+      'pf-limit': { value: '0' },
+      'pf-ev-from': { value: '', dataset: { initial: '' } },
+      'pf-apikey': { value: '' },
+    };
+    const saveToasts = [];
+    let closed = false;
+    await pickWithHelpers(['saveProv', 'errText'], {
+      document: { getElementById: (id) => pfEls[id] },
+      collectProviderEventFields: () => {},
+      api: html502,
+      closeProvModal: () => { closed = true; },
+      fetchProviders: () => {},
+      toast: (t, ok) => saveToasts.push([t, ok !== false]),
+    }).saveProv({ preventDefault: () => {} });
+    assert.equal(closed, false);
+    assert.equal(saveToasts[0][1], false);
+    assert.doesNotMatch(saveToasts[0][0], /Provider updated/i);
+    assert.match(saveToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const defToasts = [];
+    await pickWithHelpers(['setDefault', 'errText'], {
+      api: html502,
+      fetchProviders: () => {},
+      toast: (t, ok) => defToasts.push([t, ok !== false]),
+    }).setDefault('p1');
+    assert.equal(defToasts[0][1], false);
+    assert.doesNotMatch(defToasts[0][0], /Default provider updated/i);
+    assert.match(defToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const provBody = { innerHTML: '<tr><td>Existing Provider</td></tr>' };
+    const loadToasts = [];
+    let reply = async () => response(200, { providers: [{ id: 'p1', name: 'Existing Provider', is_active: true }] });
+    const fp = pickWithHelpers(['fetchProviders', 'errText'], {
+      provsCache: [],
+      provsLoaded: false,
+      activeDocsSubTab: 'other',
+      api: makeApi(() => reply()).api,
+      renderProvs: (list) => { provBody.innerHTML = list.map((p) => p.name).join(','); },
+      renderInbound: () => {},
+      fillTestSelect: () => {},
+      document: { getElementById: () => ({ textContent: '' }) },
+      toast: (t, ok) => loadToasts.push([t, ok !== false]),
+    });
+    await fp.fetchProviders();
+    assert.equal(provBody.innerHTML, 'Existing Provider');
+
+    reply = async () => response(502, '<html>502</html>', 'text/html');
+    await fp.fetchProviders();
+    assert.equal(provBody.innerHTML, 'Existing Provider');
+    assert.equal(loadToasts[0][1], false);
+    assert.match(loadToasts[0][0], /Error loading providers/i);
+  });
+
+  test('log list and dashboard overview keep loaded rows when unconfirmed', async () => {
+    const logsEls = {
+      'lf-q': { value: '' },
+      'lf-status': { value: '' },
+      'lf-prio': { value: '' },
+      'btn-lf-reset': { style: {} },
+      'logs-body': { innerHTML: '' },
+      'pag-info': { textContent: '' },
+      'btn-prev': { disabled: false },
+      'btn-next': { disabled: false },
+    };
+    const logToasts = [];
+    let logsReply = async () => response(200, { emails: [{ id: 1, subject: 'Loaded mail' }], total: 1 });
+    const fl = pickWithHelpers(['fetchLogs', 'errText'], {
+      logsFetchSeq: 0,
+      logsPage: 0,
+      logsPerPage: 20,
+      logsTotal: 0,
+      logsMetaFilters: [],
+      activeLogEmailId: null,
+      currentLogsCache: [],
+      document: { getElementById: (id) => logsEls[id] },
+      api: makeApi(() => logsReply()).api,
+      renderLogs: (list) => { logsEls['logs-body'].innerHTML = list.map((e) => e.subject).join(','); },
+      toast: (t, ok) => logToasts.push([t, ok !== false]),
+    });
+    await fl.fetchLogs();
+    assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
+
+    logsReply = async () => response(502, '<html>502</html>', 'text/html');
+    await fl.fetchLogs();
+    assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
+    assert.equal(logToasts[0][1], false);
+    assert.match(logToasts[0][0], /Error loading logs/i);
+
+    const dashEls = {
+      'count-staged': { textContent: '3' },
+      'count-transit': { textContent: '1' },
+      'count-sent': { textContent: '12' },
+      'count-failed': { textContent: '0' },
+      'dash-emails': { innerHTML: '<tr><td>Recent mail</td></tr>' },
+    };
+    const dashToasts = [];
+    await pickWithHelpers(['fetchDash', 'errText'], {
+      document: { getElementById: (id) => dashEls[id] },
+      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      renderQueuedByPriority: () => {},
+      renderLogRow: (e) => e.subject,
+      toast: (t, ok) => dashToasts.push([t, ok !== false]),
+    }).fetchDash();
+    assert.equal(dashEls['count-sent'].textContent, '12');
+    assert.equal(dashEls['dash-emails'].innerHTML, '<tr><td>Recent mail</td></tr>');
+    assert.equal(dashToasts[0][1], false);
+    assert.match(dashToasts[0][0], /Error loading telemetry/i);
+  });
+
+  test('normal answers and inbound unconfirmed errors work across remaining callers', async () => {
+    const html502 = makeApi(async () => response(502, '<html>502</html>', 'text/html')).api;
+
+    const inboundToasts = [];
+    const inboundEls = {
+      'if-address': { value: 'in@example.com' },
+      'if-provider': { value: 'p1' },
+      'if-webhook': { value: 'w1' },
+      'if-subject': { checked: false },
+      'if-save-btn': { textContent: '', disabled: false, dataset: {} },
+    };
+    await pickWithHelpers(['saveInbound', 'errText'], {
+      inboundEditing: null,
+      setBtnBusy: () => {},
+      document: { getElementById: (id) => inboundEls[id] },
+      api: html502,
+      closeModal: () => { throw new Error('modal must stay open'); },
+      fetchInbound: () => {},
+      toast: (t, ok) => inboundToasts.push([t, ok !== false]),
+    }).saveInbound({ preventDefault: () => {} });
+    assert.match(inboundToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const tiToasts = [];
+    await pickWithHelpers(['toggleInbound', 'errText'], {
+      findInbound: () => ({ id: 1, address: 'in@example.com', is_active: true }),
+      setBtnBusy: () => {},
+      api: html502,
+      fetchInbound: () => {},
+      toast: (t, ok) => tiToasts.push([t, ok !== false]),
+    }).toggleInbound(1);
+    assert.match(tiToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const diToasts = [];
+    await pickWithHelpers(['deleteInbound', 'errText'], {
+      findInbound: () => ({ id: 1, address: 'in@example.com' }),
+      showConfirmModal: async () => true,
+      api: html502,
+      fetchInbound: () => {},
+      toast: (t, ok) => diToasts.push([t, ok !== false]),
+    }).deleteInbound(1);
+    assert.match(diToasts[0][0], /not confirmed.*refresh and check/i);
+
+    const resBox = { innerHTML: '' };
+    const whTest = pickWithHelpers(['testWebhook', 'errText'], {
+      openDeliveries: () => {},
+      loadDeliveries: () => {},
+      fetchWebhooks: () => {},
+      document: { getElementById: () => resBox },
+      api: makeApi(async () => response(200, { delivered: false, status: 500, error: 'HTTP 500' })).api,
+      esc: String,
+      escWrap: String,
+    });
+    await whTest.testWebhook('w1');
+    assert.match(resBox.innerHTML, /Test event not delivered/);
+    assert.match(resBox.innerHTML, /HTTP 500/);
+
+    const whOk = pickWithHelpers(['testWebhook', 'errText'], {
+      openDeliveries: () => {},
+      loadDeliveries: () => {},
+      fetchWebhooks: () => {},
+      document: { getElementById: () => resBox },
+      api: makeApi(async () => response(200, { delivered: true, status: 200, error: null })).api,
+      esc: String,
+      escWrap: String,
+    });
+    await whOk.testWebhook('w1');
+    assert.match(resBox.innerHTML, /Test event delivered/);
+
+    const delivBox = { innerHTML: '' };
+    await pickWithHelpers(['loadDeliveries', 'errText'], {
+      deliveriesWebhookId: 'w1',
+      document: { getElementById: () => delivBox },
+      api: makeApi(async () => response(200, { deliveries: [{ event_type: 'webhook.test', status: 'delivered', last_status: 200, attempts: 1 }] })).api,
+      fmtTimeCell: () => 'now',
+      deliveryStatusTag: () => 'Delivered',
+    }).loadDeliveries();
+    assert.match(delivBox.innerHTML, /webhook\.test/);
+
+    const evEl = { dataset: {}, innerHTML: '' };
+    await pickWithHelpers(['loadDrawerEvents'], {
+      document: { getElementById: () => evEl },
+      api: makeApi(async () => response(200, { email: { events: [{ type: 'sent' }] } })).api,
+      renderEventTimeline: (evs) => `events:${evs.length}`,
+    }).loadDrawerEvents(5, 'log-5');
+    assert.equal(evEl.innerHTML, 'events:1');
+
+    const dlToasts = [];
+    await pickWithHelpers(['downloadAttachment', 'errText'], {
+      api: html502,
+      toast: (t, ok) => dlToasts.push([t, ok !== false]),
+    }).downloadAttachment(5, 0);
+    assert.match(dlToasts[0][0], /Download failed.*No clear answer/i);
+
+    const exToasts = [];
+    let cleared = false;
+    await pickWithHelpers(['ensureLogEmailExpanded', 'errText'], {
+      activeLogEmailId: '5',
+      logsFetchSeq: 1,
+      currentLogsCache: [],
+      expandLogRowById: () => false,
+      sessionStorage: { getItem: () => 'tok' },
+      authToken: '',
+      api: html502,
+      syncLogsUrl: () => { cleared = true; },
+      toast: (t, ok) => exToasts.push([t, ok !== false]),
+    }).ensureLogEmailExpanded('5', 1);
+    assert.equal(cleared, false);
+    assert.match(exToasts[0][0], /Error loading email #5/i);
   });
 });

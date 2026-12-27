@@ -3428,6 +3428,13 @@ async function buildHdrs(bodyStr, qual = '') {
   return { 'Content-Type': 'application/json', 'X-API-Key': authToken, 'X-Timestamp': ts, 'X-Nonce': n, 'X-Signature': sig };
 }
 
+function unconfirmedResult(status, detail) {
+  const obj = { error: detail || 'No clear answer from Unsent' + (status ? ' (HTTP ' + status + ')' : '') };
+  if (status !== undefined) Object.defineProperty(obj, '_status', { value: status, enumerable: false });
+  Object.defineProperty(obj, '_unconfirmed', { value: true, enumerable: false });
+  return obj;
+}
+
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
   const bodyStr = opts.body ? JSON.stringify(opts.body) : '';
@@ -3438,7 +3445,12 @@ async function api(path, opts = {}) {
   }
   if (opts.provId) hdrs['X-Provider-Id'] = opts.provId;
   if (opts.senderEmail) hdrs['X-Sender-Email'] = opts.senderEmail;
-  const res = await fetch(path, { method, headers: hdrs, body: bodyStr || undefined, credentials: 'omit' });
+  let res;
+  try {
+    res = await fetch(path, { method, headers: hdrs, body: bodyStr || undefined, credentials: 'omit' });
+  } catch (e) {
+    return unconfirmedResult(undefined, 'Connection error');
+  }
   if (res.status === 401) {
     sessionStorage.removeItem('unsent_session_token');
     sessionStorage.removeItem('unsent_admin_user');
@@ -3453,13 +3465,28 @@ async function api(path, opts = {}) {
       }
     }
   }
-  const ct = res.headers.get('content-type') || '';
-  if (ct.includes('application/json')) {
-    const data = await res.json();
-    if (data && typeof data === 'object') Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
-    return data;
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.status === 204 || !ct.includes('application/json')) {
+    return unconfirmedResult(res.status);
   }
-  return { _status: res.status, _text: await res.text() };
+  let data;
+  try {
+    data = await res.json();
+  } catch (e) {
+    return unconfirmedResult(res.status);
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return unconfirmedResult(res.status);
+  }
+  if (!res.ok) {
+    if (typeof data.error === 'string' && data.error.trim()) {
+      Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
+      return data;
+    }
+    return unconfirmedResult(res.status);
+  }
+  Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
+  return data;
 }
 
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').split(String.fromCharCode(96)).join('&#96;').split(String.fromCharCode(47)).join('&#47;').split(String.fromCharCode(92)).join('&#92;');
@@ -4054,6 +4081,10 @@ async function fetchDash(btn) {
   if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
   try {
     const [st, em] = await Promise.all([api('/api/status'), api('/api/emails?limit=10')]);
+    if (st.error || em.error) {
+      toast('Error loading telemetry: ' + errText(st.error ? st : em), false);
+      return;
+    }
     document.getElementById('count-staged').textContent = st.queued ?? '0';
     document.getElementById('count-transit').textContent = st.sending ?? '0';
     document.getElementById('count-sent').textContent = st.sent ?? '0';
@@ -4116,6 +4147,7 @@ async function sendTest(ev) {
   const textVal = document.getElementById('te-text').value.trim();
   const provId = document.getElementById('te-prov').value;
   const filesInput = document.getElementById('te-files');
+  let requestSent = false;
   try {
     // Convert selected files to base64 attachments
     let attachments = [];
@@ -4145,16 +4177,17 @@ async function sendTest(ev) {
     const opts = { method: 'POST', body: payload };
     if (provId) opts.provId = provId;
     btn.textContent = 'Sending…';
+    requestSent = true;
     const r = await api('/api/send', opts);
     if (r.error) {
-      toast('Dispatch rejected: ' + r.error, false);
+      toast(failureText(r, 'send', 'Dispatch rejected: '), false);
     } else {
       toast('Transmission queued successfully (ID #' + (r.id || 'OK') + ')');
       if (filesInput) { filesInput.value = ''; updateFileList(filesInput); }
       fetchDash();
     }
   } catch (e) {
-    toast('Execution error: ' + e.message, false);
+    toast(requestSent ? UNCONFIRMED_TEXT.send : 'Execution error: ' + e.message, false);
   } finally {
     btn.textContent = 'Send Dispatch';
     btn.disabled = false;
@@ -4166,8 +4199,12 @@ async function fetchProviders(btn) {
   if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
   try {
     const r = await api('/api/providers');
-    provsCache = r.providers || [];
-    provsLoaded = !r.error;
+    if (r.error || !Array.isArray(r.providers)) {
+      toast('Error loading providers: ' + errText(r), false);
+      return;
+    }
+    provsCache = r.providers;
+    provsLoaded = true;
     renderProvs(provsCache);
     renderInbound();
     fillTestSelect(provsCache);
@@ -4376,14 +4413,14 @@ async function saveProv(ev) {
     if (isEdit) payload.id = editingId;
     const r = await api(path, { method, body: payload });
     if (r.error) {
-      toast('Error: ' + r.error, false);
+      toast(failureText(r, 'change'), false);
     } else {
       toast(isEdit ? 'Provider updated' : 'Provider added');
       closeProvModal();
       fetchProviders();
     }
   } catch (e) {
-    toast('Save error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   } finally {
     btn.textContent = 'Save Provider';
     btn.disabled = false;
@@ -4393,10 +4430,10 @@ async function saveProv(ev) {
 async function setDefault(id) {
   try {
     const r = await api('/api/providers/set-default', { method: 'POST', body: { id } });
-    if (r.error) toast('Error: ' + r.error, false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast('Default provider updated'); fetchProviders(); }
   } catch (e) {
-    toast('Failed to set default: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
@@ -4406,10 +4443,10 @@ async function deleteProv(id) {
   if (!confirm('Are you sure you want to delete provider "' + id + '"?' + inboundNote)) return;
   try {
     const r = await api('/api/providers?id=' + encodeURIComponent(id), { method: 'DELETE' });
-    if (r.error) toast('Error: ' + r.error, false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast('Provider deleted'); fetchProviders(); }
   } catch (e) {
-    toast('Delete error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
@@ -4431,14 +4468,14 @@ async function doTestProv(ev) {
   btn.disabled = true;
   try {
     const r = await api('/api/providers/test', { method: 'POST', body: { id, to } });
-    if (r.error) toast('Test failed: ' + r.error, false);
+    if (r.error) toast(failureText(r, 'send', 'Test failed: '), false);
     else {
       toast('Test email sent successfully');
       closeTestModal();
       fetchProviders();
     }
   } catch (e) {
-    toast('Test error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.send, false);
   } finally {
     btn.textContent = 'Send Test Email';
     btn.disabled = false;
@@ -4465,16 +4502,11 @@ async function fetchLogs(btn) {
   try {
     const r = await api(url);
     if (seq !== logsFetchSeq) return;
-    if (r.error) {
-      toast('Filter rejected: ' + r.error, false);
-      currentLogsCache = [];
-      renderLogs([]);
-      document.getElementById('pag-info').textContent = 'No logs found';
-      document.getElementById('btn-prev').disabled = true;
-      document.getElementById('btn-next').disabled = true;
+    if (r.error || !Array.isArray(r.emails)) {
+      toast((r._unconfirmed ? 'Error loading logs: ' : 'Filter rejected: ') + errText(r), false);
       return;
     }
-    const emails = r.emails || [];
+    const emails = r.emails;
     logsTotal = r.total || emails.length;
     currentLogsCache = emails;
     renderLogs(emails);
@@ -4527,6 +4559,10 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
     const r = await api('/api/emails/' + encodeURIComponent(strId));
     if (expectedSeq && expectedSeq !== logsFetchSeq) return;
     if (String(activeLogEmailId) !== strId) return;
+    if (r && r._unconfirmed) {
+      toast('Error loading email #' + strId + ': ' + errText(r), false);
+      return;
+    }
     if (!r || r.error || !r.email) {
       toast('Email #' + strId + ' not found', false);
       activeLogEmailId = null;
@@ -4748,13 +4784,13 @@ async function sendEmailAgain(id, btn) {
       if (!ok) return;
       r = await ask(true);
     }
-    if (r.error) toast(errText(r), false);
+    if (r.error) toast(failureText(r, 'send', ''), false);
     else toast('Email queued to be sent again');
     // Also after a refusal: then the email has changed since this list was loaded.
     if (document.getElementById('v-logs').classList.contains('active')) await fetchLogs();
     else await fetchDash();
   } catch (err) {
-    toast('Error: ' + err.message, false);
+    toast(UNCONFIRMED_TEXT.send, false);
   } finally {
     delete sendAgainRunning[id];
     setBtnBusy(btn, false);
@@ -4767,6 +4803,10 @@ async function downloadAttachment(emailId, idx, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
     const r = await api('/api/emails/' + encodeURIComponent(emailId));
+    if (r && r.error) {
+      toast('Download failed: ' + errText(r), false);
+      return;
+    }
     const att = r && r.email && Array.isArray(r.email.attachments) ? r.email.attachments[idx] : null;
     if (!att || !att.content) {
       toast('Attachment not available', false);
@@ -6792,6 +6832,10 @@ async function loadDrawerEvents(id, bid) {
   el.dataset.loaded = '1';
   try {
     const r = await api('/api/emails/' + encodeURIComponent(id));
+    if (r && r._unconfirmed) {
+      toast('Error loading email #' + strId + ': ' + errText(r), false);
+      return;
+    }
     if (!r || r.error || !r.email) {
       el.dataset.loaded = '';
       el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
@@ -6918,6 +6962,19 @@ function setBtnBusy(btn, busy, label) {
 function errText(r) {
   if (!r) return 'Unknown error';
   return (r.error || 'Request failed') + (r.reason ? ' (' + r.reason + ')' : '');
+}
+
+const UNCONFIRMED_TEXT = {
+  change: 'Not confirmed: no clear answer from Unsent. The change may have been made. Refresh and check.',
+  create_secret: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh, and delete it if it is there.',
+  rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated, and the old secret may no longer work. Refresh and check.',
+  send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Logs before pressing again.',
+  webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test was sent. Check Deliveries before pressing again.',
+};
+
+function failureText(r, kind, prefix) {
+  if (r && r._unconfirmed) return UNCONFIRMED_TEXT[kind] || UNCONFIRMED_TEXT.change;
+  return (prefix === undefined ? 'Error: ' : prefix) + errText(r);
 }
 
 // Show-once secrets: values live only in this array and the modal DOM, both cleared on close.
@@ -7157,11 +7214,12 @@ async function saveApiKey(ev) {
   const body = { label: label, allowed_from: scope === 'list' ? kfAddrs.slice() : null };
   const btn = document.getElementById('kf-save-btn');
   setBtnBusy(btn, true, 'Saving…');
+  const kind = id ? 'change' : 'create_secret';
   try {
     const r = id
       ? await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: body })
       : await api('/api/api-keys', { method: 'POST', body: body });
-    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    if (r.error) { toast(failureText(r, kind), false); return; }
     closeModal('key-modal');
     await fetchApiKeys();
     if (id) {
@@ -7175,7 +7233,7 @@ async function saveApiKey(ev) {
         ]);
     }
   } catch (e) {
-    toast('Save error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT[kind], false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7188,10 +7246,10 @@ async function toggleApiKey(id, btn) {
   setBtnBusy(btn, true, '…');
   try {
     const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !k.is_active } });
-    if (r.error) toast('Error: ' + errText(r), false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast(k.is_active ? 'Key disabled' : 'Key enabled'); fetchApiKeys(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7209,10 +7267,10 @@ async function revokeApiKey(id) {
   if (!ok) return;
   try {
     const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (r.error) toast('Error: ' + errText(r), false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast('API key revoked'); fetchApiKeys(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
@@ -7327,18 +7385,19 @@ async function saveWebhook(ev) {
   }
   const btn = document.getElementById('wf-save-btn');
   setBtnBusy(btn, true, 'Saving…');
+  const kind = id ? 'change' : 'create_secret';
   try {
     const r = id
       ? await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: body })
       : await api('/api/webhooks', { method: 'POST', body: body });
     if (r._status === 404 && !id) { setWebhooksSupported(false); closeModal('wh-modal'); return; }
-    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    if (r.error) { toast(failureText(r, kind), false); return; }
     closeModal('wh-modal');
     await fetchWebhooks();
     if (id) toast('Webhook updated');
     else revealWebhookSecret('Webhook endpoint added', r.secret);
   } catch (e) {
-    toast('Save error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT[kind], false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7356,10 +7415,10 @@ async function toggleWebhook(id, btn) {
   setBtnBusy(btn, true, '…');
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !w.is_active } });
-    if (r.error) toast('Error: ' + errText(r), false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast(w.is_active ? 'Webhook disabled' : 'Webhook enabled'); fetchWebhooks(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7371,11 +7430,11 @@ async function rotateWebhookSecret(id) {
   if (!confirm('Rotate the signing secret for ' + w.url + '? For 24 hours deliveries are signed with both the new and the old secret.')) return;
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/rotate-secret', { method: 'POST', body: {} });
-    if (r.error) { toast('Error: ' + errText(r), false); return; }
+    if (r.error) { toast(failureText(r, 'rotate_secret'), false); return; }
     fetchWebhooks();
     revealWebhookSecret('New signing secret', r.secret);
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.rotate_secret, false);
   }
 }
 
@@ -7391,10 +7450,10 @@ async function deleteWebhook(id) {
   if (!ok) return;
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (r.error) toast('Error: ' + errText(r), false);
+    if (r.error) toast(failureText(r, 'change'), false);
     else { toast('Webhook deleted'); fetchWebhooks(); fetchInbound(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
@@ -7510,12 +7569,12 @@ async function saveInbound(ev) {
     const r = old
       ? await api('/api/inbound-addresses/' + encodeURIComponent(old.id), { method: 'PATCH', body: body })
       : await api('/api/inbound-addresses', { method: 'POST', body: body });
-    if (!r.inbound_address) { toast('Error: ' + errText(r), false); return; }
+    if (!r.inbound_address) { toast(failureText(r, 'change'), false); return; }
     closeModal('inbound-modal');
     toast(old ? 'Address updated' : 'Address added');
     fetchInbound();
   } catch (e) {
-    toast('Save error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7527,10 +7586,10 @@ async function toggleInbound(id, btn) {
   setBtnBusy(btn, true, '…');
   try {
     const r = await api('/api/inbound-addresses/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !a.is_active } });
-    if (!r.inbound_address) toast('Error: ' + errText(r), false);
+    if (!r.inbound_address) toast(failureText(r, 'change'), false);
     else { toast(a.is_active ? 'Address disabled' : 'Address enabled'); fetchInbound(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -7548,10 +7607,10 @@ async function deleteInbound(id) {
   if (!ok) return;
   try {
     const r = await api('/api/inbound-addresses/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (!r.success) toast('Error: ' + errText(r), false);
+    if (!r.success) toast(failureText(r, 'change'), false);
     else { toast('Address deleted'); fetchInbound(); }
   } catch (e) {
-    toast('Error: ' + e.message, false);
+    toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
@@ -7574,7 +7633,7 @@ async function testWebhook(id) {
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/test', { method: 'POST', body: {} });
     if (r.error && r.delivered === undefined) {
-      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(errText(r)) + '</div></div>';
+      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(failureText(r, 'webhook_test', '')) + '</div></div>';
     } else if (r.delivered) {
       res.innerHTML = '<div class="result-banner ok"><span class="rb-mark">✓</span><div><b>Test event delivered.</b> The endpoint answered HTTP ' + esc(r.status) + '.</div></div>';
     } else {
@@ -7583,7 +7642,7 @@ async function testWebhook(id) {
         + (r.error ? '<span class="mono" style="font-size:12px">' + escWrap(r.error) + '</span>' : '') + '</div></div>';
     }
   } catch (e) {
-    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(e.message) + '</div></div>';
+    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(UNCONFIRMED_TEXT.webhook_test) + '</div></div>';
   }
   loadDeliveries();
   fetchWebhooks();
