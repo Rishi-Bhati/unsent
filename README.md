@@ -375,6 +375,8 @@ After no clear answer:
 
 While an email waits, its status is `queued` (or `sending` while Resend is asked), and `next_try_at` has the time of the next try. `GET /api/emails`, `GET /api/emails/{id}` and the `email.failed` webhook carry `delivery_uncertain`.
 
+**On Cloudflare's free plan:** the plan allows [10 ms of CPU time per run](https://developers.cloudflare.com/workers/platform/limits/#cpu-time). A run with waiting email can use more: up to 121 ms in our test. In that test, on 27 December 2026, 500 emails waited during an outage of stand-in providers. Cloudflare stopped none of the 51 runs that sent them, and every email arrived once, the last one about 51 minutes after the outage. Cloudflare may apply the limit more strictly at another time. The paid plan allows 30 seconds per run by default.
+
 ### Send Again
 
 A finally failed email can be put back into the queue with **Send again** in the dashboard logs, or with `POST /api/emails/{id}/send-again`, signed like `POST /api/send`:
