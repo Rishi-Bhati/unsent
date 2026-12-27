@@ -255,7 +255,7 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
   npx wrangler d1 execute DB --remote --command "DROP INDEX IF EXISTS idx_emails_idempotency_key"
   ```
 
-  An email that is being sent in the very moment you go back can go out twice: 1.2.1 sends it again if it never saw the answer.
+  An email that is being sent when you go back, or that waits for Resend's confirmation, can go out twice, or be shown as failed although it arrived: 1.2.1 does not know what happened to it.
 
 - **The data itself is damaged**: load the backup into a new, empty database with the commands below, then put its name and ID into `wrangler.toml` and run `npm run deploy`. Everything since the backup is missing, and emails that were still queued in it are sent, even if they went out after the backup was made.
 
@@ -381,7 +381,7 @@ A finally failed email can be put back into the queue with **Send again** in the
 
 `updated_at` is the value from the email you looked at, so a repeated request does not send twice. The answer is `202`, and the tries start again from the beginning. If the email fails again, `email.failed` is sent again with a new event ID. A managed API key can send only its own emails again.
 
-If the email is uncertain at Resend, it goes to Resend under its old `Idempotency-Key` for up to 23 hours, so it does not arrive twice. After a refusal that Resend has stored under that key, Resend would only repeat the refusal, so a confirmed "Send again" uses a new key.
+If the email is uncertain at Resend, it goes to Resend under its old `Idempotency-Key` for up to 23 hours, so it does not arrive twice. This holds as long as the provider keeps the same Resend API key. After a refusal that Resend has stored under that key, Resend would only repeat the refusal, so a confirmed "Send again" uses a new key, and the email can then arrive twice.
 
 | `409` code | Meaning |
 |---|---|
