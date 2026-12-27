@@ -77,6 +77,8 @@ It asks for the dashboard username, Worker name and (optionally) a custom domain
 
 Secrets are generated with a CSPRNG and written to `.env` with mode `600`. An existing `.env` is never modified, and an existing D1 database is reused rather than duplicated, so the script is safe to re-run. `API_KEY`, `API_SECRET`, `ENCRYPTION_KEY` and `ADMIN_PASSWORD` are honoured if you export them first.
 
+<a id="workers-dev-name"></a>If your Cloudflare account has never had a Worker, it may not have a `workers.dev` name yet, and the first deploy needs one unless you use a custom domain. In a terminal, `npm run deploy` asks for the name. With `--yes`, or when the installer is piped from `curl`, the deploy stops instead and prints a link: open it, choose a name, and run `./install.sh` again in the `unsent` folder. The name is part of your public URL and is shared by all Workers in the account.
+
 Once it finishes, the generated credentials are saved in `.env`. Sign in to the dashboard with them. Pass `--show-secrets` to print them at the end as well.
 
 ### Manual install
@@ -196,6 +198,8 @@ npm run deploy
 
 `npm run deploy` applies any pending D1 migrations to the production database before deploying, so the schema is always updated before the new code goes live.
 
+If wrangler says that you need to register a `workers.dev` subdomain, see [the note above](#workers-dev-name).
+
 Once deployed, your live service URL will be displayed in the terminal:
 `https://<name in wrangler.toml>.<your-subdomain>.workers.dev`
 
@@ -236,7 +240,7 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
    npm run deploy
    ```
 
-5. Check it: `https://<your-service>/api/health` answers with `"status":"ok"`, you can sign in, and a test email arrives.
+5. Wait about half a minute, because Cloudflare can keep running the old code for a moment after a deploy. Then check it: `https://<your-service>/api/health` answers with `"status":"ok"`, you can sign in, and a test email arrives.
 
 ### If an upgrade goes wrong
 
@@ -420,6 +424,12 @@ Every delivery is `POST <url>` with JSON body and these headers:
 - `Unsent-Webhook-Timestamp`: Unix timestamp in seconds for this attempt
 - `Unsent-Signature`: `v1=<hex>` (space-separated `v1=<new> v1=<old>` during the 24-hour window after `rotate-secret`)
 - `User-Agent`: `Unsent-Webhooks/1`
+
+If the receiver is another Worker on the same `workers.dev` name as Unsent, Cloudflare blocks the call and the delivery fails with `HTTP 404`, although the same URL works from outside. Allow it by adding a flag in `wrangler.toml`, then run `npm run deploy`:
+
+```toml
+compatibility_flags = [ "nodejs_compat", "global_fetch_strictly_public" ]
+```
 
 The signature is the lowercase hex HMAC-SHA256 of `<Unsent-Webhook-Id>.<Unsent-Webhook-Timestamp>.<raw_body>`, keyed with the full webhook secret string (including the `whsec_` prefix) as UTF-8. Reject timestamps outside ±300 seconds and compare signatures in constant time.
 
