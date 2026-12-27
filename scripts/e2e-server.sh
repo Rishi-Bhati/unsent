@@ -53,7 +53,7 @@ cat > "$dir/server/wrangler.toml" <<TOML
 name = "unsent-e2e-$port"
 main = "src/index.ts"
 compatibility_date = "2024-05-29"
-compatibility_flags = [ "nodejs_compat" ]
+compatibility_flags = [ "nodejs_compat", "global_fetch_strictly_public" ]
 
 [[d1_databases]]
 binding = "DB"

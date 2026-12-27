@@ -425,7 +425,7 @@ Every delivery is `POST <url>` with JSON body and these headers:
 - `Unsent-Signature`: `v1=<hex>` (space-separated `v1=<new> v1=<old>` during the 24-hour window after `rotate-secret`)
 - `User-Agent`: `Unsent-Webhooks/1`
 
-If the receiver is another Worker on the same `workers.dev` name as Unsent, Cloudflare blocks the call and the delivery fails with `HTTP 404`, although the same URL works from outside. Allow it by adding a flag in `wrangler.toml`, then run `npm run deploy`:
+Only if your `wrangler.toml` is from 1.2.1 or older and does not have the second flag below: a webhook to another Worker on the same `workers.dev` name as Unsent fails with `HTTP 404`, because Cloudflare blocks the call, although the same URL works from outside. Add the flag to `wrangler.toml`, then run `npm run deploy`:
 
 ```toml
 compatibility_flags = [ "nodejs_compat", "global_fetch_strictly_public" ]

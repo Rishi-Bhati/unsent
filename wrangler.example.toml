@@ -1,7 +1,7 @@
 name = "unsent"
 main = "src/index.ts"
 compatibility_date = "2024-05-29"
-compatibility_flags = [ "nodejs_compat" ]
+compatibility_flags = [ "nodejs_compat", "global_fetch_strictly_public" ]
 
 # Optional: set your Cloudflare account ID if you belong to multiple accounts
 # account_id = "your-cloudflare-account-id"
