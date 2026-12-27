@@ -401,19 +401,13 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 /**
- * Fan out an email lifecycle event to all matching active webhooks and insert
- * pending rows into the `webhook_deliveries` outbox.
+ * The statements that put an email event into the `webhook_deliveries` outbox, one for each matching active
+ * webhook. With `onlyIf` they do nothing unless the email matches this condition at that moment.
  */
-export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): Promise<number> {
-  let rows: WebhookRow[];
-  try {
-    const res = await env.DB.prepare('SELECT * FROM webhooks WHERE is_active = 1').all<WebhookRow>();
-    rows = res.results || [];
-  } catch (err) {
-    console.error('Failed to query webhooks for fan-out:', err);
-    return 0;
-  }
-
+export async function emailEventInserts(
+  env: Env, input: EmitEmailWebhookInput, onlyIf?: { sql: string; values: unknown[] }
+): Promise<D1PreparedStatement[]> {
+  const { results: rows } = await env.DB.prepare('SELECT * FROM webhooks WHERE is_active = 1').all<WebhookRow>();
   const emailApiKeyId = input.email.api_key_id ?? null;
   const matching = rows.filter(w => {
     const events = parseEventsJson(w.events_json);
@@ -422,7 +416,7 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
     return true;
   });
 
-  if (matching.length === 0) return 0;
+  if (matching.length === 0) return [];
 
   const now = Date.now();
   const eventId = `evt_${randomHex(16)}`;
@@ -454,22 +448,28 @@ export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): 
   };
   const payloadJson = JSON.stringify(payload);
 
-  let enqueued = 0;
-  for (const w of matching) {
-    try {
-      await env.DB.prepare(`
-        INSERT INTO webhook_deliveries (
-          webhook_id, event_id, event_type, payload_json, status,
-          attempts, next_attempt_at, created_at, updated_at
-        )
-        VALUES (?1, ?2, ?3, ?4, 'pending', 0, ?5, ?5, ?5)
-      `).bind(w.id, eventId, input.type, payloadJson, now).run();
-      enqueued++;
-    } catch (err) {
-      console.error(`Failed to enqueue webhook delivery for ${w.id}:`, err);
-    }
+  const condition = onlyIf?.values ?? [];
+  const at = (n: number) => `?${condition.length + n}`;
+  return matching.map((w) => env.DB.prepare(`
+    INSERT INTO webhook_deliveries (
+      webhook_id, event_id, event_type, payload_json, status,
+      attempts, next_attempt_at, created_at, updated_at
+    )
+    SELECT ${at(1)}, ${at(2)}, ${at(3)}, ${at(4)}, 'pending', 0, ${at(5)}, ${at(5)}, ${at(5)}
+    ${onlyIf ? `FROM emails WHERE ${onlyIf.sql}` : ''}
+  `).bind(...condition, w.id, eventId, input.type, payloadJson, now));
+}
+
+/** Put an event that does not end a mail (opened, bounced, ...) into the outbox. Returns the number of rows. */
+export async function emitEmailWebhook(env: Env, input: EmitEmailWebhookInput): Promise<number> {
+  try {
+    const inserts = await emailEventInserts(env, input);
+    if (inserts.length > 0) await env.DB.batch(inserts);
+    return inserts.length;
+  } catch (err) {
+    console.error('Failed to store an event for the webhooks:', err);
+    return 0;
   }
-  return enqueued;
 }
 
 /**

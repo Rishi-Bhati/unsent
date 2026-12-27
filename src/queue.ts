@@ -37,7 +37,7 @@ import {
   type ProviderSendResult,
   type EmailMessage,
 } from './providers';
-import { emitEmailWebhook, dispatchDueWebhookDeliveries } from './webhooks';
+import { emailEventInserts, dispatchDueWebhookDeliveries, type EmitEmailWebhookInput } from './webhooks';
 
 export interface Env {
   DB: D1Database;
@@ -667,16 +667,39 @@ async function changed(statement: D1PreparedStatement): Promise<boolean> {
   return false;
 }
 
+/**
+ * End a mail and store its event for the webhooks, both or neither: `update` must have `mail.sql` as its
+ * condition. If that fails again and again, the end counts more than the event and is stored alone.
+ */
+async function endWithEvent(
+  run: QueueRun, mail: { sql: string; values: unknown[] }, update: D1PreparedStatement, event: EmitEmailWebhookInput
+): Promise<boolean> {
+  for (const wait of [200, 800, 800, 0]) {
+    try {
+      const inserts = wait ? await emailEventInserts(run.env, event, mail) : [];
+      const stored = ((await run.env.DB.batch([...inserts, update])).at(-1)?.meta?.changes ?? 0) > 0;
+      if (stored) run.webhooksEnqueued += inserts.length;
+      return stored;
+    } catch (err) {
+      if (!wait) throw err;
+      console.error('Database error while storing a result, trying again:', err);
+      await pause(wait);
+    }
+  }
+  return false;
+}
+
 /** The provider has the mail. This counts even if another run has decided something else meanwhile. */
 async function markSent(
   run: QueueRun, email: EmailRow, history: HistoryEntry[], route: Route, messageId: string | null
 ): Promise<void> {
   const { provider } = route;
-  const stored = await changed(run.env.DB.prepare(`
+  const mail = { sql: "id = ?1 AND status != 'sent'", values: [email.id] };
+  const stored = await endWithEvent(run, mail, run.env.DB.prepare(`
     UPDATE emails
     SET status = 'sent', provider_used = ?2, delivered_provider_id = ?3, provider_message_id = ?4,
         from_email = ?5, from_name = ?6, failover_history = ?7, error = NULL, updated_at = ?8
-    WHERE id = ?1 AND status != 'sent'
+    WHERE ${mail.sql}
   `).bind(
     email.id,
     provider ? `${provider.name} (${provider.type})` : 'Default Env SMTP',
@@ -686,10 +709,7 @@ async function markSent(
     route.fromName,
     writeHistory(history),
     Date.now()
-  ));
-  if (!stored) return;
-  console.log(`Email ID ${email.id} sent via "${route.name}".`);
-  run.webhooksEnqueued += await emitEmailWebhook(run.env, {
+  ), {
     type: 'email.sent',
     email,
     status: 'sent',
@@ -701,6 +721,7 @@ async function markSent(
     providerMessageId: messageId,
     error: null,
   });
+  if (stored) console.log(`Email ID ${email.id} sent via "${route.name}".`);
 }
 
 /** Resend may have the mail: it stays `sending` until a repeat of the same request settles it. */
@@ -743,12 +764,10 @@ async function failForGood(
   run: QueueRun, email: EmailRow, history: HistoryEntry[], error: string, uncertain: boolean
 ): Promise<void> {
   const attempts = finalAttempts((email.attempts || 0) + 1);
-  const stored = await changed(run.env.DB.prepare(
-    `UPDATE emails SET status = 'failed', error = ?3, failover_history = ?4, attempts = ?5, updated_at = ?6
-     WHERE id = ?1 AND status = ?7 AND updated_at = ?2`
-  ).bind(email.id, email.updated_at, error, writeHistory(history), attempts, Date.now(), email.status));
-  if (!stored) return;
-  run.webhooksEnqueued += await emitEmailWebhook(run.env, {
+  const mail = { sql: 'id = ?1 AND updated_at = ?2 AND status = ?3', values: [email.id, email.updated_at, email.status] };
+  await endWithEvent(run, mail, run.env.DB.prepare(
+    `UPDATE emails SET status = 'failed', error = ?4, failover_history = ?5, attempts = ?6, updated_at = ?7 WHERE ${mail.sql}`
+  ).bind(...mail.values, error, writeHistory(history), attempts, Date.now()), {
     type: 'email.failed',
     email,
     status: 'failed',

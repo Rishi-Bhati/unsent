@@ -558,6 +558,39 @@ describe('retries', () => {
       });
     }
 
+    test('the end of a mail and its event are stored together, also after database errors', async () => {
+      const res = await apiRequest('POST', '/api/webhooks', {
+        token, body: { url: `${getEnv().fakeProviderUrl}/none`, events: ['email.sent'] },
+      });
+      assert.equal(res.status, 201, res.rawText);
+      const hook = res.data.webhook.id;
+      const events = async (id) => (await localD1(`SELECT COUNT(*) AS n FROM webhook_deliveries
+        WHERE webhook_id = '${hook}' AND event_type = 'email.sent' AND json_extract(payload_json, '$.data.email_id') = ${id}`))[0].n;
+      const breakEvents = () => localD1(`CREATE TRIGGER test_no_events BEFORE INSERT ON webhook_deliveries
+        WHEN NEW.webhook_id = '${hook}' BEGIN SELECT RAISE(ABORT, 'broken for a test'); END`);
+      const repair = () => localD1('DROP TRIGGER IF EXISTS test_no_events');
+      try {
+        const provider = await addProvider('postmark');
+        const accepted = async (n) => { for (let i = 0; i < 100 && acceptedBy(provider) < n; i++) await pause(50); };
+        await breakEvents();
+        const short = await send({ provider_id: provider.id });
+        await accepted(1);
+        await repair();
+        await waitFor(short, 'sent', (e) => e.status === 'sent');
+        assert.equal(await events(short), 1, 'the event was stored once it could be');
+
+        await breakEvents();
+        const long = await send({ provider_id: provider.id });
+        await accepted(2);
+        await waitFor(long, 'sent', (e) => e.status === 'sent');
+        assert.equal(await events(long), 0);
+        assert.equal(acceptedBy(provider), 2);
+      } finally {
+        await repair();
+        await apiRequest('DELETE', `/api/webhooks/${hook}`, { token });
+      }
+    });
+
     test('a try that cannot be recorded is not made', async () => {
       const provider = await addProvider('resend');
       const id = await withBrokenUpdates("NEW.failover_history LIKE '%trying%'", async () => {
