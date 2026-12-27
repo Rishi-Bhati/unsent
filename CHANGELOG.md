@@ -90,6 +90,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A provider's daily send count can no longer be reset twice across UTC midnight: the reset date now only moves forward, and a request that loses the reset race reads the current count and date back from the database.
 - `install.sh`, when run again: it keeps a custom domain and the chosen Cloudflare account, writes `routes` above the first table (below one, Wrangler ignored it), picks the database with exactly the given name, and `--local-only` writes `.dev.vars` so you can sign in locally. `--ref` also switches a clone that already exists.
 - `--db-name` works: the migration scripts in `package.json` use the binding `DB` instead of the default database name, so installing and `npm run deploy` no longer fail with another name.
 - Dashboard: clearer wording for errors, attempts and times, the whole deliveries table fits its dialog, and scrollbars follow the dark theme.
