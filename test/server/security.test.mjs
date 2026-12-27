@@ -723,10 +723,14 @@ describe('Security audit regression tests (SEC-01 .. SEC-11)', () => {
     const capProvState = listAfterCap.data.providers.find((p) => p.id === capProv.id);
     assert.equal(capProvState.daily_sent_count, 2);
 
-    // 3. Static verification of conditional midnight reset & atomic quota SQL guards
+    // 3. Static verification of conditional forward-only midnight reset & atomic quota SQL guards
     const provSrc = readFileSync(join(REPO_ROOT, 'src', 'providers.ts'), 'utf8');
-    const resetMatches = provSrc.match(/AND \(last_reset_date IS NULL OR last_reset_date != \?1\)/g) || [];
-    assert.equal(resetMatches.length, 2, 'both midnight reset UPDATEs must guard last_reset_date');
+    assert.ok(!/last_reset_date\s*!=\s*\?1/.test(provSrc), 'midnight reset must never move last_reset_date backward with !=');
+    const resetUpdates = provSrc.match(/UPDATE providers SET daily_sent_count = 0[^\n]*/g) || [];
+    assert.equal(resetUpdates.length, 1, 'daily reset UPDATE must live in one shared helper');
+    assert.match(resetUpdates[0], /AND \(last_reset_date IS NULL OR last_reset_date < \?1\)/, 'midnight reset UPDATE must only move forward');
+    const resetCalls = provSrc.match(/await resetDailyQuotaIfNeeded\(/g) || [];
+    assert.equal(resetCalls.length, 2, 'both getActiveProviders and getProviderById must use resetDailyQuotaIfNeeded');
     assert.ok(provSrc.includes('WHERE id = ?2 AND (daily_limit <= 0 OR daily_sent_count < daily_limit)'));
   });
 

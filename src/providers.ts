@@ -223,6 +223,31 @@ export async function getAllProviders(db: D1Database): Promise<ProviderRecord[]>
 }
 
 /**
+ * Reset a provider's daily count when its stored UTC date is earlier than `today` (never backward).
+ * If another request updated the row first, refresh the in-memory count and date from the database.
+ */
+async function resetDailyQuotaIfNeeded(db: D1Database, p: ProviderRecord, today: string): Promise<void> {
+  if (p.last_reset_date && p.last_reset_date >= today) return;
+
+  const res = await db.prepare(
+    `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3 AND (last_reset_date IS NULL OR last_reset_date < ?1)`
+  ).bind(today, Date.now(), p.id).run();
+  if ((res.meta?.changes ?? 0) > 0) {
+    p.daily_sent_count = 0;
+    p.last_reset_date = today;
+    return;
+  }
+
+  const current = await db.prepare(
+    `SELECT daily_sent_count, last_reset_date FROM providers WHERE id = ?1`
+  ).bind(p.id).first<{ daily_sent_count: number; last_reset_date: string }>();
+  if (current) {
+    p.daily_sent_count = current.daily_sent_count;
+    p.last_reset_date = current.last_reset_date;
+  }
+}
+
+/**
  * Fetch active providers, automatically checking & resetting daily quotas if day changed
  */
 export async function getActiveProviders(db: D1Database): Promise<ProviderRecord[]> {
@@ -230,17 +255,8 @@ export async function getActiveProviders(db: D1Database): Promise<ProviderRecord
   const providers = await getAllProviders(db);
   const active = providers.filter(p => p.is_active === 1);
 
-  // Check if any provider needs daily reset
   for (const p of active) {
-    if (p.last_reset_date !== today) {
-      const res = await db.prepare(
-        `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3 AND (last_reset_date IS NULL OR last_reset_date != ?1)`
-      ).bind(today, Date.now(), p.id).run();
-      if ((res.meta?.changes ?? 0) > 0) {
-        p.daily_sent_count = 0;
-      }
-      p.last_reset_date = today;
-    }
+    await resetDailyQuotaIfNeeded(db, p, today);
   }
 
   return active;
@@ -256,16 +272,7 @@ export async function getProviderById(db: D1Database, id: string): Promise<Provi
 
   if (!p) return null;
 
-  const today = getTodayUtc();
-  if (p.last_reset_date !== today) {
-    const res = await db.prepare(
-      `UPDATE providers SET daily_sent_count = 0, last_reset_date = ?1, updated_at = ?2 WHERE id = ?3 AND (last_reset_date IS NULL OR last_reset_date != ?1)`
-    ).bind(today, Date.now(), p.id).run();
-    if ((res.meta?.changes ?? 0) > 0) {
-      p.daily_sent_count = 0;
-    }
-    p.last_reset_date = today;
-  }
+  await resetDailyQuotaIfNeeded(db, p, getTodayUtc());
   return p;
 }
 
