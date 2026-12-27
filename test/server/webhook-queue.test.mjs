@@ -1,5 +1,5 @@
-// The dispatcher runs every minute, so its queries must not read the whole queue of waiting webhook
-// deliveries. This takes the statements it really runs and asks SQLite how it would run them.
+// The webhook dispatcher and the email queue run every minute, so their queries must not read all that waits
+// again and again. This takes the statements they really run and asks SQLite how it would run them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -9,10 +9,10 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-/** src/webhooks.ts for Node.js; the Workers-only socket module is left empty, nothing here uses it. */
-async function loadWebhooks() {
+/** A file of src/ for Node.js; the Workers-only socket module is left empty, nothing here uses it. */
+async function load(file) {
   const { outputFiles } = await build({
-    entryPoints: [`${root}src/webhooks.ts`],
+    entryPoints: [`${root}src/${file}`],
     bundle: true,
     write: false,
     platform: 'node',
@@ -31,7 +31,7 @@ async function loadWebhooks() {
 
 /** The statements of one dispatcher run on an empty queue. */
 async function statementsOfRun(env) {
-  const { dispatchDueWebhookDeliveries } = await loadWebhooks();
+  const { dispatchDueWebhookDeliveries } = await load('webhooks.ts');
   const statements = [];
   const statement = { bind: () => statement, run: async () => ({ meta: { changes: 0 } }), all: async () => ({ results: [] }) };
   const DB = { prepare: (sql) => { statements.push(sql); return statement; } };
@@ -39,12 +39,17 @@ async function statementsOfRun(env) {
   return statements;
 }
 
-test('a dispatcher run does not read the whole queue of waiting deliveries', async () => {
+/** An empty database, as a function that returns the steps in which SQLite would run a statement. */
+function planner() {
   const db = new DatabaseSync(':memory:');
   for (const file of readdirSync(`${root}migrations`).filter((f) => f.endsWith('.sql')).sort()) {
     db.exec(readFileSync(`${root}migrations/${file}`, 'utf8'));
   }
-  const plan = (sql) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all();
+  return (sql) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all();
+}
+
+test('a dispatcher run does not read the whole queue of waiting deliveries', async () => {
+  const plan = planner();
 
   const [switchedOff, due, ...rest] = await statementsOfRun({});
   assert.deepEqual(rest, []);
@@ -59,4 +64,20 @@ test('a dispatcher run does not read the whole queue of waiting deliveries', asy
   assert.ok(scan, steps.map((r) => r.detail).join('\n'));
   const siblings = steps.filter((r) => r.parent === scan.parent).map((r) => r.detail);
   assert.ok(!siblings.some((d) => d.includes('TEMP B-TREE')), siblings.join('\n'));
+});
+
+test('a queue run looks through the waiting emails once, not again for each email it sends', async () => {
+  const plan = planner();
+  const { processQueue } = await load('queue.ts');
+  const statements = [];
+  const statement = { bind: () => statement, run: async () => ({ meta: { changes: 0 } }), all: async () => ({ results: [] }), first: async () => null };
+  const DB = { prepare: (sql) => { statements.push(sql); return statement; }, batch: async () => [] };
+  await processQueue({ DB });
+
+  const plans = statements.map((sql) => ({ sql, steps: plan(sql).map((r) => r.detail).join('\n') }));
+  assert.equal(plans.filter((p) => p.steps.includes('idx_emails_next_try')).length, 1);
+  const pick = plans.filter((p) => /UPDATE emails\s+SET status = 'sending'/.test(p.sql));
+  assert.equal(pick.length, 1);
+  assert.match(pick[0].steps, /SEARCH emails USING INTEGER PRIMARY KEY/);
+  assert.doesNotMatch(pick[0].steps, /idx_emails_(next_try|status)/);
 });
