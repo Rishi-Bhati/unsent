@@ -238,15 +238,18 @@ describe('retries', () => {
     return id;
   }
 
-  async function credentialsHash(provider) {
-    const [{ credentials_json }] = await localD1(`SELECT credentials_json FROM providers WHERE id = '${provider.id}'`);
-    return createHash('sha256').update(credentials_json).digest('hex').slice(0, 16);
+  const credentialsHash = (provider) => createHash('sha256').update(`key-${provider.id}`).digest('hex').slice(0, 16);
+
+  /** Save a provider as the dashboard does. */
+  async function saveProvider(provider, fields) {
+    const res = await apiRequest('PUT', '/api/providers', { token, body: { id: provider.id, ...fields } });
+    assert.equal(res.status, 200, res.rawText);
   }
 
   const openAt = async (provider, extra = {}) => ({
     provider: provider.name, type: provider.type, provider_id: provider.id, outcome: 'trying', error: '',
     ...(provider.type === 'resend' ? {
-      key: 'unsent-left-1', from_email: provider.from_email, from_name: 'First Name', credentials_hash: await credentialsHash(provider),
+      key: 'unsent-left-1', from_email: provider.from_email, from_name: 'First Name', credentials_hash: credentialsHash(provider),
     } : {}),
     ...extra,
   });
@@ -381,15 +384,27 @@ describe('retries', () => {
       });
     }
 
-    for (const [what, sql] of Object.entries({
-      'credentials changed': "credentials_json = credentials_json || ' '",
-      'provider switched off': 'is_active = 0',
+    test('Resend, unconfirmed, provider saved again with the same key: confirmed', async () => {
+      const provider = await addProvider('resend', [{ accept: true, end: 'cut' }]);
+      const id = await send({ provider_id: provider.id });
+      await waitFor(id, 'waiting', waiting);
+      await saveProvider(provider, { name: 'Another name', from_name: 'Another sender', credentials: { api_key: `key-${provider.id}` } });
+      await age(id, 61 * MINUTES);
+      await runQueue();
+      await waitFor(id, 'sent', (e) => e.status === 'sent');
+      assert.equal(new Set(requestsOf(provider).map((r) => r.raw)).size, 1);
+      assert.equal(acceptedBy(provider), 1);
+    });
+
+    for (const [what, fields] of Object.entries({
+      'another API key': { credentials: { api_key: 'key-of-another-account' } },
+      'provider switched off': { is_active: false },
     })) {
       test(`Resend, unconfirmed, ${what}: uncertain, no second request`, async () => {
         const provider = await addProvider('resend', [{ accept: true, end: 'cut' }]);
         const id = await send({ provider_id: provider.id });
         await waitFor(id, 'waiting', waiting);
-        await localD1(`UPDATE providers SET ${sql} WHERE id = '${provider.id}'`);
+        await saveProvider(provider, fields);
         await age(id, 61 * MINUTES);
         await runQueue();
         await assertFinal(await waitFor(id, 'failed', (e) => e.status === 'failed'), { uncertain: true });

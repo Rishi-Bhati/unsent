@@ -1,4 +1,4 @@
-import { credentialsHash, type EmailRow, type Env } from './queue';
+import { hasSameCredentials, type EmailRow, type Env } from './queue';
 import { getProviderById } from './providers';
 import { LAST_QUICK_TRY, canRepeat, historyForSendAgain, isExpired, needsConfirmation, openEntry, readHistory, writeHistory, type HistoryEntry } from './retry';
 
@@ -63,5 +63,5 @@ export async function sendAgain(env: Env, emailId: number, body: any, apiKeyId: 
 async function canStillRepeat(env: Env, open: HistoryEntry): Promise<boolean> {
   if (!canRepeat(open, Date.now())) return false;
   const provider = await getProviderById(env.DB, open.provider_id || '');
-  return provider?.type === 'resend' && provider.is_active === 1 && await credentialsHash(provider) === open.credentials_hash;
+  return provider?.type === 'resend' && provider.is_active === 1 && await hasSameCredentials(env, provider, open);
 }

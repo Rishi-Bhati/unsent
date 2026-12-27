@@ -24,7 +24,7 @@ import {
   type HistoryEntry,
   type RunBudget,
 } from './retry';
-import { credentialKeys, sha256Hex } from './crypto';
+import { credentialKeys, decryptCredentials, sha256Hex } from './crypto';
 import { assertDeliverableMessage, safeDisplayName } from './validation';
 import {
   isDisallowedHost,
@@ -354,7 +354,7 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
       entry.key = nextResendKey(email, [...history, ...tries]);
       entry.from_email = route.fromEmail;
       entry.from_name = route.fromName;
-      entry.credentials_hash = await credentialsHash(provider);
+      entry.credentials_hash = await credentialsHash(env, provider);
     }
     let stillOurs = false;
     try {
@@ -417,7 +417,7 @@ async function repeatAtResend(
     return waitForConfirmation(run, email, history);
   }
   if (!provider || provider.type !== 'resend' || provider.is_active !== 1) return stop('The provider is not active any more');
-  if (await credentialsHash(provider) !== open.credentials_hash) return stop('The credentials of the provider were changed since');
+  if (!await hasSameCredentials(run.env, provider, open)) return stop('The credentials of the provider were changed since');
 
   // The sender as in the first request, whatever the provider entry says now.
   const route: Route = {
@@ -448,9 +448,24 @@ async function repeatAtResend(
 const noProvider = (error: string, outcome: 'permanent' | 'temporary'): HistoryEntry =>
   ({ provider: 'None', type: 'none', error, timestamp: Date.now(), outcome });
 
-/** Recognizes changed credentials. For the stored history only, never for an API answer. */
-export const credentialsHash = async (provider: ProviderRecord): Promise<string> =>
-  (await sha256Hex(provider.credentials_json)).slice(0, 16);
+/**
+ * Recognizes another API key, not merely one that was saved again. For the stored history only, never for an
+ * API answer. Nothing if the key can't be read.
+ */
+export async function credentialsHash(env: Env, provider: ProviderRecord): Promise<string | undefined> {
+  try {
+    const { api_key: apiKey } = await decryptCredentials(provider.credentials_json, credentialKeys(env));
+    return apiKey ? (await sha256Hex(String(apiKey))).slice(0, 16) : undefined;
+  } catch (err) {
+    console.error(`Failed to read the credentials of provider "${provider.name}":`, err);
+    return undefined;
+  }
+}
+
+/** Whether the provider still has the API key of an earlier request. */
+export async function hasSameCredentials(env: Env, provider: ProviderRecord, entry: HistoryEntry): Promise<boolean> {
+  return !!entry.credentials_hash && await credentialsHash(env, provider) === entry.credentials_hash;
+}
 
 /** The stored mail as a message. Throws if the recipients can't be read. */
 function toMessage(email: EmailRow): EmailMessage {
