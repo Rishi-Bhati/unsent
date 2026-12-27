@@ -184,4 +184,116 @@ describe('dashboard: failed and waiting emails', () => {
     const refreshErr = await load(true, async () => ({ error: 'boom', _status: 500 }));
     assert.match(refreshErr.html, /Loading…/, 'keeps existing table content after a first load');
   });
+
+  test('a non-JSON webhook response shows an error and keeps loaded rows', async () => {
+    const make = (apiImpl) => {
+      const body = { innerHTML: '<tr><td colspan="6"><div class="empty-state">Loading…</div></td></tr>' };
+      const toasts = [];
+      const fns = pick(['fetchWebhooks', 'webhooksLoadFailed', 'renderWebhooks', 'errText'], {
+        webhooksLoaded: false,
+        webhooksCache: [],
+        setBtnBusy: () => {},
+        setWebhooksSupported: () => {},
+        renderInbound: () => {},
+        whEventsCell: () => 'events',
+        whScopeLabel: () => 'scope',
+        whLastCell: () => 'last',
+        activeTag: () => 'active',
+        api: apiImpl,
+        esc: String,
+        escWrap: (text) => `<escaped>${text}</escaped>`,
+        toast: (text, ok) => toasts.push([text, ok !== false]),
+        document: { getElementById: (id) => (id === 'wh-body' ? body : null) },
+      });
+      return { ...fns, body, toasts };
+    };
+
+    const html502 = { _status: 502, _text: '<html>502 Bad Gateway</html>' };
+
+    const first = make(async () => html502);
+    await first.fetchWebhooks();
+    assert.ok(!first.body.innerHTML.includes('Loading…'), first.body.innerHTML);
+    assert.ok(!first.body.innerHTML.includes('No webhook endpoints'), first.body.innerHTML);
+    assert.match(first.body.innerHTML, /Could not load the webhooks: <escaped>Request failed<\/escaped>/);
+    assert.deepEqual(first.toasts, [['Error loading webhooks: Request failed', false]]);
+
+    let reply = { webhooks: [{ id: 'wh_1', url: 'https://example.com/hook', is_active: true }] };
+    const loaded = make(async () => reply);
+    await loaded.fetchWebhooks();
+    assert.match(loaded.body.innerHTML, /https:\/\/example\.com\/hook/);
+
+    reply = html502;
+    await loaded.fetchWebhooks();
+    assert.match(loaded.body.innerHTML, /https:\/\/example\.com\/hook/, 'keeps loaded rows');
+    assert.ok(!loaded.body.innerHTML.includes('No webhook endpoints'), loaded.body.innerHTML);
+    assert.deepEqual(loaded.toasts, [['Error loading webhooks: Request failed', false]]);
+    loaded.renderWebhooks();
+    assert.match(loaded.body.innerHTML, /https:\/\/example\.com\/hook/, 'keeps webhooksCache');
+  });
+
+  test('a failed API keys load replaces Loading… and keeps loaded rows', async () => {
+    const make = (apiImpl) => {
+      const body = { innerHTML: '<tr><td colspan="7"><div class="empty-state">Loading…</div></td></tr>' };
+      const toasts = [];
+      const fns = pick(['fetchApiKeys', 'apiKeysLoadFailed', 'renderApiKeys', 'errText'], {
+        apiKeysLoaded: false,
+        apiKeysCache: [],
+        webhooksCache: [],
+        serverApiKey: 'root_12345678',
+        setBtnBusy: () => {},
+        addrChipsCell: () => 'any',
+        activeTag: () => 'active',
+        fmtTimeCell: () => 'never',
+        api: apiImpl,
+        esc: String,
+        escWrap: (text) => `<escaped>${text}</escaped>`,
+        toast: (text, ok) => toasts.push([text, ok !== false]),
+        document: { getElementById: (id) => (id === 'keys-body' ? body : null) },
+      });
+      return { ...fns, body, toasts };
+    };
+
+    const failures = [
+      ['json', async () => ({ error: '<b>boom</b>', _status: 500 }), '<b>boom</b>'],
+      ['html502', async () => ({ _status: 502, _text: '<html>502 Bad Gateway</html>' }), 'Request failed'],
+      ['network', async () => { throw new Error('offline <b>err</b>'); }, 'offline <b>err</b>'],
+    ];
+
+    for (const [name, apiImpl, expected] of failures) {
+      for (const quiet of [false, true]) {
+        const s = make(apiImpl);
+        await s.fetchApiKeys(null, quiet);
+        assert.ok(!s.body.innerHTML.includes('Loading…'), `${name} quiet=${quiet}: ${s.body.innerHTML}`);
+        assert.ok(!s.body.innerHTML.includes('No managed keys yet'), `${name} quiet=${quiet}: ${s.body.innerHTML}`);
+        assert.match(s.body.innerHTML, /colspan="7"/, `${name} quiet=${quiet}`);
+        assert.ok(
+          s.body.innerHTML.includes(`Could not load the API keys: <escaped>${expected}</escaped>`),
+          `${name} quiet=${quiet}: ${s.body.innerHTML}`,
+        );
+        if (quiet) assert.deepEqual(s.toasts, [], `${name} quiet=${quiet}`);
+        else assert.deepEqual(s.toasts, [[`Error loading API keys: ${expected}`, false]], `${name} quiet=${quiet}`);
+      }
+    }
+
+    const row = { id: 'k_1', label: 'Example app', key_prefix: 'unk_abcd', allowed_from: null, is_active: true, created_at: 1, last_used_at: 0 };
+    for (const [name, failImpl, expected] of failures) {
+      let reply = async () => ({ api_keys: [row] });
+      const s = make(() => reply());
+      await s.fetchApiKeys();
+      assert.match(s.body.innerHTML, /Example app/, `${name} initial load`);
+
+      reply = failImpl;
+      await s.fetchApiKeys();
+      assert.match(s.body.innerHTML, /Example app/, `${name} keeps loaded rows`);
+      assert.ok(!s.body.innerHTML.includes('No managed keys yet'), `${name}: ${s.body.innerHTML}`);
+      assert.ok(!s.body.innerHTML.includes('Could not load'), `${name}: ${s.body.innerHTML}`);
+      assert.deepEqual(s.toasts, [[`Error loading API keys: ${expected}`, false]], `${name} toast`);
+      s.renderApiKeys(true);
+      assert.match(s.body.innerHTML, /Example app/, `${name} keeps apiKeysCache`);
+    }
+
+    const unsupported = make(async () => ({ _status: 404, error: 'Not found' }));
+    await unsupported.fetchApiKeys();
+    assert.match(unsupported.body.innerHTML, /Managed API keys need a newer server\./);
+  });
 });

@@ -6957,6 +6957,7 @@ function activeTag(on) {
 
 // ── Keys & Webhooks view ──────────────────────────────────
 let apiKeysCache = [];
+let apiKeysLoaded = false;
 let webhooksCache = [];
 let webhooksLoaded = false;
 const RECEIVED_MAIL = ${receivedMail};
@@ -6980,14 +6981,22 @@ async function fetchApiKeys(btn, quiet) {
       renderApiKeys(false);
       return;
     }
-    if (r.error) { if (!quiet) toast('Error loading API keys: ' + errText(r), false); return; }
-    apiKeysCache = r.api_keys || [];
+    if (!Array.isArray(r.api_keys)) { apiKeysLoadFailed(errText(r), quiet); return; }
+    apiKeysCache = r.api_keys;
+    apiKeysLoaded = true;
     renderApiKeys(true);
   } catch (e) {
-    if (!quiet) toast('Error loading API keys: ' + e.message, false);
+    apiKeysLoadFailed(e.message, quiet);
   } finally {
     setBtnBusy(btn, false);
   }
+}
+
+function apiKeysLoadFailed(message, quiet) {
+  if (!quiet) toast('Error loading API keys: ' + message, false);
+  if (apiKeysLoaded) return;
+  const tb = document.getElementById('keys-body');
+  if (tb) tb.innerHTML = '<tr><td colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the API keys: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 function addrChipsCell(list) {
@@ -7220,7 +7229,7 @@ async function fetchWebhooks(btn) {
     const r = await api('/api/webhooks');
     if (r._status === 404) { setWebhooksSupported(false); return; }
     setWebhooksSupported(true);
-    if (r.error) { webhooksLoadFailed(errText(r)); return; }
+    if (!Array.isArray(r.webhooks)) { webhooksLoadFailed(errText(r)); return; }
     webhooksCache = r.webhooks || [];
     webhooksLoaded = true;
     renderWebhooks();
