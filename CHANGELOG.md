@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
 ### Upgrade notes
 
 - Follow the new step-by-step guide under "Upgrading" in the README: it covers the backup, the order and going back.
@@ -236,6 +238,7 @@ Initial release.
 - Dashboard output escaping fixes, and unified session-token authentication for the dashboard.
 - Hardening pass across the queue and API that resolved concurrency and logic bugs.
 
+[1.3.0]: https://github.com/Rishi-Bhati/unsent/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Rishi-Bhati/unsent/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Rishi-Bhati/unsent/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Rishi-Bhati/unsent/compare/e53e5ba...v1.1.0

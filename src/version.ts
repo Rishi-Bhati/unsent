@@ -1,5 +1,5 @@
 /** Server version reported by GET /api/health. Keep in sync with package.json (test/server/smoke.test.mjs checks it). */
-export const SERVER_VERSION = '1.2.1';
+export const SERVER_VERSION = '1.3.0';
 
 /**
  * Features this server supports, reported by GET /api/health so clients can detect
