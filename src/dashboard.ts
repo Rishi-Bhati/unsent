@@ -498,6 +498,41 @@ export function renderDashboard(receivedMail: boolean): string {
       line-height: 1;
     }
 
+    .tag-sub {
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .error-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--status-staged);
+    }
+
+    .error-box.failed {
+      background: rgba(220, 38, 38, 0.08);
+      border-color: rgba(220, 38, 38, 0.25);
+      color: var(--status-failed);
+    }
+
+    .error-box .btn-subtle { background: var(--bg-card); border-color: var(--border); }
+
+    .error-box-text {
+      flex: 1 1 220px;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
     .tag-dispatched {
       color: var(--status-delivered);
     }
@@ -2554,7 +2589,7 @@ export function renderDashboard(receivedMail: boolean): string {
         <div class="metric-card">
           <div class="metric-title">Struck</div>
           <div class="metric-number" style="color:var(--status-failed)" id="count-failed">0</div>
-          <div class="metric-caption">Failed (tried up to 3 times)</div>
+          <div class="metric-caption">Not sent, or delivery uncertain</div>
         </div>
       </div>
 
@@ -3635,9 +3670,15 @@ document.addEventListener('keydown', function(ev) {
 });
 
 // ── Status Tags ───────────────────────────────────────────
-function sbadge(s, attempts) {
-  // The queue tries a failed email again until it has 3 failed attempts (src/queue.ts).
-  if (s === 'failed' && attempts < 3) return '<span class="status-tag tag-staged" title="The last try failed. Unsent tries again, up to 3 times."><span class="tag-dot">↻</span>Retrying</span>';
+function sbadge(e) {
+  const s = e.status;
+  const tag = function(cls, dot, label, title) {
+    return '<span class="status-tag ' + cls + '"' + (title ? ' title="' + title + '"' : '') + '><span class="tag-dot">' + dot + '</span>' + label + '</span>';
+  };
+  const next = e.next_try_at ? '<div class="tag-sub">next try ' + fmt(e.next_try_at) + '</div>' : '';
+  if (s === 'queued' && e.attempts > 0) return tag('tag-staged', '↻', 'Waiting for next try', 'The last try failed. Unsent tries again by itself.') + next;
+  if (s === 'sending' && e.next_try_at) return tag('tag-staged', '◐', 'Waiting for confirmation', 'Resend did not answer. Unsent repeats the same request, which Resend does not send twice.') + next;
+  if (s === 'failed' && e.delivery_uncertain) return tag('tag-failed', '?', 'Delivery uncertain', 'The provider may have accepted this email.');
   if (s === 'sent') return '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Dispatched</span>';
   if (s === 'queued') return '<span class="status-tag tag-staged"><span class="tag-dot">○</span>Staged</span>';
   if (s === 'sending') return '<span class="status-tag tag-staged"><span class="tag-dot">◐</span>In Transit</span>';
@@ -4610,7 +4651,7 @@ function renderLogRow(e, pfx, cols) {
     + '<td style="text-align:center"><span class="caret-btn" id="caret-' + bid + '">▶</span></td>'
     + '<td class="mono" style="font-size:13px;font-weight:500">' + esc(to) + '</td>'
     + '<td>' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(e.subject || '(no subject)') + attBadge + metaChips(e.metadata, 3, true) + '</td>'
-    + '<td>' + sbadge(e.status, e.attempts) + '</td>'
+    + '<td>' + sbadge(e) + '</td>'
     + '<td>' + tbadge(e.provider_used || 'auto') + '</td>'
     + (cols === 7 ? '<td class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</td>' : '')
     + '<td class="mono" style="font-size:12px;color:var(--text-muted)">' + fmt(e.created_at) + '</td>'
@@ -4627,7 +4668,7 @@ function renderLogRow(e, pfx, cols) {
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Status</div>'
-          + '<div class="meta-v">' + sbadge(e.status, e.attempts) + '</div>'
+          + '<div class="meta-v">' + sbadge(e) + '</div>'
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Execution Latency</div>'
@@ -4639,14 +4680,12 @@ function renderLogRow(e, pfx, cols) {
         + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Failed attempts</div>'
-          + '<div class="meta-v">' + (e.attempts || 0) + ' / 3</div>'
+          + '<div class="meta-v">' + (e.attempts || 0) + '</div>'
         + '</div>'
         + drawerExtraCards(e)
       + '</div>'
       + drawerExtraSections(e, bid)
-      + (e.error_message || e.error
-          ? '<div style="background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.25);border-radius:6px;padding:10px 14px;color:var(--status-failed);font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere;"><b>Error:</b> ' + escWrap(e.error_message || e.error) + '</div>'
-          : '')
+      + errorBox(e)
       + '<div>'
         + '<div class="drawer-tabs">'
           + '<button class="drawer-tab active" onclick="switchBodyTab(event,\\'' + bid + '\\',\\'preview\\')">HTML Preview</button>'
@@ -4667,6 +4706,57 @@ function renderLogRow(e, pfx, cols) {
       + '</div>'
     + '</div></td>'
   + '</tr>';
+}
+
+// What went wrong, and "Send again" once Unsent has given up. Below 3 attempts it has not (src/retry.ts).
+function errorBox(e) {
+  const text = e.error_message || e.error;
+  const givenUp = e.status === 'failed' && e.attempts >= 3;
+  if (!text && !givenUp) return '';
+  const label = e.status === 'failed' ? 'Error:' : e.status === 'queued' ? 'Last try:' : 'Status:';
+  return '<div class="error-box' + (e.status === 'failed' ? ' failed' : '') + '">'
+    + '<div class="error-box-text"><b>' + label + '</b> ' + escWrap(text || 'No details stored') + '</div>'
+    + (givenUp ? '<button class="btn-subtle" onclick="event.stopPropagation();sendEmailAgain(\\'' + esc(e.id) + '\\',this)">Send again</button>' : '')
+    + '</div>';
+}
+
+const sendAgainRunning = Object.create(null);
+async function sendEmailAgain(id, btn) {
+  const e = logEmailCache[String(id)];
+  if (!e || sendAgainRunning[id]) return;
+  sendAgainRunning[id] = true;
+  setBtnBusy(btn, true, 'Sending…');
+  const ask = function(confirmed) {
+    return api('/api/emails/' + encodeURIComponent(id) + '/send-again', {
+      method: 'POST',
+      body: confirmed ? { updated_at: e.updated_at, confirm_uncertain: true } : { updated_at: e.updated_at }
+    });
+  };
+  try {
+    let r = await ask(false);
+    // The server decides whether the email may already have arrived.
+    if (r.code === 'delivery_uncertain') {
+      const ok = await showConfirmModal({
+        title: 'This email may already have arrived',
+        message: 'Unsent cannot tell whether the provider accepted this email. If it did, sending it again can deliver it a second time. '
+          + 'Check in your provider account first, and send again only if it is not there.',
+        confirmLabel: 'Send again anyway',
+        danger: true
+      });
+      if (!ok) return;
+      r = await ask(true);
+    }
+    if (r.error) toast(errText(r), false);
+    else toast('Email queued to be sent again');
+    // Also after a refusal: then the email has changed since this list was loaded.
+    if (document.getElementById('v-logs').classList.contains('active')) await fetchLogs();
+    else await fetchDash();
+  } catch (err) {
+    toast('Error: ' + err.message, false);
+  } finally {
+    delete sendAgainRunning[id];
+    setBtnBusy(btn, false);
+  }
 }
 
 // The logs list only carries attachment metadata, so fetch the full email for the bytes.
@@ -6518,6 +6608,7 @@ function renderApiReference() {
         ['403', '<code>forbidden</code>', 'Requires an admin dashboard session.'],
         ['404', '<code>not_found</code>', 'Unknown route or email.'],
         ['409', '<code>idempotency_key_conflict</code>', 'The key was already used with a different email.'],
+        ['409', '<code>not_failed</code>, <code>email_changed</code>, <code>delivery_uncertain</code>', '<code>send-again</code> only: see that endpoint.'],
         ['413', '<code>payload_too_large</code>', 'The body or attachments exceed the size limits.'],
         ['500', '<code>internal_error</code>', 'Unexpected server failure. Details are in the Worker log only. Retry.'],
         ['500', '<code>server_misconfigured</code>', 'Server settings are invalid. Details are in the Worker log only. Retry once the operator fixes the settings.'],
@@ -6530,6 +6621,14 @@ function renderApiReference() {
         '<li><b>from_email</b>: active providers with that address, by priority.</li>' +
         '<li>Otherwise: all active providers by priority, failing over on errors. <i>Last resort</i> providers go last and <i>direct only</i> providers are skipped.</li>' +
       '</ol>' +
+
+      '<div class="docs-h">When sending fails</div>' +
+      '<ul class="docs-ol" style="list-style:disc">' +
+        '<li><b>Refused for now</b> (rate limit, server error, daily limit, no connection): up to 10 tries in about 23 hours, with gaps of 30 s, 1 min, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h and 12 h. Meanwhile the status is <code>queued</code>, and <code>next_try_at</code> has the time.</li>' +
+        '<li><b>Refused for good</b> by every provider: 3 tries, then <code>failed</code>.</li>' +
+        '<li><b>No answer</b>, so that the provider may have the email: it is not given to another provider. Resend is asked again with the same key, which does not send twice; the status stays <code>sending</code> for up to 23 hours. With other providers the email ends as <code>failed</code> with <code>"delivery_uncertain": true</code>.</li>' +
+        '<li>A failed email can be sent again from the logs or with <code>POST /api/emails/:id/send-again</code>.</li>' +
+      '</ul>' +
     '</section>' +
 
     '<section class="docs-ref-section">' +
@@ -6537,6 +6636,8 @@ function renderApiReference() {
       '<p class="docs-sub">The GET endpoints need only the <code>X-API-Key</code> header. No signing. <code>DELETE</code> requires an admin dashboard session, so an API key alone returns <code>403 forbidden</code>.</p>' +
       docEndpoint('GET', '/api/emails/:id', 'One email, including attachment content and <code>idempotency_key</code>') +
       docEndpoint('DELETE', '/api/emails/:id', 'Delete an email record. Requires an admin dashboard session.') +
+      docEndpoint('POST', '/api/emails/:id/send-again', 'Queue a finally failed email once more. Signed like <code>POST /api/send</code>.') +
+      '<p class="docs-sub">Body: <code>updated_at</code> (required, the value from the email you looked at) and <code>confirm_uncertain</code>. Answers <code>202</code>, or <code>409</code> with <code>not_failed</code>, <code>email_changed</code> or <code>delivery_uncertain</code>. The last one means that the email may already have been delivered: check at the provider, then repeat the request with <code>"confirm_uncertain": true</code> if it was not.</p>' +
       docEndpoint('GET', '/api/status', 'Counts by status, plus the queue by priority. Always global, for every key.') +
       '<div class="code-panel"><pre><code>' + ['{ "queued": 120, "sending": 1, "sent": 284, "failed": 2,', '  "queued_by_priority": { "high": 0, "normal": 20, "bulk": 100 } }'].join(NL) + '</code></pre></div>' +
       docEndpoint('GET', '/api/senders', 'The from addresses this key may send from right now, grouped by address, with their providers and <code>default_sender</code>. Never includes credentials.') +
@@ -6557,7 +6658,7 @@ function renderApiReference() {
         ['priority', '—', '<code>high</code>, <code>normal</code>, <code>bulk</code>'],
         ['metadata.&lt;key&gt;', '—', 'Exact, case-sensitive match, e.g. <code>metadata.project=acme</code>. Up to 5, all must match.']
       ]) +
-      '<p class="docs-sub">A managed API key only sees the emails it sent. Each email has <code>priority</code>, <code>metadata</code>, <code>reply_to</code>, <code>headers</code>, <code>api_key_id</code> and, on newer servers, <code>provider_message_id</code>; the detail adds <code>events</code> (bounces, complaints, deliveries reported by the provider).</p>' +
+      '<p class="docs-sub">A managed API key only sees the emails it sent. Each email has <code>priority</code>, <code>metadata</code>, <code>reply_to</code>, <code>headers</code>, <code>api_key_id</code> and, on newer servers, <code>provider_message_id</code>, <code>delivery_uncertain</code> and <code>next_try_at</code>; the detail adds <code>events</code> (bounces, complaints, deliveries reported by the provider).</p>' +
     '</section>' +
 
     '<section class="docs-ref-section">' +
@@ -6565,7 +6666,7 @@ function renderApiReference() {
       '<p class="docs-sub">Add endpoints under <a href="javascript:void(0)" data-view="v-int" onclick="switchView(this.dataset.view)">Keys &amp; Webhooks</a>. Unsent POSTs JSON events to them, retrying failures for about a day (1 min, 5 min, 30 min, 2 h, 6 h, 12 h). Any 2xx counts as delivered; redirects are not followed. Order is not guaranteed, so use <code>created_at</code> and <code>data.status</code>.</p>' +
       docTable(['Event', 'When'], [
         ['email.sent', 'A provider accepted the email.'],
-        ['email.failed', 'Final failure, after the last retry or a permanent error. <code>data.error</code> has the summary.'],
+        ['email.failed', 'Unsent has stopped trying. <code>data.error</code> says why. <code>data.delivery_uncertain</code> is <code>true</code> if the provider may have accepted the email all the same. After "Send again" the event can come a second time, with a new <code>id</code>.'],
         ['email.bounced', 'The provider reported a bounce. <code>data.event</code> has <code>kind</code> (hard, soft, unknown), <code>recipient</code> and <code>reason</code>.'],
         ['email.complained', 'The recipient marked it as spam.'],
         ['email.delivered', 'The provider reported delivery (where available).'],
