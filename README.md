@@ -208,10 +208,10 @@ Once deployed, your live service URL will be displayed in the terminal:
 ### Send your first email
 
 1. Open the service URL and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD` from `.env`.
-2. Under **Providers**, choose **+ Add Provider** and enter an account with an email service (Resend, SendGrid, Mailgun, Postmark or SMTP). The From address must be one that service lets you send from.
-3. Choose **Test** next to the provider and send a test email to yourself.
-4. Under **Keys & Webhooks**, choose **+ New Key**. The signing secret is shown only once, so save it now.
-5. Under **API Docs**, copy the example for your language, put in the key and the secret, and run it. The email appears under **Logs**, first as **Staged** and shortly after as **Dispatched**.
+2. Under **Providers**, choose **Add a provider** and enter an account with an email service (Resend, SendGrid, Mailgun, Postmark or SMTP). The From address must be one that service lets you send from.
+3. Open the menu next to the provider, choose **Send a test**, and send a test email to yourself.
+4. Under **Keys**, choose **New key**. The signing secret is shown only once, so save it now.
+5. Under **Docs**, copy the example for your language, put in the key and the secret, and run it. The email appears under **Emails**, first as **Queued** and shortly after as **Sent**.
 
 ## Upgrading
 
@@ -388,7 +388,7 @@ While an email waits, its status is `queued` (or `sending` while Resend is asked
 
 ### Send Again
 
-A finally failed email can be put back into the queue with **Send again** in the dashboard logs, or with `POST /api/emails/{id}/send-again`, signed like `POST /api/send`:
+A finally failed email can be put back into the queue with **Send again** under **Emails** in the dashboard, or with `POST /api/emails/{id}/send-again`, signed like `POST /api/send`:
 
 ```json
 { "updated_at": 1767225600000 }
@@ -520,7 +520,7 @@ If you receive mail with Resend, Unsent can tell your app when a mail for one of
 Resend reports mail to *every* address of the domain. Unsent acts only on the addresses you list. Mail to any other address gets the same `200` reply, and Unsent stores and logs nothing about it.
 
 1. Create an outgoing webhook, or pick an existing one. It gets the notices whatever its event list and `api_key_id` filter say. You cannot subscribe to `email.received`, and no other webhook gets it.
-2. List each address, in the dashboard under **Received Mail** (on the page with API keys and webhooks) or through the API (admin session only):
+2. List each address, in the dashboard under **Received mail** (on the **Keys** page) or through the API (admin session only):
 
    ```http
    POST /api/inbound-addresses
@@ -567,7 +567,7 @@ The webhook then receives, signed like every other delivery:
 - Keys are 1-255 printable ASCII characters without spaces (a UUID or `order-123:receipt` both work).
 - An empty or whitespace-only key (an empty `idempotency_key` field, or an `Idempotency-Key` header that is present but empty) is rejected with `400` and code `invalid_idempotency_key`. It is not ignored.
 - The first request returns `202` with the new email `id`. A repeat with the same key and the same message returns `200` with the original `id`, `"idempotent_replay": true`, and an `Idempotent-Replayed: true` header. When `reply_to`, `headers`, `priority`, `metadata`, or `expires_in_seconds` are provided, they are included in the fingerprint; replays of pre-upgrade requests without them still match.
-- Idempotency keys are scoped per API key: reusing a key with a different message, or reusing a key held by another API key, returns `409` with code `idempotency_key_conflict`.
+- Idempotency keys are scoped per API key (the root key and dashboard sessions share one namespace): reusing a key with a different message returns `409` with code `idempotency_key_conflict`. Different API keys using the same key queue independent emails with no `409`.
 - After an email has finally failed, repeating the request with the same key returns that failed email and does not send it again. Use [Send again](#send-again) instead of a new key: it knows whether the email may already have been delivered. A finally failed email always has three or more `attempts`.
 - Each retry still needs a fresh `X-Nonce` and `X-Timestamp` in `signed`/`full` mode; only the idempotency key stays the same.
 - Keys are remembered for 24 hours by default, counted from when the original email was created. Set `IDEMPOTENCY_TTL_HOURS` (1 to 720) to change this. After a key expires, sending with it creates a new email and the key moves to that email. An invalid `IDEMPOTENCY_TTL_HOURS` makes sends that carry a key fail with `500` and code `server_misconfigured`.
@@ -589,12 +589,12 @@ Every error response has the same JSON shape:
 | 403 | `forbidden`, `sender_not_allowed` | Requires an admin dashboard session, or the sender is not in the managed API key's `allowed_from` list |
 | 404 | `received_mail_disabled` | Notices for received mail are switched off on this server |
 | 404 | `not_found` | Unknown route, email, webhook, API key, provider, or inbound address |
-| 409 | `idempotency_key_conflict` | Idempotency key reused with different content or held by another API key |
+| 409 | `idempotency_key_conflict` | Idempotency key reused with different content by the same API key |
 | 409 | `delivery_uncertain`, `not_failed`, `email_changed`, `email_expired` | The email cannot be [sent again](#send-again) like this |
 | 409 | `conflict` | The inbound address is already listed, the provider has 50 already, or something changed at the same time |
 | 413 | `payload_too_large` | Body or attachments exceed the size limits |
 | 500 | `internal_error`, `server_misconfigured` | Server-side failure. Details are written to the Worker log only and are not returned in the response. Safe to retry with the same idempotency key |
-| 502 | `provider_error` | The provider rejected a provider test from the dashboard (`POST /api/providers/test`). The provider's error message is returned |
+| 502 | `provider_error` | The provider rejected a provider test from the dashboard (`POST /api/providers/test`). A general failure message is returned; details are written to the Worker log only |
 | 503 | `storage_unavailable` | A notice for received mail could not be stored. The provider sends the event again |
 
 ## Official SDKs
