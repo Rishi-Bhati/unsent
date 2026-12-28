@@ -1,3 +1,41 @@
+/** Line icons (lucide outlines). dash, logs, prov, int and docs belong to the five views. */
+const ICONS = {
+  dash: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+  logs: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  prov: '<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/>',
+  int: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3"/>',
+  docs: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  again: '<path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/>',
+  clip: '<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/>',
+  sent: '<path d="m4.5 12.5 5 5 10-11"/>',
+  failed: '<path d="M17 7 7 17M7 7l10 10"/>',
+  queued: '<circle cx="12" cy="12" r="7"/>',
+  sending: '<circle cx="12" cy="12" r="7"/><path d="M12 5v14a7 7 0 0 0 0-14z" fill="currentColor"/>',
+};
+const icon = (name: keyof typeof ICONS): string => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+const LOGO = '<span class="logo" role="img" aria-label="unsent"><i>un</i>sent</span>';
+
+/** View, hash, tab and label. The hashes are the ones people have bookmarked. */
+const NAV = [
+  ['v-dash', 'dashboard', 'dash', 'Home'],
+  ['v-logs', 'logs', 'logs', 'Emails'],
+  ['v-prov', 'providers', 'prov', 'Providers'],
+  ['v-int', 'integrations', 'int', 'Keys'],
+  ['v-docs', 'docs', 'docs', 'Docs'],
+] as const;
+
+const accountMenu = (id: string, label: string, cls: string): string =>
+  `<details class="menu" id="${id}"><summary class="${cls}" aria-label="Account">${label}</summary><div>
+    <span class="who" data-user="Signed in as "></span>
+    <button type="button" onclick="toggleTheme()" data-theme-switch>Use the dark theme</button>
+    <a href="https://reportary.onrender.com/p/ux9b2b8F4pikYYwWBtPU5aCaB-4yT1ywXLPdU9k2EnQepHVsdO5EoSaUcehcwCEt/" target="_blank" rel="noopener noreferrer">Report a problem</a>
+    <hr><button type="button" onclick="logout()">Sign out</button></div></details>`;
+
 /** `receivedMail`: show the Received Mail section and its row in the API docs. */
 export function renderDashboard(receivedMail: boolean): string {
   return `<!DOCTYPE html>
@@ -5,11 +43,11 @@ export function renderDashboard(receivedMail: boolean): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>UNSENT — Field Telemetry & Dispatch</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f172a'/%3E%3Cpath d='M6 10h20v12H6z' fill='none' stroke='%23059669' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M6 11l10 6.5 10-6.5' fill='none' stroke='%23059669' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <title>Unsent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161617'/%3E%3Cpath d='M6 10h20v12H6z' fill='none' stroke='%23ffd21f' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M6 11l10 6.5 10-6.5' fill='none' stroke='%23ffd21f' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <script>
     (function() {
       try {
@@ -22,6 +60,290 @@ export function renderDashboard(receivedMail: boolean): string {
     })();
   </script>
   <style>
+/* ---------- tokens ---------- */
+:root{
+  color-scheme:light;
+  --page:#ffffff; --side:#f5f5f4; --raised:#f1f1f0; --press:#e7e7e5;
+  --line:#e4e4e2; --line-strong:#8a8a88;
+  --ink:#161617; --ink-2:#4b4b4e; --ink-3:#6a6a6e;
+  --yellow:#ffd21f; --on-yellow:#161617; --on-yellow-2:#4a4012;
+  --now-track:#fff0b0; --now-ring:#fff0b0;
+  --good:#1a7a48; --bad:#c22f1c; --bad-wash:#fdf0ed;
+  --btn:#161617; --on-btn:#ffffff;
+  --float:0 16px 48px rgb(0 0 0/.16),0 2px 6px rgb(0 0 0/.08);
+  --sans:"Archivo",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --page:#151516; --side:#0f0f10; --raised:#222224; --press:#2d2d30;
+  --line:#2c2c2f; --line-strong:#77777d;
+  --ink:#eeeeef; --ink-2:#b4b4b9; --ink-3:#94949a;
+  --now-track:#2d2d30; --now-ring:#ffd21f;
+  --good:#5cc48c; --bad:#ff8672; --bad-wash:#2b1a17;
+  --btn:#eeeeef; --on-btn:#161617;
+  --float:0 0 0 1px #37373a,0 16px 48px rgb(0 0 0/.6);
+}
+/* ---------- base ---------- */
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.5 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,p,ol,ul,dl,dd,pre{margin:0;padding:0}
+ol,ul{list-style:none}
+h1{font-size:40px;line-height:1.08;font-weight:600;font-stretch:112%;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:20px;line-height:1.3;font-weight:600}
+h3{font-size:16px;line-height:1.4;font-weight:600}
+a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:start}
+svg{display:block;flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+code,.mono{font-family:var(--mono);font-size:.88em;overflow-wrap:anywhere}
+.soft{color:var(--ink-2)} .dim{color:var(--ink-3)} .small{font-size:14px;line-height:1.45}
+.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* signature: "un" gets crossed out */
+.logo{display:inline-block;font-weight:600;font-stretch:125%;letter-spacing:-.03em;line-height:1;font-size:21px;text-decoration:none}
+.side>a,.top>a{text-decoration:none}
+.logo i{display:inline-block;font-style:normal;position:relative;color:var(--ink-3)}
+.logo i::after{content:"";position:absolute;left:-.07em;right:-.05em;top:.52em;height:.09em;background:var(--ink)}
+
+/* ---------- buttons ---------- */
+.btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;background:var(--raised);font-weight:500;white-space:nowrap;text-decoration:none;transition:background-color .14s var(--ease),transform .14s var(--ease)}
+.btn:hover{background:var(--press)} .btn:active{transform:scale(.98)}
+.btn.main{background:var(--btn);color:var(--on-btn)} .btn.main:hover{opacity:.88}
+.btn.risk{background:var(--bad);color:#fff} :root[data-theme=dark] .btn.risk{color:#161617}
+.btn[disabled]{opacity:.55;cursor:default}
+.icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;color:var(--ink-2)}
+.icon:hover{background:var(--raised);color:var(--ink)}
+.link{font-weight:500;text-decoration:underline;min-height:44px;display:inline-flex;align-items:center}
+.row-btns{display:flex;flex-wrap:wrap;gap:8px}
+
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);padding:28px 16px 20px;display:flex;flex-direction:column}
+.side .logo{margin:0 12px 32px;align-self:start}
+.nav{display:grid;gap:4px}
+.nav a,.side .menu>summary{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:10px;text-decoration:none;color:var(--ink-2);font-weight:500}
+.nav a:hover,.side .menu>summary:hover{background:var(--raised);color:var(--ink)}
+.nav a[aria-current]{background:var(--press);color:var(--ink)}
+.side .menu{margin-top:auto} .side .menu>div{bottom:100%;top:auto;inset-inline:0 auto;width:208px}
+.top{display:none}
+main{padding:44px clamp(20px,4vw,56px) 96px;max-width:1120px;width:100%}
+.head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:32px}
+.head h1{font-size:32px;padding-top:4px}
+.head .row-btns{flex:none;flex-wrap:nowrap}
+.head p{margin-top:8px;color:var(--ink-2);max-width:60ch}
+
+/* ---------- menus ---------- */
+.menu{position:relative;flex:none}
+.menu>summary{list-style:none;cursor:pointer} .menu>summary::-webkit-details-marker{display:none}
+.menu>div{position:absolute;z-index:20;top:calc(100% + 4px);inset-inline-end:0;width:max-content;min-width:200px;max-width:280px;padding:6px;border-radius:14px;background:var(--page);box-shadow:var(--float);display:grid}
+.menu>div>*{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:8px;text-decoration:none;width:100%}
+.menu>div>button:hover,.menu>div>a:hover{background:var(--raised)}
+.menu .risky{color:var(--bad)} .menu .who{color:var(--ink-3);font-size:14px}
+.menu hr{min-height:0;height:1px;padding:0;margin:6px 0;border:0;background:var(--line);width:auto}
+
+/* ---------- home ---------- */
+.state{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 32px;align-items:start;margin-bottom:56px}
+.state .say{margin-top:14px;font-size:18px;color:var(--ink-2);max-width:56ch}
+.state.needs{background:var(--yellow);color:var(--on-yellow);border-radius:18px;padding:32px}
+.state.needs .say,.state.needs blockquote{color:var(--on-yellow)}
+.state.needs .btn.main{background:#161617;color:#fff}
+.state.needs .btn:not(.main){background:rgb(0 0 0/.1);color:#161617}
+.state blockquote{margin:16px 0 0;font-size:15px}
+.state .row-btns{margin-top:24px}
+.tally{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:16px;font-size:17px}
+.tally a{white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;gap:6px;color:var(--ink-2);text-decoration:none}
+.tally b{font-weight:600;color:var(--ink)} .tally a:hover span{text-decoration:underline}
+.needs .tally a,.needs .tally b{color:var(--on-yellow)}
+section+section{margin-top:56px}
+.sec{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px;min-height:44px}
+.sec p{color:var(--ink-2);margin-top:4px;max-width:62ch}
+
+/* the route: one track, one stretch per provider, filled as the day's limit is used */
+.route{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px}
+.route li{display:grid;gap:4px 12px;grid-template-columns:minmax(0,1fr)}
+.route .bar{height:20px;margin-bottom:8px}
+.route li:first-child .bar{border-start-start-radius:10px;border-end-start-radius:10px}
+.route li:last-child .bar{border-start-end-radius:10px;border-end-end-radius:10px}
+.route b{font-weight:600}
+.bar{display:block;background:var(--press);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ink-3)}
+.now .bar{background:var(--now-track);box-shadow:inset 0 0 0 2px var(--now-ring)} .now .bar i{background:var(--yellow)}
+.calm .now .bar{background:var(--press);box-shadow:none} .calm .now .bar i{background:var(--ink)}
+
+/* ---------- list rows ---------- */
+.list{border-top:1px solid var(--line)}
+.list>li{border-bottom:1px solid var(--line)}
+.mail{display:grid;width:100%;grid-template-columns:20px minmax(0,1.1fr) minmax(0,1.5fr) 88px 84px;gap:0 16px;align-items:center;min-height:60px;padding:8px;margin-inline:-8px;width:calc(100% + 16px);border-radius:10px}
+.mail:hover{background:var(--raised)}
+.mail .to{font-weight:500} .mail .subj{color:var(--ink-2)} .mail time{color:var(--ink-3);text-align:end;font-size:15px}
+.st{font-size:15px;color:var(--ink-2)} .st.failed{color:var(--bad);font-weight:500}
+.g{width:20px;height:20px;color:var(--ink-3)} .g.sent{color:var(--good)} .g.failed{color:var(--bad)} .g svg{width:20px;height:20px}
+.clip svg{display:inline;width:14px;height:14px;vertical-align:-2px;margin-inline-start:6px;color:var(--ink-3)}
+.pr{color:var(--ink);font-weight:500}
+
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:16px 0}
+.item h3{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.item h3 small{font-weight:400;font-size:14px;color:var(--ink-3)}
+.prov{grid-template-columns:32px minmax(0,1fr) minmax(160px,240px) 44px;padding:20px 0}
+.prov .n{font-size:24px;font-weight:600;color:var(--ink-3)} .prov.now .n{color:var(--ink)}
+.prov .bar{height:10px;border-radius:5px;margin-top:8px}
+.group{margin-top:40px} .group>h2{margin-bottom:4px} .group>p{color:var(--ink-2);margin-bottom:16px}
+
+/* ---------- filters ---------- */
+.find{display:flex;gap:8px;margin-bottom:12px}
+.search{flex:1;position:relative} .search svg{position:absolute;inset-inline-start:14px;top:14px;color:var(--ink-3);pointer-events:none}
+.search input{padding-inline-start:42px}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-inline:-4px;padding:4px}
+.tabs button{flex:none;min-height:44px;padding:0 14px;border-radius:10px;color:var(--ink-2);font-weight:500}
+.tabs button:hover{background:var(--raised)}
+.tabs button[aria-pressed=true],.tabs button[aria-selected=true]{background:var(--press);color:var(--ink)}
+.tabs span{color:var(--ink-3);font-weight:400;margin-inline-start:4px}
+.more-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:20px;border-radius:14px;background:var(--side);margin:8px 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:8px;background:var(--raised);font:400 13px var(--mono);overflow-wrap:anywhere}
+.chip svg{width:14px;height:14px}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;color:var(--ink-2)}
+
+/* ---------- fields ---------- */
+.f{display:grid;gap:6px;align-content:start} .f>span,legend{font-weight:500;font-size:15px} .f>small,.hint{color:var(--ink-3);font-size:14px;line-height:1.45}
+input:not([type=radio],[type=checkbox],[type=file]),select,textarea{width:100%;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line-strong);background:var(--page);font-size:16px}
+textarea{min-height:104px;resize:vertical} input::placeholder,textarea::placeholder{color:var(--ink-3)}
+input[type=radio],input[type=checkbox]{width:20px;height:20px;margin:2px 0 0;accent-color:var(--ink);flex:none}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:4px} legend{padding:0;margin-bottom:6px}
+.pick{display:flex;gap:12px;padding:10px 0;cursor:pointer} .pick small{display:block;color:var(--ink-3);font-size:14px;line-height:1.4}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+details.fold{border-top:1px solid var(--line)}
+details.fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:52px;font-weight:500}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::after{content:"";width:8px;height:8px;border:solid var(--ink-3);border-width:0 1.6px 1.6px 0;transform:rotate(45deg) translate(-2px,-2px);margin-inline-end:6px;transition:transform .16s var(--ease)}
+details.fold[open]>summary::after{transform:rotate(225deg) translate(-2px,-2px)}
+details.fold>div{display:grid;gap:20px;padding:4px 0 24px}
+
+/* ---------- dialogs ---------- */
+dialog{border:0;padding:0;color:var(--ink);background:var(--page);box-shadow:var(--float);width:min(560px,calc(100vw - 32px));max-height:min(820px,calc(100dvh - 48px));border-radius:18px;overflow:auto;overscroll-behavior:contain}
+dialog::backdrop{background:rgb(0 0 0/.4)}
+dialog[open]{animation:rise .3s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+dialog.panel{margin:0 0 0 auto;width:min(640px,100vw);height:100dvh;max-height:none;border-radius:18px 0 0 18px}
+.dh{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:16px 16px 12px 28px;background:var(--page)}
+.dh h2{flex:1;font-size:22px}
+.db{padding:8px 28px 28px;display:grid;gap:20px}
+.df{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:8px;padding:16px 28px 20px;background:var(--page);border-top:1px solid var(--line)}
+
+/* ---------- one email ---------- */
+.subject{font-size:26px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
+.people{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 8px} .people dt{color:var(--ink-3)}
+.steps{display:grid}
+.steps li{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:2px 14px;padding-bottom:22px}
+.steps li:last-child{padding-bottom:0}
+.steps li:not(:last-child)::before{content:"";position:absolute;left:9px;top:24px;bottom:2px;width:2px;background:var(--line)}
+.steps .g{grid-column:1;grid-row:1} .steps b{grid-column:2;grid-row:1} .steps time{grid-column:3;grid-row:1} .steps p{grid-row:2}
+.steps b{font-weight:500} .steps time{color:var(--ink-3);font-size:15px} .steps p{grid-column:2/4;color:var(--ink-2);font-size:15px}
+.paper{border:1px solid var(--line);border-radius:12px;background:#fff;color:#1b1b1c;padding:28px;font:16px/1.55 Helvetica,Arial,sans-serif}
+.paper h4{margin:0 0 12px;font-size:22px} .paper p{margin:0 0 12px} .paper span{display:inline-block;background:#1b1b1c;color:#fff;border-radius:6px;padding:10px 16px}
+.kv{display:grid;grid-template-columns:minmax(96px,150px) minmax(0,1fr);gap:12px 16px;font-size:15px} .kv dt{color:var(--ink-3)}
+.kv button{text-decoration:underline;margin-inline-start:8px}
+
+/* ---------- code ---------- */
+.code{position:relative;border-radius:14px;background:#1b1b1d;color:#ececed}
+.code pre{overflow-x:auto;padding:20px;font:400 14px/1.65 var(--mono);white-space:pre}
+.code .cap{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 0 20px;color:#a9a9ae;font-size:14px}
+.code .cap button{min-height:44px;padding:0 12px;color:#ececed;font-weight:500}
+.tbl{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:15px}
+th{font-weight:500;color:var(--ink-3);text-align:start;padding:8px 16px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.conn{display:grid;gap:4px;background:var(--side);border-radius:14px;padding:8px 8px 12px 20px;margin-bottom:32px}
+.conn>div{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px}
+.conn .row-btns{flex-wrap:nowrap} .conn .pick{padding-top:12px;border-top:1px solid var(--line);margin-inline-end:12px}
+.howto{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:8px 0 28px} .howto p{color:var(--ink-2);font-size:15px;margin-top:4px}
+
+/* ---------- empty, failed, loading ---------- */
+.blank{padding:40px 0;max-width:52ch} .blank h3{font-size:20px;margin-bottom:6px} .blank p{color:var(--ink-2);margin-bottom:20px}
+.fail{background:var(--bad-wash);border-radius:14px;padding:24px;max-width:none} .fail h3{color:var(--bad)}
+.ghost li{display:grid;grid-template-columns:20px 1.1fr 1.5fr 80px;gap:16px;align-items:center;min-height:60px}
+.ghost i{height:12px;border-radius:6px;background:var(--raised)} .ghost i:nth-child(3){width:70%}
+.start{border-top:1px solid var(--line)} .start li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:20px 0;border-bottom:1px solid var(--line)}
+.start .n{font-size:24px;font-weight:600;color:var(--ink-3);align-self:start}
+
+/* ---------- sign in ---------- */
+.gate{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:100vh}
+.gate>div:first-child{background:var(--yellow);color:#161617;display:flex;align-items:flex-end;padding:clamp(24px,5vw,64px)}
+.gate .logo{font-size:clamp(64px,11vw,152px)} .gate .logo i{color:#161617} .gate .logo i::after{background:#161617}
+.gate form{display:grid;gap:20px;align-content:center;padding:clamp(24px,5vw,64px);max-width:480px;width:100%}
+.gate h1{font-size:32px}
+
+.toast{position:fixed;z-index:60;left:50%;bottom:32px;transform:translateX(-50%);background:var(--ink);color:var(--page);padding:12px 18px;border-radius:12px;box-shadow:var(--float);max-width:calc(100vw - 32px);width:max-content}
+.toast:empty{display:none}
+
+/* ---------- phone ---------- */
+@media(max-width:800px){
+  .app{display:block}
+  .side{position:fixed;z-index:30;inset:auto 0 0 0;padding:4px 4px max(4px,env(safe-area-inset-bottom));border-top:1px solid var(--line);display:block;background:var(--page)}
+  .side .logo,.side .menu{display:none}
+  .nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:0}
+  .nav a{flex-direction:column;justify-content:center;gap:4px;min-height:56px;padding:0;font-size:13px}
+  .nav a[aria-current]{background:none} .nav a[aria-current] svg{stroke-width:2.2}
+  .nav a svg{width:22px;height:22px}
+  .top{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 0 20px}
+  main{padding:20px 20px 120px}
+  h1{font-size:34px} .head h1{font-size:30px} .head{margin-bottom:24px}
+  .state{grid-template-columns:minmax(0,1fr);margin-bottom:44px} .state.needs{padding:24px 20px;margin-inline:-8px}
+  .state>.btn{width:100%} .state .say{font-size:17px}
+  section+section{margin-top:44px}
+  .tally{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+  .route{grid-auto-flow:row;gap:20px}
+  .route li{grid-template-columns:auto minmax(0,1fr)} .route b{grid-column:1;grid-row:1} .route small{grid-column:2;grid-row:1;text-align:end}
+  .route .bar,.route li:first-child .bar,.route li:last-child .bar{grid-column:1/3;grid-row:2;height:12px;border-radius:6px;margin:0}
+  .mail{grid-template-columns:20px minmax(0,1fr) auto;gap:2px 12px;padding:12px 8px;min-height:72px}
+  .mail .g{grid-column:1;grid-row:1} .mail .to{grid-column:2;grid-row:1} .mail time{grid-column:3;grid-row:1}
+  .mail .subj{grid-column:2;grid-row:2} .mail .st{grid-column:3;grid-row:2;text-align:end}
+  .ghost li{grid-template-columns:20px 1fr 60px;min-height:72px} .ghost i:nth-child(3){display:none}
+  .prov{grid-template-columns:24px minmax(0,1fr) 44px} .prov .n{grid-column:1;grid-row:1} .prov>div{grid-column:2;grid-row:1} .prov>.menu{grid-column:3;grid-row:1} .prov .use{grid-column:2/4;grid-row:2;margin-top:4px}
+  .more-filters,.two,.howto{grid-template-columns:minmax(0,1fr)} .howto{gap:16px}
+  .conn>div{grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding-block:6px} .conn dt{grid-column:1/3;grid-row:1;font-size:14px} .conn dd{grid-column:1;grid-row:2} .conn>div>:last-child{grid-column:2;grid-row:2}
+  .start li{grid-template-columns:28px minmax(0,1fr)} .start .btn{grid-column:2;justify-self:start;margin-top:8px}
+  dialog,dialog.panel{width:100vw;max-width:none;margin:auto 0 0;border-radius:18px 18px 0 0;max-height:92dvh}
+  dialog.panel{height:100dvh;max-height:none;border-radius:0}
+  .dh{padding:12px 8px 8px 20px} .db{padding:8px 20px 24px} .df{padding:12px 20px max(16px,env(safe-area-inset-bottom))} .df .btn{flex:1}
+  .gate{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr} .gate>div:first-child{padding:56px 20px 28px} .gate form{align-content:start;padding:32px 20px}
+  .toast{bottom:88px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after,dialog[open]{animation:none!important;transition:none!important}}
+
+/* ---------- views, sign-in switch, dropdown and toast ---------- */
+[hidden]{display:none!important}
+.view{display:none} .view.active{display:block}
+#auth-overlay:not([style*="none"]) ~ .app{display:none}
+#auth-err{color:var(--bad);font-weight:500}
+.nav a.active{background:var(--press);color:var(--ink)}
+.menu .who{overflow-wrap:anywhere;padding-block:8px}
+.bad{color:var(--bad);font-weight:500}
+.wrap{overflow-wrap:anywhere}
+
+.c-select-wrapper{position:relative;width:100%;user-select:none}
+.c-select-trigger{position:relative;display:flex;align-items:center;width:100%;min-height:44px;padding:8px 40px 8px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--page);font-size:16px}
+.c-select-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-select-arrow{position:absolute;inset-inline-end:12px;top:13px;color:var(--ink-3);transition:transform .16s var(--ease)}
+.open>.c-select-trigger .c-select-arrow{transform:rotate(180deg)}
+.c-select-menu{display:none;position:absolute;z-index:20;left:0;right:0;max-height:264px;overflow-y:auto;padding:6px;border-radius:14px;background:var(--page);box-shadow:var(--float)}
+.open>.c-select-menu{display:block}
+.c-select-option{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+.c-select-option:hover{background:var(--raised)} .c-select-option.selected{background:var(--press);font-weight:500}
+.c-select-option>span:first-child{flex:1}
+.c-select-check svg{color:var(--ink)}
+.c-select-native-hidden{position:absolute!important;width:0!important;height:0!important;min-height:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none!important}
+
+/* placeToast() sets top, so that no tab or button is covered. */
+#toast{position:fixed;z-index:60;inset-inline:16px;top:0;margin-inline:auto;width:fit-content;max-width:min(480px,calc(100vw - 32px));max-height:45vh;overflow:hidden;overflow-wrap:anywhere;padding:12px 18px;border-radius:12px;background:var(--ink);color:var(--page);box-shadow:var(--float);display:flex;gap:10px;align-items:baseline;opacity:0;pointer-events:none;transition:opacity .16s var(--ease)}
+#toast.show{opacity:1}
+#toast.terr::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:#ff8672} :root[data-theme=dark] #toast.terr::before{background:#c22f1c}
+/* OLD-START: styles of the views that still wait for the new look */
     :root, :root[data-theme="light"] {
       --bg-base: #f4f4f6;
       --bg-surface: #ffffff;
@@ -38,7 +360,6 @@ export function renderDashboard(receivedMail: boolean): string {
       --status-failed: #dc2626;
       --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     }
-
     :root[data-theme="dark"] {
       color-scheme: dark;
       --bg-base: #0e1013;
@@ -56,152 +377,27 @@ export function renderDashboard(receivedMail: boolean): string {
       --status-failed: #ef4444;
       --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
     }
-
     :root {
       --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       --font-mono: 'JetBrains Mono', ui-monospace, "Geist Mono", Menlo, Monaco, Consolas, monospace;
     }
-
-    *, *::before, *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
+    
+    :root, :root[data-theme="light"] { --status-warn: #d97706; }
+    :root[data-theme="dark"] { --status-warn: #f59e0b; }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 0.8; }
+      50% { transform: scale(1.6); opacity: 0; }
+      100% { transform: scale(0.8); opacity: 0; }
     }
-
-    html {
-      color-scheme: light dark;
-      background: var(--bg-base);
-    }
-
-    body {
-      background: var(--bg-base);
-      color: var(--text-primary);
-      font-family: var(--font-sans);
-      font-size: 13.5px;
-      line-height: 1.5;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      transition: background-color 0.15s ease, color 0.15s ease;
-    }
-
+@scope (.old) {
     .mono {
       font-family: var(--font-mono);
     }
-
-    /* ── BRAND LOGO: U̶N̶ • SENT ────────────────────────────── */
-    .logo {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-weight: 700;
-      font-size: 15px;
-      font-family: var(--font-sans);
-      user-select: none;
-      text-decoration: none;
-    }
-
-    .logo-un {
-      position: relative;
-      color: var(--text-muted);
-    }
-
-    .logo-un::after {
-      content: '';
-      position: absolute;
-      left: -2px;
-      right: -2px;
-      top: 52%;
-      height: 1.5px;
-      background: var(--text-primary);
-      transform: translateY(-50%);
-    }
-
-    .logo-dot {
-      font-size: 8px;
-      color: var(--status-delivered);
-      line-height: 1;
-    }
-
-    .logo-sent {
-      color: var(--text-primary);
-      letter-spacing: 0.04em;
-    }
-
-    .logo-tag {
-      font-size: 11px;
-      padding: 2px 6px;
-      border: 1px solid var(--border-subtle);
-      border-radius: 4px;
-      color: var(--text-muted);
-      font-weight: 500;
-      margin-left: 4px;
-      line-height: 1.2;
-    }
-
-    /* ── NAVIGATION BAR ───────────────────────────────────────── */
-    header {
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      transition: background-color 0.15s ease, border-color 0.15s ease;
-    }
-
-    .nav-inner {
-      max-width: 1280px;
-      height: 60px;
-      margin: 0 auto;
-      padding: 0 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .nav-tabs {
-      display: flex;
-      align-items: center;
-      background: var(--bg-subtle);
-      border: 1px solid var(--border-subtle);
-      border-radius: 9999px;
-      padding: 3px;
-      gap: 2px;
-    }
-
-    .nav-tab {
-      background: transparent;
-      border: none;
-      color: var(--text-muted);
-      font-family: var(--font-sans);
-      font-size: 13px;
-      font-weight: 500;
-      padding: 6px 14px;
-      border-radius: 9999px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      line-height: 1.2;
-      text-decoration: none;
-    }
-
-    .nav-tab:hover {
-      color: var(--text-primary);
-    }
-
-    .nav-tab.active {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-    }
-
     .header-actions {
       display: flex;
       align-items: center;
       gap: 10px;
     }
-
     .runtime-badge {
       display: inline-flex;
       align-items: center;
@@ -215,7 +411,6 @@ export function renderDashboard(receivedMail: boolean): string {
       border-radius: 9999px;
       user-select: none;
     }
-
     .runtime-dot {
       position: relative;
       width: 6px;
@@ -224,7 +419,6 @@ export function renderDashboard(receivedMail: boolean): string {
       background: var(--status-delivered);
       display: inline-block;
     }
-
     .runtime-dot::after {
       content: '';
       position: absolute;
@@ -233,13 +427,6 @@ export function renderDashboard(receivedMail: boolean): string {
       border: 1.5px solid var(--status-delivered);
       animation: pulse-ring 2.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
     }
-
-    @keyframes pulse-ring {
-      0% { transform: scale(0.8); opacity: 0.8; }
-      50% { transform: scale(1.6); opacity: 0; }
-      100% { transform: scale(0.8); opacity: 0; }
-    }
-
     .theme-toggle-btn {
       background: transparent;
       border: 1px solid var(--border-subtle);
@@ -253,13 +440,11 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-muted);
       transition: all 0.15s ease;
     }
-
     .theme-toggle-btn:hover {
       color: var(--text-primary);
       border-color: var(--border-hover);
       background: var(--bg-subtle);
     }
-
     .btn-subtle {
       height: 32px;
       padding: 0 12px;
@@ -279,40 +464,33 @@ export function renderDashboard(receivedMail: boolean): string {
       text-decoration: none;
       white-space: nowrap;
     }
-
     .btn-subtle:hover {
       background: var(--bg-subtle);
       border-color: var(--border-hover);
     }
-
     .btn-subtle-danger {
       color: var(--status-failed);
       border-color: rgba(220, 38, 38, 0.25);
     }
-
     .btn-subtle-danger:hover {
       background: rgba(220, 38, 38, 0.08);
       border-color: var(--status-failed);
     }
-
     .btn-danger-solid {
       background: var(--status-failed);
       color: #ffffff;
       border-color: var(--status-failed);
     }
-
     .btn-danger-solid:hover {
       background: #b91c1c;
       border-color: #b91c1c;
       color: #ffffff;
     }
-
-    /* ── MAX-WIDTH CONTAINER ─────────────────────────────────── */
+    
     main {
       flex: 1;
       width: 100%;
     }
-
     .dashboard-shell {
       max-width: 1280px;
       margin: 0 auto;
@@ -322,31 +500,17 @@ export function renderDashboard(receivedMail: boolean): string {
       gap: 24px;
       width: 100%;
     }
-
-    .view {
-      display: none;
-      width: 100%;
-    }
-
-    .view.active {
-      display: flex;
-      flex-direction: column;
-      gap: 24px;
-    }
-
-    /* ── 4-COLUMN METRIC ROW ─────────────────────────────────── */
+    
     .metrics-row {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 16px;
     }
-
     @media (max-width: 900px) {
       .metrics-row {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
-
     @media (max-width: 520px) {
       .metrics-row {
         gap: 10px;
@@ -356,7 +520,6 @@ export function renderDashboard(receivedMail: boolean): string {
         padding: 14px;
       }
     }
-
     .metric-card {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
@@ -368,11 +531,9 @@ export function renderDashboard(receivedMail: boolean): string {
       gap: 6px;
       transition: border-color 0.15s ease;
     }
-
     .metric-card:hover {
       border-color: var(--border-hover);
     }
-
     .metric-title {
       font-size: 12px;
       color: var(--text-muted);
@@ -380,7 +541,6 @@ export function renderDashboard(receivedMail: boolean): string {
       letter-spacing: 0.02em;
       text-transform: uppercase;
     }
-
     .metric-number {
       font-size: 32px;
       font-weight: 600;
@@ -389,32 +549,27 @@ export function renderDashboard(receivedMail: boolean): string {
       font-variant-numeric: tabular-nums;
       line-height: 1.1;
     }
-
     .metric-caption {
       font-size: 12px;
       color: var(--text-muted);
     }
-
-    /* Shown in place of the caption while a first load has failed: then nothing was counted. */
+    
     .metric-caption.not-loaded { display: none; }
     .metrics-row.load-failed .metric-caption { display: none; }
     .metrics-row.load-failed .metric-caption.not-loaded { display: block; }
-
-    /* ── WORKSPACE SPLIT (70% / 30%) ─────────────────────────── */
+    
     .workspace-layout {
       display: grid;
       grid-template-columns: minmax(0, 1fr) clamp(320px, 31vw, 380px);
       gap: 24px;
       align-items: start;
     }
-
     @media (max-width: 1040px) {
       .workspace-layout {
         grid-template-columns: minmax(0, 1fr);
       }
     }
-
-    /* ── CARDS & PANELS ──────────────────────────────────────── */
+    
     .card {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
@@ -422,7 +577,6 @@ export function renderDashboard(receivedMail: boolean): string {
       box-shadow: var(--card-shadow);
       overflow: hidden;
     }
-
     .card-header {
       padding: 16px 20px;
       border-bottom: 1px solid var(--border-subtle);
@@ -430,26 +584,22 @@ export function renderDashboard(receivedMail: boolean): string {
       justify-content: space-between;
       align-items: center;
     }
-
     .card-title {
       font-size: 15px;
       font-weight: 600;
       color: var(--text-primary);
     }
-
-    /* ── TABLE STYLING ───────────────────────────────────────── */
+    
     .table-container {
       overflow-x: auto;
       width: 100%;
       container-type: inline-size;
     }
-
     table {
       width: 100%;
       border-collapse: collapse;
       text-align: left;
     }
-
     th {
       padding: 10px 18px;
       font-size: 12px;
@@ -463,7 +613,6 @@ export function renderDashboard(receivedMail: boolean): string {
       white-space: nowrap;
       user-select: none;
     }
-
     td {
       padding: 12px 18px;
       font-size: 13.5px;
@@ -472,18 +621,15 @@ export function renderDashboard(receivedMail: boolean): string {
       vertical-align: middle;
       color: var(--text-primary);
     }
-
     tbody tr {
       transition: background-color 0.1s ease;
       cursor: pointer;
     }
-
     tbody tr:hover:not(.detail-row) {
       background: var(--bg-subtle);
     }
-
-    /* ── MAIL LISTS ──────────────────────────────────────────── */
-    /* Fixed columns: a long address or provider name can never push the last column out of the card. Subject takes what is left. */
+    
+    
     @media not all and (max-width: 860px) {
       .mail-table { table-layout: fixed; }
       .mail-table th { white-space: normal; }
@@ -518,11 +664,9 @@ export function renderDashboard(receivedMail: boolean): string {
       }
       .mail-table .c-to .clamp-2 { font-size: 13px; }
     }
-
     .mail-table .status-tag, .mail-table .tag-sub { white-space: normal; }
     .mail-table .status-tag { align-items: baseline; }
-
-    /* Shortened here; the opened mail shows the whole text. */
+    
     .clamp-2 {
       display: -webkit-box;
       -webkit-box-orient: vertical;
@@ -530,14 +674,11 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow: hidden;
       overflow-wrap: anywhere;
     }
-
-    /* Not a box of its own, so a subject without spaces can start right after it. */
+    
     .clamp-2 .prio-badge { display: inline; }
-
     .subject-line { display: flex; align-items: center; gap: 6px; }
     .subject-line .clamp-2 { min-width: 0; }
     .subject-line > span:not(.clamp-2) { flex-shrink: 0; }
-
     .mail-table .c-circuit .circuit-pill {
       display: -webkit-inline-box;
       -webkit-box-orient: vertical;
@@ -547,7 +688,6 @@ export function renderDashboard(receivedMail: boolean): string {
       max-width: 100%;
       vertical-align: middle;
     }
-
     .empty-state {
       padding: 64px 20px;
       text-align: center;
@@ -557,8 +697,7 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       justify-content: center;
     }
-
-    /* ── MINIMALIST STATUS TAGS ──────────────────────────────── */
+    
     .status-tag {
       display: inline-flex;
       align-items: center;
@@ -567,19 +706,16 @@ export function renderDashboard(receivedMail: boolean): string {
       font-weight: 500;
       white-space: nowrap;
     }
-
     .tag-dot {
       font-size: 9px;
       line-height: 1;
     }
-
     .tag-sub {
       margin-top: 2px;
       font-size: 11.5px;
       color: var(--text-muted);
       white-space: nowrap;
     }
-
     .error-box {
       display: flex;
       flex-wrap: wrap;
@@ -591,15 +727,12 @@ export function renderDashboard(receivedMail: boolean): string {
       border-radius: 6px;
       color: var(--status-staged);
     }
-
     .error-box.failed {
       background: rgba(220, 38, 38, 0.08);
       border-color: rgba(220, 38, 38, 0.25);
       color: var(--status-failed);
     }
-
     .error-box .btn-subtle { background: var(--bg-card); border-color: var(--border); }
-
     .error-box-text {
       flex: 1 1 220px;
       min-width: 0;
@@ -607,19 +740,15 @@ export function renderDashboard(receivedMail: boolean): string {
       font-size: 12px;
       overflow-wrap: anywhere;
     }
-
     .tag-dispatched {
       color: var(--status-delivered);
     }
-
     .tag-staged {
       color: var(--status-staged);
     }
-
     .tag-failed {
       color: var(--status-failed);
     }
-
     .circuit-pill {
       display: inline-flex;
       padding: 2px 7px;
@@ -630,7 +759,6 @@ export function renderDashboard(receivedMail: boolean): string {
       border-radius: 4px;
       color: var(--text-muted);
     }
-
     .default-pill {
       font-size: 10px;
       font-weight: 600;
@@ -642,8 +770,7 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--status-staged);
       margin-left: 6px;
     }
-
-    /* ── ACCORDION INSPECTION DRAWER ─────────────────────────── */
+    
     .caret-btn {
       width: 28px;
       height: 28px;
@@ -658,12 +785,10 @@ export function renderDashboard(receivedMail: boolean): string {
       transition: transform 0.15s ease;
       user-select: none;
     }
-
     .caret-btn.rotated {
       transform: rotate(90deg);
       color: var(--text-primary);
     }
-
     .detail-row td {
       padding: 0 !important;
       height: auto !important;
@@ -671,43 +796,36 @@ export function renderDashboard(receivedMail: boolean): string {
       border-bottom: 1px solid var(--border-subtle);
       cursor: default;
     }
-
     .drawer-body {
       padding: 18px 22px;
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
-
     .drawer-meta-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
       gap: 10px;
     }
-
     .meta-card {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
       border-radius: 6px;
       padding: 8px 12px;
     }
-
     .meta-card.wide { grid-column: 1 / -1; }
-
     .meta-k {
       font-size: 11px;
       font-weight: 500;
       color: var(--text-muted);
       margin-bottom: 2px;
     }
-
     .meta-v {
       font-size: 12px;
       font-family: var(--font-mono);
       color: var(--text-primary);
       overflow-wrap: anywhere;
     }
-
     .drawer-tabs {
       display: flex;
       flex-wrap: wrap;
@@ -715,7 +833,6 @@ export function renderDashboard(receivedMail: boolean): string {
       border-bottom: 1px solid var(--border-subtle);
       padding-bottom: 8px;
     }
-
     .drawer-tab {
       background: transparent;
       border: none;
@@ -728,17 +845,14 @@ export function renderDashboard(receivedMail: boolean): string {
       cursor: pointer;
       transition: all 0.15s ease;
     }
-
     .drawer-tab:hover {
       color: var(--text-primary);
     }
-
     .drawer-tab.active {
       background: var(--bg-surface);
       color: var(--text-primary);
       border: 1px solid var(--border-subtle);
     }
-
     .drawer-frame {
       width: 100%;
       min-height: 240px;
@@ -750,12 +864,10 @@ export function renderDashboard(receivedMail: boolean): string {
       display: block;
       resize: vertical;
     }
-
     .drawer-frame.expanded {
       min-height: 850px;
       height: 900px;
     }
-
     .drawer-code {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
@@ -770,21 +882,18 @@ export function renderDashboard(receivedMail: boolean): string {
       max-height: 540px;
       overflow-y: auto;
     }
-
-    /* ── QUICK DISPATCH FORM ─────────────────────────────────── */
+    
     .form-control {
       display: flex;
       flex-direction: column;
       margin-bottom: 16px;
     }
-
     .form-control label {
       font-size: 13px;
       font-weight: 500;
       color: var(--text-primary);
       margin-bottom: 6px;
     }
-
     .form-control input, .form-control select, .form-control textarea {
       height: 38px;
       padding: 0 12px;
@@ -796,12 +905,10 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-primary);
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-
     .form-control input.mono, .form-control select.mono {
       font-family: var(--font-mono);
       font-size: 13px;
     }
-
     .form-control textarea {
       height: 140px;
       padding: 10px 12px;
@@ -809,13 +916,11 @@ export function renderDashboard(receivedMail: boolean): string {
       line-height: 1.5;
       resize: vertical;
     }
-
     .form-control input:focus, .form-control textarea:focus, .form-control select:focus {
       outline: none;
       border-color: var(--border-focus);
       box-shadow: 0 0 0 1px var(--border-focus);
     }
-
     .btn-action-primary {
       background: var(--btn-primary-bg);
       color: var(--btn-primary-fg);
@@ -833,29 +938,24 @@ export function renderDashboard(receivedMail: boolean): string {
       gap: 6px;
       transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1), transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
     }
-
     .btn-action-primary:hover {
       opacity: 0.92;
       transform: translateY(-0.5px);
     }
-
     .btn-action-primary:active {
       transform: translateY(0);
     }
-
     .btn-action-primary:disabled {
       opacity: 0.5;
       cursor: not-allowed;
       transform: none;
     }
-
-    /* ── TELEMETRY SPEC DOCK ─────────────────────────────────── */
+    
     .telemetry-table {
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-
     .tel-row {
       display: flex;
       justify-content: space-between;
@@ -865,15 +965,12 @@ export function renderDashboard(receivedMail: boolean): string {
       padding: 6px 0;
       border-bottom: 1px solid var(--border-subtle);
     }
-
     .tel-row:last-child {
       border-bottom: none;
     }
-
     .tel-key {
       color: var(--text-muted);
     }
-
     .tel-val {
       min-width: 0;
       font-size: 12.5px;
@@ -881,14 +978,12 @@ export function renderDashboard(receivedMail: boolean): string {
       text-align: right;
       overflow-wrap: anywhere;
     }
-
-    /* ── QUOTA PROGRESS BAR ──────────────────────────────────── */
+    
     .quota-container {
       display: flex;
       align-items: center;
       gap: 8px;
     }
-
     .quota-rail {
       flex: 1;
       height: 5px;
@@ -898,23 +993,19 @@ export function renderDashboard(receivedMail: boolean): string {
       min-width: 60px;
       border: 1px solid var(--border-subtle);
     }
-
     .quota-meter {
       height: 100%;
       background: var(--status-delivered);
       border-radius: 9999px;
       transition: width 0.3s ease;
     }
-
     .quota-meter.warn {
       background: #f59e0b;
     }
-
     .quota-meter.danger {
       background: var(--status-failed);
     }
-
-    /* ── TOOLBARS & FOOTERS ──────────────────────────────────── */
+    
     .toolbar-bar {
       padding: 12px 20px;
       border-bottom: 1px solid var(--border-subtle);
@@ -925,21 +1016,18 @@ export function renderDashboard(receivedMail: boolean): string {
       gap: 12px;
       background: var(--bg-surface);
     }
-
     .logs-toolbar-group {
       display: flex;
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
     }
-
     .search-box-wrapper {
       position: relative;
       display: inline-flex;
       align-items: center;
       width: 320px;
     }
-
     .search-box-icon {
       position: absolute;
       left: 12px;
@@ -951,7 +1039,6 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       justify-content: center;
     }
-
     .toolbar-search-input {
       width: 100%;
       height: 36px;
@@ -965,24 +1052,20 @@ export function renderDashboard(receivedMail: boolean): string {
       outline: none;
       transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
     }
-
     .toolbar-search-input::placeholder {
       color: var(--text-muted);
       opacity: 0.8;
     }
-
     .toolbar-search-input:focus {
       border-color: var(--border-focus);
       background: var(--bg-surface);
       box-shadow: 0 0 0 1px var(--border-focus);
     }
-
     .custom-select-wrapper {
       position: relative;
       display: inline-flex;
       align-items: center;
     }
-
     .toolbar-custom-select {
       appearance: none;
       -webkit-appearance: none;
@@ -1000,17 +1083,14 @@ export function renderDashboard(receivedMail: boolean): string {
       outline: none;
       transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
     }
-
     .toolbar-custom-select:hover {
       border-color: var(--border-hover);
     }
-
     .toolbar-custom-select:focus {
       border-color: var(--border-focus);
       background: var(--bg-surface);
       box-shadow: 0 0 0 1px var(--border-focus);
     }
-
     .select-chevron-icon {
       position: absolute;
       right: 10px;
@@ -1022,168 +1102,21 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       justify-content: center;
     }
-
-    /* ── CUSTOM DROPDOWN COMPONENT (Fixes Linux / OS click-and-hold bug) ── */
-    .c-select-wrapper {
-      position: relative;
-      width: 100%;
-      user-select: none;
-    }
-
-    .c-select-trigger {
-      width: 100%;
-      height: 38px;
-      padding: 0 34px 0 12px;
-      font-size: 13.5px;
-      font-family: var(--font-sans);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      background: var(--bg-subtle);
-      color: var(--text-primary);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      text-align: left;
-      outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-      box-sizing: border-box;
-      position: relative;
-    }
-
-    .c-select-trigger.mono {
-      font-family: var(--font-mono);
-      font-size: 13px;
-    }
-
-    .c-select-trigger:hover {
-      border-color: var(--border-hover);
-    }
-
-    .c-select-wrapper.open .c-select-trigger,
-    .c-select-trigger:focus-visible {
-      border-color: var(--border-focus);
-      background: var(--bg-surface);
-      box-shadow: 0 0 0 1px var(--border-focus);
-    }
-
-    .c-select-label {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      flex: 1;
-      padding-right: 6px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .c-select-arrow {
-      position: absolute;
-      right: 12px;
-      top: 50%;
-      transform: translateY(-50%);
-      width: 14px;
-      height: 14px;
-      color: var(--text-muted);
-      pointer-events: none;
-      transition: transform 0.15s ease;
-    }
-
-    .c-select-wrapper.open .c-select-arrow {
-      transform: translateY(-50%) rotate(180deg);
-      color: var(--text-primary);
-    }
-
-    .c-select-menu {
-      position: absolute;
-      top: calc(100% + 4px);
-      left: 0;
-      right: 0;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-focus);
-      border-radius: 6px;
-      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.15);
-      z-index: 1200;
-      max-height: 230px;
-      overflow-y: auto;
-      padding: 4px 0;
-      display: none;
-    }
-
-    .c-select-wrapper.open .c-select-menu {
-      display: block;
-    }
-
-    .c-select-option {
-      padding: 8px 12px;
-      font-size: 13px;
-      color: var(--text-primary);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      transition: background 0.1s ease, color 0.1s ease;
-      border-left: 2px solid transparent;
-    }
-
-    .c-select-option.mono {
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-    }
-
-    .c-select-option:hover,
-    .c-select-option.highlighted {
-      background: rgba(79, 70, 229, 0.09);
-      color: var(--text-primary);
-      border-left-color: var(--border-focus);
-    }
-
-    .c-select-option.selected {
-      background: rgba(79, 70, 229, 0.16);
-      font-weight: 600;
-      color: var(--text-primary);
-      border-left-color: var(--status-staged);
-    }
-
-    .c-select-check {
-      color: var(--status-staged);
-      font-size: 12px;
-      font-weight: 700;
-      flex-shrink: 0;
-    }
-
-    .c-select-native-hidden {
-      position: absolute !important;
-      opacity: 0 !important;
-      pointer-events: none !important;
-      height: 0 !important;
-      width: 0 !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      border: 0 !important;
-      overflow: hidden !important;
-    }
-
     .logs-toolbar-group .c-select-wrapper,
     .logs-toolbar .c-select-wrapper {
       width: auto;
       min-width: 145px;
     }
-
     .logs-toolbar-group .c-select-trigger,
     .logs-toolbar .c-select-trigger {
       height: 36px;
       font-size: 13px;
     }
-
     .code-panel-actions {
       display: flex;
       align-items: center;
       gap: 8px;
     }
-
     .pagination-bar {
       padding: 12px 20px;
       border-top: 1px solid var(--border-subtle);
@@ -1193,8 +1126,7 @@ export function renderDashboard(receivedMail: boolean): string {
       font-size: 12.5px;
       color: var(--text-muted);
     }
-
-    /* ── CODE PANELS (DOCS) ──────────────────────────────────── */
+    
     .code-panel {
       border: 1px solid var(--border-subtle);
       border-radius: 6px;
@@ -1202,7 +1134,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin: 10px 0 22px;
       overflow: hidden;
     }
-
     .code-panel-header {
       display: flex;
       justify-content: space-between;
@@ -1216,7 +1147,6 @@ export function renderDashboard(receivedMail: boolean): string {
       font-family: var(--font-mono);
       color: var(--text-muted);
     }
-
     pre {
       padding: 14px 16px;
       font-family: var(--font-mono);
@@ -1225,15 +1155,13 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-primary);
       overflow-x: auto;
     }
-
     .ckw { color: #8b5cf6; }
     .cstr { color: var(--status-delivered); }
     .cfn { color: #3b82f6; }
     .ccm { color: var(--text-muted); }
     .cnum { color: #f59e0b; }
     .cprop { color: #3b82f6; }
-
-    /* ── DOCS ENHANCEMENTS & CREDENTIALS CARD ────────────────── */
+    
     .docs-subnav {
       display: flex;
       gap: 8px;
@@ -1242,7 +1170,6 @@ export function renderDashboard(receivedMail: boolean): string {
       padding-bottom: 12px;
       flex-wrap: wrap;
     }
-
     .docs-subtab {
       background: transparent;
       border: 1px solid transparent;
@@ -1257,19 +1184,16 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       gap: 8px;
     }
-
     .docs-subtab:hover {
       color: var(--text-primary);
       background: var(--bg-subtle);
     }
-
     .docs-subtab.active {
       color: var(--text-primary);
       background: var(--bg-subtle);
       border-color: var(--border-subtle);
       font-weight: 600;
     }
-
     .creds-card {
       border: 1px solid var(--border-subtle);
       border-radius: 8px;
@@ -1278,7 +1202,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-bottom: 28px;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
     }
-
     .creds-header {
       display: flex;
       justify-content: space-between;
@@ -1287,7 +1210,6 @@ export function renderDashboard(receivedMail: boolean): string {
       flex-wrap: wrap;
       gap: 12px;
     }
-
     .creds-title {
       font-size: 15px;
       font-weight: 600;
@@ -1297,20 +1219,17 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       gap: 8px;
     }
-
     .creds-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
       gap: 16px;
       margin-bottom: 18px;
     }
-
     .creds-item {
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
-
     .creds-label {
       font-size: 12px;
       font-weight: 500;
@@ -1318,12 +1237,10 @@ export function renderDashboard(receivedMail: boolean): string {
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
-
     .creds-input-row {
       display: flex;
       position: relative;
     }
-
     .creds-input {
       width: 100%;
       height: 38px;
@@ -1337,14 +1254,11 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-primary);
       outline: none;
     }
-
-    /* Two buttons (Reveal, Copy) lie over the end of the box. */
+    
     .creds-input-row:has(.creds-btn + .creds-btn) .creds-input { padding-right: 122px; }
-
     .creds-input:focus {
       border-color: var(--border-focus);
     }
-
     .creds-actions {
       position: absolute;
       right: 4px;
@@ -1352,7 +1266,6 @@ export function renderDashboard(receivedMail: boolean): string {
       display: flex;
       gap: 4px;
     }
-
     .creds-btn {
       height: 30px;
       padding: 0 8px;
@@ -1367,12 +1280,10 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: center;
       gap: 4px;
     }
-
     .creds-btn:hover {
       background: var(--bg-subtle);
       border-color: var(--border-focus);
     }
-
     .creds-env-wrap {
       background: var(--bg-subtle);
       border: 1px solid var(--border-subtle);
@@ -1384,7 +1295,6 @@ export function renderDashboard(receivedMail: boolean): string {
       align-items: flex-start;
       gap: 16px;
     }
-
     .creds-env-code {
       font-family: var(--font-mono);
       font-size: 12px;
@@ -1393,7 +1303,6 @@ export function renderDashboard(receivedMail: boolean): string {
       white-space: pre;
       overflow-x: auto;
     }
-
     .creds-toggle-row {
       display: flex;
       align-items: center;
@@ -1403,7 +1312,6 @@ export function renderDashboard(receivedMail: boolean): string {
       user-select: none;
       cursor: pointer;
     }
-
     .creds-unauth-box {
       display: flex;
       align-items: center;
@@ -1415,8 +1323,7 @@ export function renderDashboard(receivedMail: boolean): string {
       border-radius: 8px;
       flex-wrap: wrap;
     }
-
-    /* ── LANGUAGE PILLS ───────────────────────────────────────── */
+    
     .lang-tabs {
       display: flex;
       gap: 6px;
@@ -1424,7 +1331,6 @@ export function renderDashboard(receivedMail: boolean): string {
       flex-wrap: wrap;
       padding-bottom: 4px;
     }
-
     .lang-tab {
       height: 32px;
       padding: 0 14px;
@@ -1438,34 +1344,29 @@ export function renderDashboard(receivedMail: boolean): string {
       white-space: nowrap;
       transition: all 0.15s ease;
     }
-
     .lang-tab:hover {
       color: var(--text-primary);
       border-color: var(--text-muted);
     }
-
     .lang-tab.active {
       background: var(--btn-primary-bg);
       color: var(--btn-primary-fg);
       border-color: var(--btn-primary-bg);
       font-weight: 600;
     }
-
-    /* ── EMAIL TEMPLATES UI ───────────────────────────────────── */
+    
     .tpl-grid {
       display: flex;
       flex-direction: column;
       gap: 24px;
       margin-top: 16px;
     }
-
     .tpl-card {
       border: 1px solid var(--border-subtle);
       border-radius: 8px;
       background: var(--bg-surface);
       overflow: hidden;
     }
-
     .tpl-card-header {
       padding: 14px 20px;
       border-bottom: 1px solid var(--border-subtle);
@@ -1476,32 +1377,27 @@ export function renderDashboard(receivedMail: boolean): string {
       flex-wrap: wrap;
       gap: 12px;
     }
-
     .tpl-info {
       flex: 1;
       min-width: 240px;
     }
-
     .tpl-info h4 {
       margin: 0 0 4px;
       font-size: 14.5px;
       font-weight: 600;
       color: var(--text-primary);
     }
-
     .tpl-info p {
       margin: 0;
       font-size: 12.5px;
       color: var(--text-muted);
     }
-
     .tpl-header-controls {
       display: flex;
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
     }
-
     .tpl-view-switcher {
       display: inline-flex;
       background: var(--bg-surface);
@@ -1510,7 +1406,6 @@ export function renderDashboard(receivedMail: boolean): string {
       padding: 2px;
       gap: 2px;
     }
-
     .tpl-view-btn {
       background: transparent;
       border: none;
@@ -1526,32 +1421,26 @@ export function renderDashboard(receivedMail: boolean): string {
       gap: 5px;
       transition: all 0.15s ease;
     }
-
     .tpl-view-btn:hover {
       color: var(--text-primary);
     }
-
     .tpl-view-btn.active {
       background: var(--bg-subtle);
       color: var(--text-primary);
       font-weight: 600;
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
     }
-
     .tpl-actions .btn-load-tpl { width: auto; white-space: nowrap; }
-
     .tpl-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
-
     .tpl-body {
       min-height: 520px;
       position: relative;
     }
-
     .tpl-body.tpl-mode-preview {
       display: block;
     }
@@ -1563,7 +1452,6 @@ export function renderDashboard(receivedMail: boolean): string {
     .tpl-body.tpl-mode-preview .tpl-code-pane {
       display: none;
     }
-
     .tpl-body.tpl-mode-code {
       display: block;
     }
@@ -1574,7 +1462,6 @@ export function renderDashboard(receivedMail: boolean): string {
       display: flex;
       width: 100%;
     }
-
     .tpl-body.tpl-mode-split {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1586,7 +1473,6 @@ export function renderDashboard(receivedMail: boolean): string {
     .tpl-body.tpl-mode-split .tpl-code-pane {
       display: flex;
     }
-
     @media (max-width: 960px) {
       .tpl-body.tpl-mode-split {
         grid-template-columns: 1fr;
@@ -1596,7 +1482,6 @@ export function renderDashboard(receivedMail: boolean): string {
         border-bottom: 1px solid var(--border-subtle);
       }
     }
-
     .tpl-preview-pane {
       padding: 24px;
       background: var(--bg-subtle);
@@ -1607,7 +1492,6 @@ export function renderDashboard(receivedMail: boolean): string {
       min-height: 520px;
       overflow: hidden;
     }
-
     .tpl-preview-frame {
       width: 100%;
       max-width: 580px;
@@ -1621,7 +1505,6 @@ export function renderDashboard(receivedMail: boolean): string {
       transition: height 0.2s ease;
       resize: vertical;
     }
-
     .tpl-code-pane {
       position: relative;
       background: var(--bg-surface);
@@ -1631,7 +1514,6 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow: hidden;
       width: 100%;
     }
-
     .tpl-code-pane pre {
       flex: 1;
       margin: 0;
@@ -1645,8 +1527,7 @@ export function renderDashboard(receivedMail: boolean): string {
       background: transparent;
       border: none;
     }
-
-    /* ── SCHEMA & REFERENCE TABLES ────────────────────────────── */
+    
     .method-badge {
       display: inline-block;
       padding: 2px 8px;
@@ -1656,19 +1537,16 @@ export function renderDashboard(receivedMail: boolean): string {
       font-weight: 700;
       letter-spacing: 0.05em;
     }
-
     .method-post {
       background: rgba(5, 150, 105, 0.12);
       color: var(--status-delivered);
       border: 1px solid rgba(5, 150, 105, 0.25);
     }
-
     .method-get {
       background: rgba(59, 130, 246, 0.12);
       color: #3b82f6;
       border: 1px solid rgba(59, 130, 246, 0.25);
     }
-
     .param-pill-req {
       display: inline-block;
       padding: 1px 6px;
@@ -1678,7 +1556,6 @@ export function renderDashboard(receivedMail: boolean): string {
       background: rgba(220, 38, 38, 0.1);
       color: var(--status-failed);
     }
-
     .param-pill-opt {
       display: inline-block;
       padding: 1px 6px;
@@ -1688,8 +1565,7 @@ export function renderDashboard(receivedMail: boolean): string {
       background: var(--bg-subtle);
       color: var(--text-muted);
     }
-
-    /* ── DOCS: SEND + REFERENCE ─────────────────────────────── */
+    
     .docs-h {
       font-size: 13px;
       font-weight: 600;
@@ -1853,8 +1729,7 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--status-failed);
       border: 1px solid rgba(220, 38, 38, 0.25);
     }
-
-    /* ── MODALS ──────────────────────────────────────────────── */
+    
     .modal-overlay {
       position: fixed;
       inset: 0;
@@ -1866,11 +1741,9 @@ export function renderDashboard(receivedMail: boolean): string {
       z-index: 1000;
       padding: 20px;
     }
-
     .modal-overlay.show {
       display: flex;
     }
-
     .modal-card {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
@@ -1881,7 +1754,6 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow-y: auto;
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
     }
-
     .modal-header {
       padding: 18px 22px;
       border-bottom: 1px solid var(--border-subtle);
@@ -1889,17 +1761,14 @@ export function renderDashboard(receivedMail: boolean): string {
       justify-content: space-between;
       align-items: center;
     }
-
     .modal-title {
       font-size: 16px;
       font-weight: 600;
       color: var(--text-primary);
     }
-
     .modal-body {
       padding: 22px;
     }
-
     .modal-actions {
       display: flex;
       justify-content: flex-end;
@@ -1908,36 +1777,11 @@ export function renderDashboard(receivedMail: boolean): string {
       padding-top: 16px;
       border-top: 1px solid var(--border-subtle);
     }
-
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 12px;
     }
-
-    /* ── AUTH OVERLAY ────────────────────────────────────────── */
-    #auth-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.7);
-      backdrop-filter: blur(8px);
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      z-index: 1000;
-      padding: 20px;
-    }
-
-    .auth-box {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 12px;
-      padding: 32px;
-      width: 100%;
-      max-width: 420px;
-      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.2);
-    }
-
     .auth-mode-switch {
       display: flex;
       background: var(--bg-subtle);
@@ -1947,7 +1791,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-bottom: 20px;
       gap: 2px;
     }
-
     .auth-mode-btn {
       flex: 1;
       height: 32px;
@@ -1961,63 +1804,11 @@ export function renderDashboard(receivedMail: boolean): string {
       cursor: pointer;
       transition: all 0.15s ease;
     }
-
     .auth-mode-btn.active {
       background: var(--bg-surface);
       color: var(--text-primary);
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
-
-    /* ── TOAST ───────────────────────────────────────────────── */
-    #toast {
-      /* placeToast() sets top, so that no tab or button is covered. */
-      position: fixed;
-      top: 0;
-      right: 24px;
-      max-width: min(420px, calc(100vw - 24px));
-      max-height: 45vh;
-      overflow: hidden;
-      overflow-wrap: anywhere;
-      line-height: 1.45;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 8px;
-      padding: 10px 16px;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-primary);
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
-      transform: translateY(12px);
-      opacity: 0;
-      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
-      z-index: 2000;
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-      pointer-events: none;
-    }
-
-    #toast.show {
-      transform: translateY(0);
-      opacity: 1;
-    }
-
-    #toast.tok::before {
-      content: '●';
-      color: var(--status-delivered);
-      font-size: 10px;
-    }
-
-    #toast.terr::before {
-      content: '●';
-      color: var(--status-failed);
-      font-size: 10px;
-    }
-
-    /* ── PRIORITY, METADATA & HEADERS ────────────────────────── */
-    :root, :root[data-theme="light"] { --status-warn: #d97706; }
-    :root[data-theme="dark"] { --status-warn: #f59e0b; }
-
     .prio-badge {
       display: inline-flex;
       align-items: center;
@@ -2046,7 +1837,6 @@ export function renderDashboard(receivedMail: boolean): string {
       border-color: rgba(79, 70, 229, 0.22);
     }
     .prio-normal { font-weight: 500; }
-
     .meta-chips {
       display: flex;
       flex-wrap: wrap;
@@ -2078,7 +1868,6 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-muted);
       align-self: center;
     }
-
     .filter-chip {
       display: inline-flex;
       align-items: center;
@@ -2111,7 +1900,6 @@ export function renderDashboard(receivedMail: boolean): string {
       flex-shrink: 0;
     }
     .filter-chip button:hover { background: var(--border-subtle); color: var(--text-primary); }
-
     .meta-filter-input {
       width: 190px;
       padding-left: 12px !important;
@@ -2128,7 +1916,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-top: -1px;
     }
     .logs-filter-chips:empty { display: none; }
-
     .drawer-section-title {
       font-size: 11px;
       font-weight: 600;
@@ -2160,8 +1947,7 @@ export function renderDashboard(receivedMail: boolean): string {
       .event-item { grid-template-columns: 14px 1fr; gap: 4px 10px; }
       .event-time { grid-column: 2; }
     }
-
-    /* ── PROVIDER EVENTS TIMELINE ────────────────────────────── */
+    
     .event-timeline {
       list-style: none;
       background: var(--bg-surface);
@@ -2197,8 +1983,7 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-muted);
       white-space: nowrap;
     }
-
-    /* ── QUEUED BY PRIORITY (STAGED METRIC) ──────────────────── */
+    
     .prio-split {
       display: flex;
       flex-direction: column;
@@ -2234,8 +2019,7 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-right: 4px;
       vertical-align: 1px;
     }
-
-    /* ── INTEGRATIONS: KEYS & WEBHOOKS ───────────────────────── */
+    
     .card-sub {
       font-size: 12.5px;
       color: var(--text-muted);
@@ -2283,9 +2067,9 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow-wrap: anywhere;
       max-width: 340px;
     }
-    /* Long names and addresses wrap before a table outgrows its card. */
+    
     .stack-table .may-wrap { overflow-wrap: anywhere; min-width: 130px; }
-    /* A width in px, because a percentage does not count while the table works out its columns. */
+    
     .sender-list .meta-chip { max-width: 238px; }
     @media (min-width: 861px) and (max-width: 1160px) {
       .stack-table:not(.mail-table) th, .stack-table:not(.mail-table) td { padding-left: 10px; padding-right: 10px; }
@@ -2297,14 +2081,13 @@ export function renderDashboard(receivedMail: boolean): string {
       .stack-table:not(.mail-table) .status-tag { white-space: normal; }
       .sender-list .meta-chip { max-width: 128px; }
     }
-    /* Room for all buttons on one line; long names may still take it back. */
+    
     @media (min-width: 1240px) {
       .prov-table .c-actions { width: 306px; }
     }
     .root-row td { background: var(--bg-subtle); }
     .root-row:hover td { background: var(--bg-subtle); }
     .muted-note { font-size: 12px; color: var(--text-muted); }
-
     .notice-box {
       display: flex;
       gap: 12px;
@@ -2319,7 +2102,6 @@ export function renderDashboard(receivedMail: boolean): string {
       line-height: 1.5;
     }
     .notice-box b { color: var(--text-primary); }
-
     .reveal-warning {
       display: flex;
       gap: 10px;
@@ -2354,7 +2136,6 @@ export function renderDashboard(receivedMail: boolean): string {
       word-break: break-all;
       user-select: all;
     }
-
     .addr-chips {
       display: flex;
       flex-wrap: wrap;
@@ -2384,7 +2165,7 @@ export function renderDashboard(receivedMail: boolean): string {
       outline: none;
     }
     .addr-chips .filter-chip { background: var(--bg-surface); }
-    /* The only place that shows a long sender in full, so it wraps here. */
+    
     #kf-addr-chips .filter-chip { height: auto; min-height: 26px; max-width: 100%; padding-top: 3px; padding-bottom: 3px; }
     #kf-addr-chips .filter-chip span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
     .addr-suggest {
@@ -2406,7 +2187,6 @@ export function renderDashboard(receivedMail: boolean): string {
       cursor: pointer;
     }
     .addr-suggest-btn:hover { color: var(--text-primary); border-style: solid; }
-
     .radio-row {
       display: flex;
       gap: 8px;
@@ -2437,7 +2217,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-top: 1px;
     }
     .form-control .radio-opt input { height: auto; padding: 0; }
-
     .check-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -2463,7 +2242,6 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-top: 6px;
       line-height: 1.45;
     }
-
     .result-banner {
       display: flex;
       gap: 10px;
@@ -2486,13 +2264,11 @@ export function renderDashboard(receivedMail: boolean): string {
     .result-banner .rb-mark { font-weight: 700; }
     .result-banner.ok .rb-mark { color: var(--status-delivered); }
     .result-banner.bad .rb-mark { color: var(--status-failed); }
-
     .webhook-sig {
       border-top: 1px solid var(--border-subtle);
       padding: 4px 20px 6px;
     }
     .webhook-sig .code-panel { margin: 8px 0 14px; }
-
     .prov-section {
       margin: 6px 0 16px;
       padding: 14px 14px 2px;
@@ -2517,13 +2293,11 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--status-delivered);
       margin-left: 6px;
     }
-
     .method-patch {
       background: rgba(217, 119, 6, 0.1);
       color: var(--status-warn);
       border: 1px solid rgba(217, 119, 6, 0.25);
     }
-
     .modal-card.wide { max-width: 760px; }
     .inbound-note {
       padding: 12px 20px;
@@ -2533,8 +2307,7 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-muted);
     }
     .form-control .check-opt.check-text { font-family: var(--font-sans); font-size: 13px; margin-bottom: 0; }
-
-    /* ── SMALL SCREENS ───────────────────────────────────────── */
+    
     @media (max-width: 860px) {
       .nav-inner {
         height: auto;
@@ -2624,82 +2397,38 @@ export function renderDashboard(receivedMail: boolean): string {
       .tpl-preview-pane { padding: 12px; }
       .header-actions .btn-subtle span { display: none; }
     }
+}
+/* OLD-END */
   </style>
 </head>
 <body>
 
-<!-- AUTH OVERLAY -->
-<div id="auth-overlay">
-  <div class="auth-box">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-      <div class="logo">
-        <span class="logo-un">UN</span>
-        <span class="logo-dot">●</span>
-        <span class="logo-sent">SENT</span>
-      </div>
-      <span class="logo-tag">Admin Console</span>
-    </div>
-    <p style="color:var(--text-muted);font-size:13px;margin-bottom:20px;">
-      Sign in with your administrator credentials to access the queue console.
-    </p>
-
-    <div id="auth-login-form">
-      <div class="form-control">
-        <label for="login-username">Username</label>
-        <input type="text" id="login-username" placeholder="admin" autocomplete="username" />
-      </div>
-      <div class="form-control">
-        <label for="login-password">Password</label>
-        <input type="password" id="login-password" placeholder="••••••••••••" autocomplete="current-password" />
-      </div>
-      <button class="btn-action-primary" id="btn-signin" style="margin-top:16px;" onclick="doAuth()">Sign In</button>
-    </div>
-
-    <p id="auth-err" style="color:var(--status-failed);margin-top:14px;font-size:12.5px;display:none"></p>
-
-  </div>
+<!-- SIGN IN -->
+<div id="auth-overlay" class="gate">
+  <div>${LOGO}</div>
+  <form onsubmit="doAuth();return false" novalidate>
+    <h1>Sign in</h1>
+    <label class="f"><span>Username</span><input type="text" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
+    <label class="f"><span>Password</span><input type="password" id="login-password" autocomplete="current-password" /></label>
+    <button type="submit" class="btn main" id="btn-signin">Sign in</button>
+    <p id="auth-err" role="alert" style="display:none"></p>
+  </form>
 </div>
 
-<!-- HEADER NAVIGATION (1280PX CONSTRAINED INNER) -->
-<header>
-  <div class="nav-inner">
-    <div class="logo">
-      <span class="logo-un">UN</span>
-      <span class="logo-dot">●</span>
-      <span class="logo-sent">SENT</span>
-    </div>
-    
-    <nav class="nav-tabs">
-      <button class="nav-tab active" onclick="switchView('v-dash')" id="tab-dash">Dashboard</button>
-      <button class="nav-tab" onclick="switchView('v-prov')" id="tab-prov">Providers</button>
-      <button class="nav-tab" onclick="switchView('v-logs')" id="tab-logs">Logs</button>
-      <button class="nav-tab" onclick="switchView('v-int')" id="tab-int">Keys &amp; Webhooks</button>
-      <button class="nav-tab" onclick="switchView('v-docs')" id="tab-docs">API Docs</button>
-    </nav>
-
-    <div class="header-actions">
-      <div class="runtime-badge" title="Edge Worker Runtime Active">
-        <span class="runtime-dot"></span>
-        <span>Runtime Active</span>
-      </div>
-      <button class="theme-toggle-btn" onclick="toggleTheme()" id="theme-btn" aria-label="Toggle theme" title="Toggle theme">
-        <span id="theme-icon-slot"></span>
-      </button>
-      <a href="https://reportary.onrender.com/p/ux9b2b8F4pikYYwWBtPU5aCaB-4yT1ywXLPdU9k2EnQepHVsdO5EoSaUcehcwCEt/" target="_blank" rel="noopener noreferrer" class="btn-subtle">
-        <span>Report Issue</span>
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg>
-      </a>
-      <button class="btn-subtle" onclick="logout()">Logout</button>
-    </div>
-  </div>
+<!-- SHELL: sidebar on a laptop, bottom bar on a phone -->
+<div class="app">
+<header class="side">
+  <a href="#dashboard" onclick="return navTo(event,'v-dash')" aria-label="Unsent, home">${LOGO}</a>
+  <nav class="nav" aria-label="Main">
+    ${NAV.map(([view, slug, tab, name]) => `<a href="#${slug}" id="tab-${tab}" class="nav-tab" onclick="return navTo(event,'${view}')">${icon(tab)}<span>${name}</span></a>`).join('\n    ')}
+  </nav>
+  ${accountMenu('side-account', `${icon('user')}<span class="cut" data-user>Account</span>`, '')}
 </header>
-
-<!-- CENTERED DASHBOARD SHELL (MAX-WIDTH 1280PX) -->
-<main>
-  <div class="dashboard-shell">
-
+<div>
+<div class="top"><a href="#dashboard" onclick="return navTo(event,'v-dash')" aria-label="Unsent, home">${LOGO}</a>${accountMenu('top-account', icon('user'), 'icon')}</div>
+<main id="main">
     <!-- ── VIEW: DASHBOARD ──────────────────────────────────────── -->
-    <div id="v-dash" class="view active">
+    <div id="v-dash" class="old view active">
       <!-- 4-COLUMN METRIC ROW -->
       <div class="metrics-row" id="dash-metrics">
         <div class="metric-card">
@@ -2811,7 +2540,7 @@ export function renderDashboard(receivedMail: boolean): string {
     </div>
 
     <!-- ── VIEW: PROVIDERS ──────────────────────────────────────── -->
-    <div id="v-prov" class="view">
+    <div id="v-prov" class="old view">
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Configured Provider Circuits</h2>
@@ -2843,7 +2572,7 @@ export function renderDashboard(receivedMail: boolean): string {
     </div>
 
     <!-- ── VIEW: LOGS ───────────────────────────────────────────── -->
-    <div id="v-logs" class="view">
+    <div id="v-logs" class="old view">
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Delivery Logs</h2>
@@ -2912,7 +2641,7 @@ export function renderDashboard(receivedMail: boolean): string {
     </div>
 
     <!-- ── VIEW: KEYS & WEBHOOKS ────────────────────────────────── -->
-    <div id="v-int" class="view">
+    <div id="v-int" class="old view">
       <div class="card">
         <div class="card-header">
           <div>
@@ -3019,7 +2748,7 @@ ${receivedMail ? `      <div class="card">
 ` : ''}    </div>
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
-    <div id="v-docs" class="view">
+    <div id="v-docs" class="old view">
       <div class="card docs-card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:12px;">
           <div>
@@ -3086,9 +2815,11 @@ ${receivedMail ? `      <div class="card">
       </div>
     </div>
 
-  </div>
-</main>
+  </main>
+</div>
+</div>
 
+<div class="old">
 <!-- ── MODAL: ADD / EDIT PROVIDER ─────────────────────────────── -->
 <div class="modal-overlay" id="prov-modal">
   <div class="modal-card">
@@ -3433,16 +3164,18 @@ ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ───�
   </div>
 </div>
 
+</div>
 <div id="toast" role="status"></div>
 
 <script>
 // ── Theme Engine (Light-First by Default) ──────────────────
-const SUN_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>';
-const MOON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>';
+const ICONS = ${JSON.stringify(ICONS)};
+const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>';
 
 function updateThemeIcon(t) {
-  const slot = document.getElementById('theme-icon-slot');
-  if (slot) slot.innerHTML = t === 'dark' ? SUN_SVG : MOON_SVG;
+  document.querySelectorAll('[data-theme-switch]').forEach(function(b) {
+    b.textContent = t === 'dark' ? 'Use the light theme' : 'Use the dark theme';
+  });
 }
 
 function toggleTheme() {
@@ -3519,10 +3252,13 @@ window.addEventListener('scroll', () => { toastScrolledAt = Date.now(); }, { cap
 // In a crowded form it may cover a text field, but never a tab or a button if any other spot is left.
 function placeToast() {
   const el = document.getElementById('toast');
+  // An open dialog lies above everything else, so the toast has to be inside it.
+  const home = topDialog() || document.body;
+  if (el.parentNode !== home) home.appendChild(el);
   const gap = 6, edge = window.innerWidth > 560 ? 24 : 10;
   const view = window.visualViewport;
   const end = view ? Math.min(window.innerHeight, view.offsetTop + view.height) : window.innerHeight;
-  const height = el.offsetHeight, left = el.offsetLeft, right = left + el.offsetWidth;
+  const box = el.getBoundingClientRect(), height = box.height, left = box.left, right = box.right;
   const rectsOf = selector => Array.from(document.querySelectorAll(selector)).filter(function(c) {
     const b = c.getBoundingClientRect();
     if (!b.width || !b.height || b.bottom <= 0 || b.top >= end || b.right <= left || b.left >= right) return false;
@@ -3606,7 +3342,7 @@ async function api(path, opts = {}) {
       overlay.style.display = '';
       const errEl = document.getElementById('auth-err');
       if (errEl) {
-        errEl.textContent = 'Session expired or password updated. Please log in with your current credentials.';
+        errEl.textContent = 'Your session ended or the password was changed. Sign in again';
         errEl.style.display = '';
       }
     }
@@ -3689,7 +3425,7 @@ function initCustomSelect(selectId) {
     closeAllCustomSelects();
     if (!wasOpen) {
       syncCustomSelect(sel.id);
-      const card = sel.closest('.modal-card');
+      const card = sel.closest('dialog, .modal-card');
       const containerRect = card ? card.getBoundingClientRect() : { bottom: window.innerHeight, top: 0 };
       const rect = trigger.getBoundingClientRect();
       const spaceBelow = containerRect.bottom - rect.bottom;
@@ -3768,6 +3504,8 @@ function syncCustomSelect(selectId) {
     labelEl.textContent = selectedOpt ? selectedOpt.textContent : '';
   }
 
+  wrapper.querySelector('.c-select-trigger').setAttribute('aria-label', (sel.getAttribute('aria-label') || '') + ': ' + labelEl.textContent);
+
   menu.innerHTML = '';
   Array.from(sel.options).forEach((opt, optIdx) => {
     const item = document.createElement('div');
@@ -3801,10 +3539,10 @@ function syncCustomSelect(selectId) {
           + '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;font-weight:normal;line-height:1.35;">' + sub + '</div>'
         + '</div>'
       + '</div>'
-      + (optIdx === idx ? '<span class="c-select-check">✓</span>' : '');
+      + (optIdx === idx ? '<span class="c-select-check">' + icon('sent') + '</span>' : '');
     } else {
       item.innerHTML = '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;">' + esc(opt.textContent) + '</span>'
-        + (optIdx === idx ? '<span class="c-select-check">✓</span>' : '');
+        + (optIdx === idx ? '<span class="c-select-check">' + icon('sent') + '</span>' : '');
     }
 
     item.addEventListener('click', function(ev) {
@@ -3919,19 +3657,19 @@ async function doAuth() {
   const password = document.getElementById('login-password').value || '';
 
   if (!username) {
-    errEl.textContent = 'Please enter your username';
+    errEl.textContent = 'Enter your username';
     errEl.style.display = '';
     return;
   }
   if (!password) {
-    errEl.textContent = 'Please enter your password';
+    errEl.textContent = 'Enter your password';
     errEl.style.display = '';
     return;
   }
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Verifying…';
+    btn.textContent = 'Signing in…';
   }
 
   try {
@@ -3942,7 +3680,7 @@ async function doAuth() {
     });
     const r = await res.json();
     if (!res.ok || r.error) {
-      errEl.textContent = r.error || 'Authentication rejected';
+      errEl.textContent = r.error || 'Sign-in failed';
       errEl.style.display = '';
       return;
     }
@@ -4166,6 +3904,14 @@ function resolveCurrentRoute() {
   };
 }
 
+// A plain click changes the view in place. With Ctrl, Cmd or Shift the browser opens the link itself.
+function navTo(ev, id) {
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return true;
+  switchView(id);
+  window.scrollTo(0, 0);
+  return false;
+}
+
 function switchView(id, updateHistory) {
   if (typeof updateHistory === 'undefined') updateHistory = true;
   if (!document.getElementById(id)) return;
@@ -4178,12 +3924,13 @@ function switchView(id, updateHistory) {
   if (!document.getElementById(id).classList.contains('active')) hideToast();
 
   document.querySelectorAll('.view').forEach(function(v) { v.classList.remove('active'); });
-  document.querySelectorAll('.nav-tab').forEach(function(t) { t.classList.remove('active'); });
+  document.querySelectorAll('.nav-tab').forEach(function(t) { t.classList.remove('active'); t.removeAttribute('aria-current'); });
   document.getElementById(id).classList.add('active');
 
   const m = { 'v-dash': 'tab-dash', 'v-prov': 'tab-prov', 'v-logs': 'tab-logs', 'v-int': 'tab-int', 'v-docs': 'tab-docs' };
   if (m[id] && document.getElementById(m[id])) {
     document.getElementById(m[id]).classList.add('active');
+    document.getElementById(m[id]).setAttribute('aria-current', 'page');
   }
 
   try {
@@ -7142,8 +6889,75 @@ function renderMetaFilterChips() {
 }
 
 // ── Generic modal helpers ─────────────────────────────────
-function openModal(id) { document.getElementById(id).classList.add('show'); }
-function closeModal(id) { closeAllCustomSelects(); document.getElementById(id).classList.remove('show'); }
+function openModal(id) {
+  const el = document.getElementById(id);
+  el.classList.add('show');
+  if (el.tagName === 'DIALOG' && !el.open) { el.showModal(); el.scrollTop = 0; }
+}
+
+function closeModal(id) {
+  closeAllCustomSelects();
+  const el = document.getElementById(id);
+  el.classList.remove('show');
+  if (el.tagName === 'DIALOG' && el.open) el.close();
+}
+
+function topDialog() {
+  const open = document.querySelectorAll('dialog[open]');
+  return openDialogs.filter(function(d) { return d.open; }).pop() || open[open.length - 1] || null;
+}
+
+// Newest last. Each dialog names in data-close what its close button, Esc and a click beside it do.
+const openDialogs = [];
+const heldDialogs = [];
+document.querySelectorAll('dialog').forEach(function(d) {
+  const leave = function() { new Function(d.dataset.close || 'closeModal(' + JSON.stringify(d.id) + ')')(); };
+  new MutationObserver(function() {
+    const at = openDialogs.indexOf(d);
+    if (at !== -1) openDialogs.splice(at, 1);
+    if (d.open) openDialogs.push(d);
+    else { const t = document.getElementById('toast'); if (d.contains(t)) document.body.appendChild(t); }
+  }).observe(d, { attributes: true, attributeFilter: ['open'] });
+  d.addEventListener('cancel', function(ev) {
+    if (ev.target !== d) return;
+    ev.preventDefault();
+    if (d.querySelector('.c-select-wrapper.open')) closeAllCustomSelects();
+    else if (d.dataset.close !== '') leave();
+  });
+  // Only a press that also started beside the dialog closes it, not the end of selecting text in a field.
+  let pressed = false;
+  d.addEventListener('mousedown', function(ev) { pressed = ev.target === d; });
+  d.addEventListener('click', function(ev) { if (ev.target === d && pressed && d.dataset.close !== '') leave(); });
+});
+
+// Signed out: only the sign-in screen shows. A form that was open comes back after signing in.
+function onSignedInChange() {
+  const signedIn = document.getElementById('auth-overlay').style.display === 'none';
+  if (signedIn) {
+    const user = sessionStorage.getItem('unsent_admin_user') || 'admin';
+    document.querySelectorAll('[data-user]').forEach(function(el) { el.textContent = (el.dataset.user || '') + user; });
+    heldDialogs.splice(0).forEach(function(d) { openModal(d.id); });
+  } else {
+    openDialogs.slice().forEach(function(d) { heldDialogs.push(d); d.close(); });
+  }
+}
+new MutationObserver(onSignedInChange).observe(document.getElementById('auth-overlay'), { attributes: true, attributeFilter: ['style'] });
+
+function closeMenus(except) {
+  document.querySelectorAll('details.menu[open]').forEach(function(m) { if (m !== except) m.open = false; });
+}
+document.addEventListener('click', function(ev) {
+  const menu = ev.target.closest ? ev.target.closest('details.menu') : null;
+  closeMenus(menu && ev.target.closest('summary') ? menu : null);
+});
+document.addEventListener('keydown', function(ev) {
+  if (ev.key !== 'Escape') return;
+  const m = document.querySelector('details.menu[open]');
+  if (!m) return;
+  ev.preventDefault();
+  m.open = false;
+  m.querySelector('summary').focus();
+});
 
 let confirmResolver = null;
 function showConfirmModal(opts) {
@@ -8017,11 +7831,6 @@ function collectProviderEventFields(type, creds) {
   return creds;
 }
 
-['login-username', 'login-password'].forEach(id => {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener('keydown', ev => { if (ev.key === 'Enter') doAuth(); });
-});
-
 ['pf-type', 'pf-routing-policy', 'te-prov', 'lf-status', 'lf-prio'].forEach(id => {
   initCustomSelect(id);
 });
@@ -8064,6 +7873,7 @@ const savedUser = sessionStorage.getItem('unsent_admin_user');
 
 if (savedSession) {
   document.getElementById('auth-overlay').style.display = 'none';
+  onSignedInChange();
   document.getElementById('qr-base').innerHTML = escWrap(window.location.origin);
   document.getElementById('qr-auth').textContent = 'Admin: ' + (savedUser || 'admin');
   if (initialRoute.viewId !== 'v-dash') fetchDash();
