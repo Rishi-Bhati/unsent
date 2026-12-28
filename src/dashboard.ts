@@ -343,13 +343,17 @@ export function renderDashboard(receivedMail: boolean): string {
 
     @media (max-width: 900px) {
       .metrics-row {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
     @media (max-width: 520px) {
       .metrics-row {
-        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .metrics-row .metric-card {
+        min-width: 0;
+        padding: 14px;
       }
     }
 
@@ -391,17 +395,22 @@ export function renderDashboard(receivedMail: boolean): string {
       color: var(--text-muted);
     }
 
+    /* Shown in place of the caption while a first load has failed: then nothing was counted. */
+    .metric-caption.not-loaded { display: none; }
+    .metrics-row.load-failed .metric-caption { display: none; }
+    .metrics-row.load-failed .metric-caption.not-loaded { display: block; }
+
     /* ── WORKSPACE SPLIT (70% / 30%) ─────────────────────────── */
     .workspace-layout {
       display: grid;
-      grid-template-columns: 1fr 380px;
+      grid-template-columns: minmax(0, 1fr) clamp(320px, 31vw, 380px);
       gap: 24px;
       align-items: start;
     }
 
     @media (max-width: 1040px) {
       .workspace-layout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -471,6 +480,60 @@ export function renderDashboard(receivedMail: boolean): string {
 
     tbody tr:hover:not(.detail-row) {
       background: var(--bg-subtle);
+    }
+
+    /* ── MAIL LISTS ──────────────────────────────────────────── */
+    /* Fixed columns: a long address or provider name can never push the last column out of the card. Subject takes what is left. */
+    @media not all and (max-width: 860px) {
+      .mail-table { table-layout: fixed; }
+      .mail-table th { white-space: normal; }
+      .mail-table .c-caret { width: 48px; padding: 0; text-align: center; }
+      .mail-table .c-to { width: 20%; }
+      .mail-table .c-status { width: 170px; }
+      .mail-table .c-circuit { width: 150px; }
+      .mail-table .c-attempts { width: 108px; }
+      .mail-table .c-time { width: 156px; }
+      @container (max-width: 1100px) {
+        .mail-table th, .mail-table td { padding-left: 12px; padding-right: 12px; }
+        .mail-table .c-caret { width: 40px; }
+        .mail-table .c-to { width: 23%; }
+        .mail-table .c-status, .mail-table .c-circuit { width: 124px; }
+        .mail-table .c-attempts { width: 98px; }
+        .mail-table .c-time { width: 88px; }
+      }
+      @container (max-width: 700px) {
+        .mail-table th, .mail-table td { padding-left: 8px; padding-right: 8px; }
+        .mail-table .c-caret { width: 32px; }
+        .mail-table .c-status, .mail-table .c-circuit { width: 102px; }
+        .mail-table .c-time { width: 78px; }
+      }
+      .mail-table .c-to .clamp-2 { font-size: 13px; }
+    }
+
+    .mail-table .status-tag, .mail-table .tag-sub { white-space: normal; }
+    .mail-table .status-tag { align-items: baseline; }
+
+    /* Shortened here; the opened mail shows the whole text. */
+    .clamp-2 {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+    }
+
+    .subject-line { display: flex; align-items: center; gap: 6px; }
+    .subject-line .clamp-2 { min-width: 0; }
+    .subject-line > span:not(.clamp-2) { flex-shrink: 0; }
+
+    .mail-table .c-circuit .circuit-pill {
+      display: -webkit-inline-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      max-width: 100%;
+      vertical-align: middle;
     }
 
     .empty-state {
@@ -570,6 +633,13 @@ export function renderDashboard(receivedMail: boolean): string {
 
     /* ── ACCORDION INSPECTION DRAWER ─────────────────────────── */
     .caret-btn {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
       color: var(--text-muted);
       font-size: 11px;
       display: inline-block;
@@ -610,6 +680,8 @@ export function renderDashboard(receivedMail: boolean): string {
       padding: 8px 12px;
     }
 
+    .meta-card.wide { grid-column: 1 / -1; }
+
     .meta-k {
       font-size: 11px;
       font-weight: 500;
@@ -626,6 +698,7 @@ export function renderDashboard(receivedMail: boolean): string {
 
     .drawer-tabs {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
       border-bottom: 1px solid var(--border-subtle);
       padding-bottom: 8px;
@@ -1122,6 +1195,8 @@ export function renderDashboard(receivedMail: boolean): string {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 12px;
       padding: 8px 14px;
       background: var(--bg-subtle);
       border-bottom: 1px solid var(--border-subtle);
@@ -1206,13 +1281,14 @@ export function renderDashboard(receivedMail: boolean): string {
       font-weight: 600;
       color: var(--text-primary);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
     }
 
     .creds-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
       gap: 16px;
       margin-bottom: 18px;
     }
@@ -1242,12 +1318,16 @@ export function renderDashboard(receivedMail: boolean): string {
       background: var(--bg-subtle);
       border: 1px solid var(--border-subtle);
       border-radius: 6px;
-      padding: 0 88px 0 12px;
+      min-width: 0;
+      padding: 0 64px 0 12px;
       font-family: var(--font-mono);
       font-size: 13px;
       color: var(--text-primary);
       outline: none;
     }
+
+    /* Two buttons (Reveal, Copy) lie over the end of the box. */
+    .creds-input-row:has(.creds-btn + .creds-btn) .creds-input { padding-right: 122px; }
 
     .creds-input:focus {
       border-color: var(--border-focus);
@@ -1446,8 +1526,11 @@ export function renderDashboard(receivedMail: boolean): string {
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
     }
 
+    .tpl-actions .btn-load-tpl { width: auto; white-space: nowrap; }
+
     .tpl-actions {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
@@ -1747,6 +1830,7 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow-x: auto;
     }
     .docs-table td { font-size: 12.5px; vertical-align: top; }
+    .docs-card { padding: 28px; }
     .docs-ref-section + .docs-ref-section {
       border-top: 1px solid var(--border-subtle);
       margin-top: 28px;
@@ -1960,7 +2044,7 @@ export function renderDashboard(receivedMail: boolean): string {
     .meta-chip {
       display: inline-flex;
       align-items: center;
-      max-width: 220px;
+      max-width: min(220px, 100%);
       font-family: var(--font-mono);
       font-size: 11px;
       line-height: 1.5;
@@ -2448,24 +2532,30 @@ export function renderDashboard(receivedMail: boolean): string {
       .card-header { flex-wrap: wrap; gap: 10px; }
       .notice-box { margin: 12px; }
       .webhook-sig { padding: 4px 14px 6px; }
-      /* Each row becomes a block, so the table needs no sideways scrolling. */
+      /* Each row becomes a block, so the table needs no sideways scrolling. That takes the table meaning away
+         from screen readers, so these tables carry their roles in the markup and keep their header names. */
       .stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; }
-      .stack-table thead { display: none; }
+      .stack-table { position: relative; }
+      .stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       .stack-table tr { padding: 10px 20px; border-bottom: 1px solid var(--border-subtle); }
       .stack-table tr:last-child { border-bottom: none; }
       .stack-table td { height: auto; padding: 5px 0; border-bottom: none; }
-      .stack-table td[data-label] { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: baseline; }
-      .stack-table td[data-label]::before { content: attr(data-label); font-size: 12px; color: var(--text-muted); }
+      .stack-table td[data-label] { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+      .stack-table td[data-label]::before { content: attr(data-label); content: attr(data-label) / ""; font-size: 12px; font-family: var(--font-sans); font-weight: 400; color: var(--text-muted); }
+      .stack-table td[data-label] > div { min-width: 0; overflow-wrap: anywhere; }
+      .docs-table .stack-table tr { padding: 8px 14px; }
+      .stack-table tr:not(.detail-row) { position: relative; }
+      .stack-table .row-no { position: absolute; top: 10px; right: 20px; display: block; }
+      .stack-table .row-no::before { content: '#'; }
+      .mail-table .c-caret { position: absolute; top: 4px; right: 8px; padding: 0; }
+      .mail-table .caret-btn { width: 44px; height: 44px; }
+      .mail-table .c-to, .mail-table .c-subject { padding-right: 38px; }
+      .mail-table .c-to .clamp-2 { display: block; }
+      .mail-table .detail-row { padding: 0; }
       .stack-table .url-cell { max-width: none; }
     }
     @media (max-width: 768px) {
       .drawer-body {
-        position: sticky;
-        left: 0;
-        width: calc(100vw - 26px);
-        width: 100cqi;
-        max-width: 100%;
-        box-sizing: border-box;
         padding: 14px 12px;
       }
       .drawer-meta-grid {
@@ -2490,6 +2580,9 @@ export function renderDashboard(receivedMail: boolean): string {
       .modal-overlay { padding: 10px; }
       #toast { right: 12px; }
       .modal-body { padding: 16px; }
+      .docs-card { padding: 16px; }
+      .creds-card { padding: 16px; }
+      .tpl-preview-pane { padding: 12px; }
       .header-actions .btn-subtle span { display: none; }
     }
   </style>
@@ -2569,27 +2662,31 @@ export function renderDashboard(receivedMail: boolean): string {
     <!-- ── VIEW: DASHBOARD ──────────────────────────────────────── -->
     <div id="v-dash" class="view active">
       <!-- 4-COLUMN METRIC ROW -->
-      <div class="metrics-row">
+      <div class="metrics-row" id="dash-metrics">
         <div class="metric-card">
           <div class="metric-title">Staged</div>
-          <div class="metric-number" id="count-staged">0</div>
+          <div class="metric-number" id="count-staged">—</div>
           <div class="metric-caption" id="staged-caption">Holding (awaiting dispatch)</div>
+          <div class="metric-caption not-loaded">Could not load</div>
           <div class="prio-split" id="staged-prio" style="display:none" title="Queued emails by priority"></div>
         </div>
         <div class="metric-card">
           <div class="metric-title">In Transit</div>
-          <div class="metric-number" id="count-transit">0</div>
+          <div class="metric-number" id="count-transit">—</div>
           <div class="metric-caption">Worker executing</div>
+          <div class="metric-caption not-loaded">Could not load</div>
         </div>
         <div class="metric-card">
           <div class="metric-title">Escaped</div>
-          <div class="metric-number" style="color:var(--status-delivered)" id="count-sent">0</div>
+          <div class="metric-number" style="color:var(--status-delivered)" id="count-sent">—</div>
           <div class="metric-caption">Accepted by the provider</div>
+          <div class="metric-caption not-loaded">Could not load</div>
         </div>
         <div class="metric-card">
           <div class="metric-title">Struck</div>
-          <div class="metric-number" style="color:var(--status-failed)" id="count-failed">0</div>
+          <div class="metric-number" style="color:var(--status-failed)" id="count-failed">—</div>
           <div class="metric-caption">Not sent, or delivery uncertain</div>
+          <div class="metric-caption not-loaded">Could not load</div>
         </div>
       </div>
 
@@ -2602,27 +2699,19 @@ export function renderDashboard(receivedMail: boolean): string {
             <button class="btn-subtle" onclick="fetchDash(this)">Refresh</button>
           </div>
           <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:28px"></th>
-                  <th>Recipient</th>
-                  <th>Subject</th>
-                  <th>Status</th>
-                  <th>Circuit</th>
-                  <th>Time (local)</th>
+            <table class="mail-table stack-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" class="c-caret"></th>
+                  <th role="columnheader" class="c-to">Recipient</th>
+                  <th role="columnheader" class="c-subject">Subject</th>
+                  <th role="columnheader" class="c-status">Status</th>
+                  <th role="columnheader" class="c-circuit">Circuit</th>
+                  <th role="columnheader" class="c-time">Time (local)</th>
                 </tr>
               </thead>
-              <tbody id="dash-emails">
-                <tr>
-                  <td colspan="6">
-                    <div class="empty-state">
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-                      <div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div>
-                      <div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div>
-                    </div>
-                  </td>
-                </tr>
+              <tbody role="rowgroup" id="dash-emails">
+                <tr role="row"><td role="cell" colspan="6"><div class="empty-state load-note">Loading…</div></td></tr>
               </tbody>
             </table>
           </div>
@@ -2693,28 +2782,21 @@ export function renderDashboard(receivedMail: boolean): string {
           </div>
         </div>
         <div class="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th style="width:36px">#</th>
-                <th>Provider ID &amp; Name</th>
-                <th>Type</th>
-                <th>Routing Policy</th>
-                <th>From Address</th>
-                <th>Daily Quota</th>
-                <th>Status</th>
-                <th>Actions</th>
+          <table class="stack-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" style="width:36px">#</th>
+                <th role="columnheader">Provider ID &amp; Name</th>
+                <th role="columnheader">Type</th>
+                <th role="columnheader">Routing Policy</th>
+                <th role="columnheader">From Address</th>
+                <th role="columnheader">Daily Quota</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Actions</th>
               </tr>
             </thead>
-            <tbody id="prov-body">
-              <tr>
-                <td colspan="8">
-                  <div class="empty-state">
-                    <div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Providers Configured</div>
-                    <div style="font-size:12.5px;color:var(--text-muted);">Add your first SMTP or API provider circuit to start sending.</div>
-                  </div>
-                </td>
-              </tr>
+            <tbody role="rowgroup" id="prov-body">
+              <tr role="row"><td role="cell" colspan="8"><div class="empty-state load-note">Loading…</div></td></tr>
             </tbody>
           </table>
         </div>
@@ -2763,32 +2845,25 @@ export function renderDashboard(receivedMail: boolean): string {
         </div>
         <div class="logs-filter-chips" id="lf-meta-chips"></div>
         <div class="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th style="width:28px"></th>
-                <th>Recipient</th>
-                <th>Subject</th>
-                <th>Status</th>
-                <th>Circuit</th>
-                <th>Failed attempts</th>
-                <th>Time (local)</th>
+          <table class="mail-table stack-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" class="c-caret"></th>
+                <th role="columnheader" class="c-to">Recipient</th>
+                <th role="columnheader" class="c-subject">Subject</th>
+                <th role="columnheader" class="c-status">Status</th>
+                <th role="columnheader" class="c-circuit">Circuit</th>
+                <th role="columnheader" class="c-attempts">Failed attempts</th>
+                <th role="columnheader" class="c-time">Time (local)</th>
               </tr>
             </thead>
-            <tbody id="logs-body">
-              <tr>
-                <td colspan="7">
-                  <div class="empty-state">
-                    <div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Logs Found</div>
-                    <div style="font-size:12.5px;color:var(--text-muted);">No records matched your search query.</div>
-                  </div>
-                </td>
-              </tr>
+            <tbody role="rowgroup" id="logs-body">
+              <tr role="row"><td role="cell" colspan="7"><div class="empty-state load-note">Loading…</div></td></tr>
             </tbody>
           </table>
         </div>
         <div class="pagination-bar">
-          <span id="pag-info">Showing 0 of 0</span>
+          <span id="pag-info">Loading…</span>
           <div style="display:flex;gap:8px;">
             <button class="btn-subtle" id="btn-prev" onclick="prevLogs()" disabled>Previous</button>
             <button class="btn-subtle" id="btn-next" onclick="nextLogs()" disabled>Next</button>
@@ -2811,20 +2886,20 @@ export function renderDashboard(receivedMail: boolean): string {
           </div>
         </div>
         <div class="table-container">
-          <table class="int-table">
-            <thead>
-              <tr>
-                <th>Label</th>
-                <th>Key</th>
-                <th>Allowed Senders</th>
-                <th>Status</th>
-                <th>Created</th>
-                <th>Last Used</th>
-                <th>Actions</th>
+          <table class="int-table stack-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Label</th>
+                <th role="columnheader">Key</th>
+                <th role="columnheader">Allowed Senders</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Created</th>
+                <th role="columnheader">Last Used</th>
+                <th role="columnheader">Actions</th>
               </tr>
             </thead>
-            <tbody id="keys-body">
-              <tr><td colspan="7"><div class="empty-state">Loading…</div></td></tr>
+            <tbody role="rowgroup" id="keys-body">
+              <tr role="row"><td role="cell" colspan="7"><div class="empty-state load-note">Loading…</div></td></tr>
             </tbody>
           </table>
         </div>
@@ -2846,19 +2921,19 @@ export function renderDashboard(receivedMail: boolean): string {
           <div><b>Webhooks need a newer server.</b> This Unsent deployment does not offer <code class="mono">/api/webhooks</code> yet. Deploy the latest version and run its database migrations, then refresh.</div>
         </div>
         <div class="table-container" id="wh-table-wrap">
-          <table class="int-table">
-            <thead>
-              <tr>
-                <th>Endpoint</th>
-                <th>Events</th>
-                <th>Scope</th>
-                <th>Status</th>
-                <th>Last Delivery</th>
-                <th>Actions</th>
+          <table class="int-table stack-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Endpoint</th>
+                <th role="columnheader">Events</th>
+                <th role="columnheader">Scope</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Last Delivery</th>
+                <th role="columnheader">Actions</th>
               </tr>
             </thead>
-            <tbody id="wh-body">
-              <tr><td colspan="6"><div class="empty-state">Loading…</div></td></tr>
+            <tbody role="rowgroup" id="wh-body">
+              <tr role="row"><td role="cell" colspan="6"><div class="empty-state load-note">Loading…</div></td></tr>
             </tbody>
           </table>
         </div>
@@ -2886,18 +2961,18 @@ ${receivedMail ? `      <div class="card">
         <div class="inbound-note">Only listed addresses raise a notice, and it never contains the sender or the text of the mail. In Resend, <code class="mono">email.received</code> must also be switched on for the webhook that points to Unsent.</div>
         <div id="inbound-missing" class="notice-box" style="display:none"></div>
         <div class="table-container">
-          <table class="int-table stack-table">
-            <thead>
-              <tr>
-                <th>Address</th>
-                <th>Provider</th>
-                <th>Webhook</th>
-                <th>Status</th>
-                <th>Actions</th>
+          <table class="int-table stack-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Address</th>
+                <th role="columnheader">Provider</th>
+                <th role="columnheader">Webhook</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Actions</th>
               </tr>
             </thead>
-            <tbody id="inbound-body">
-              <tr><td colspan="5"><div class="empty-state">Loading…</div></td></tr>
+            <tbody role="rowgroup" id="inbound-body">
+              <tr role="row"><td role="cell" colspan="5"><div class="empty-state load-note">Loading…</div></td></tr>
             </tbody>
           </table>
         </div>
@@ -2906,7 +2981,7 @@ ${receivedMail ? `      <div class="card">
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
     <div id="v-docs" class="view">
-      <div class="card" style="padding:28px;">
+      <div class="card docs-card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:12px;">
           <div>
             <h2 class="card-title" style="font-size:18px;margin-bottom:6px;">API Docs</h2>
@@ -4112,32 +4187,54 @@ function switchView(id, updateHistory) {
 }
 
 // ── Dashboard Data ─────────────────────────────────────────
+let dashCountsLoaded = false;
+let dashEmailsLoaded = false;
+
+// A list that never loaded says so: it must not look empty.
+function loadFailedRow(cols, text) {
+  return '<tr role="row"><td role="cell" colspan="' + cols + '"><div class="empty-state load-note" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">' + escWrap(text) + '</div></div></td></tr>';
+}
+
+function dashCountsLoadFailed(message) {
+  loadErrorToast('Error loading telemetry: ' + message);
+  if (!dashCountsLoaded) document.getElementById('dash-metrics').classList.add('load-failed');
+}
+
+function dashEmailsLoadFailed(message) {
+  loadErrorToast('Error loading telemetry: ' + message);
+  if (!dashEmailsLoaded) document.getElementById('dash-emails').innerHTML = loadFailedRow(6, 'Could not load the emails: ' + message);
+}
+
 async function fetchDash(btn) {
   if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
   try {
     const [st, em] = await Promise.all([api('/api/status'), api('/api/emails?limit=10')]);
-    if (st.error) {
-      loadErrorToast('Error loading telemetry: ' + errText(st));
+    if (st.error || ![st.queued, st.sending, st.sent, st.failed].every(Number.isFinite)) {
+      dashCountsLoadFailed(errText(st));
     } else {
-      document.getElementById('count-staged').textContent = st.queued ?? '0';
-      document.getElementById('count-transit').textContent = st.sending ?? '0';
-      document.getElementById('count-sent').textContent = st.sent ?? '0';
-      document.getElementById('count-failed').textContent = st.failed ?? '0';
+      dashCountsLoaded = true;
+      document.getElementById('dash-metrics').classList.remove('load-failed');
+      document.getElementById('count-staged').textContent = st.queued;
+      document.getElementById('count-transit').textContent = st.sending;
+      document.getElementById('count-sent').textContent = st.sent;
+      document.getElementById('count-failed').textContent = st.failed;
       renderQueuedByPriority(st.queued_by_priority);
     }
     if (em.error || !Array.isArray(em.emails)) {
-      loadErrorToast('Error loading telemetry: ' + errText(em));
+      dashEmailsLoadFailed(errText(em));
     } else {
+      dashEmailsLoaded = true;
       const tb = document.getElementById('dash-emails');
       const emails = em.emails;
       if (!emails.length) {
-        tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div><div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div></div></td></tr>';
+        tb.innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div><div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div></div></td></tr>';
       } else {
         tb.innerHTML = emails.map(e => renderLogRow(e, 'dash-', 6)).join('');
       }
     }
   } catch (e) {
-    loadErrorToast('Error loading telemetry: ' + e.message);
+    dashCountsLoadFailed(e.message);
+    dashEmailsLoadFailed(e.message);
   } finally {
     if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
   }
@@ -4239,7 +4336,7 @@ async function fetchProviders(btn) {
   try {
     const r = await api('/api/providers');
     if (r.error || !Array.isArray(r.providers)) {
-      loadErrorToast('Error loading providers: ' + errText(r));
+      providersLoadFailed(errText(r));
       return;
     }
     provsCache = r.providers;
@@ -4250,16 +4347,21 @@ async function fetchProviders(btn) {
     document.getElementById('qr-provs').textContent = provsCache.filter(p => p.is_active).length + ' Active';
     if (activeDocsSubTab === 'sdks') renderDocCodeSnippets();
   } catch (e) {
-    loadErrorToast('Error loading providers: ' + e.message);
+    providersLoadFailed(e.message);
   } finally {
     if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
   }
 }
 
+function providersLoadFailed(message) {
+  loadErrorToast('Error loading providers: ' + message);
+  if (!provsLoaded) document.getElementById('prov-body').innerHTML = loadFailedRow(8, 'Could not load the providers: ' + message);
+}
+
 function renderProvs(provs) {
   const tb = document.getElementById('prov-body');
   if (!provs.length) {
-    tb.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Providers Configured</div><div style="font-size:12.5px;color:var(--text-muted);">Add your first SMTP or API provider circuit to start sending.</div></div></td></tr>';
+    tb.innerHTML = '<tr role="row"><td role="cell" colspan="8"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Providers Configured</div><div style="font-size:12.5px;color:var(--text-muted);">Add your first SMTP or API provider circuit to start sending.</div></div></td></tr>';
     return;
   }
   tb.innerHTML = provs.map((p, i) => {
@@ -4278,15 +4380,15 @@ function renderProvs(provs) {
     }
 
     const setDefBtn = (!p.is_default && p.routing_policy !== 'direct_only') ? '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="setDefault(\\'' + esc(p.id) + '\\')">Set Default</button>' : '';
-    return '<tr>'
-      + '<td style="color:var(--text-muted);font-weight:500">' + (i + 1) + '</td>'
-      + '<td><b>' + esc(p.name) + '</b> ' + defBadge + '<br><span class="mono" style="font-size:11.5px;color:var(--text-muted)">' + esc(p.id) + '</span></td>'
-      + '<td>' + tbadge(p.type) + '</td>'
-      + '<td>' + policyBadge + '</td>'
-      + '<td class="mono" style="font-size:13px">' + esc(p.from_email || '—') + '</td>'
-      + '<td>' + qbar(p.daily_sent_count || 0, p.daily_limit || 0) + '</td>'
-      + '<td>' + ab + '</td>'
-      + '<td><div style="display:flex;align-items:center;gap:6px;">'
+    return '<tr role="row">'
+      + '<td role="cell" class="row-no" data-label="#" style="color:var(--text-muted);font-weight:500"><div>' + (i + 1) + '</div></td>'
+      + '<td role="cell" data-label="Provider ID &amp; Name"><div><b>' + esc(p.name) + '</b> ' + defBadge + '<br><span class="mono" style="font-size:11.5px;color:var(--text-muted)">' + esc(p.id) + '</span></div></td>'
+      + '<td role="cell" data-label="Type"><div>' + tbadge(p.type) + '</div></td>'
+      + '<td role="cell" data-label="Routing Policy"><div>' + policyBadge + '</div></td>'
+      + '<td role="cell" data-label="From Address" class="mono" style="font-size:13px"><div>' + esc(p.from_email || '—') + '</div></td>'
+      + '<td role="cell" data-label="Daily Quota"><div>' + qbar(p.daily_sent_count || 0, p.daily_limit || 0) + '</div></td>'
+      + '<td role="cell" data-label="Status"><div>' + ab + '</div></td>'
+      + '<td role="cell"><div class="row-actions">'
         + setDefBtn
         + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openTestProv(\\'' + esc(p.id) + '\\')">Test</button>'
         + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openEditProv(\\'' + esc(p.id) + '\\')">Edit</button>'
@@ -4522,6 +4624,17 @@ async function doTestProv(ev) {
 }
 
 // ── Logs ───────────────────────────────────────────────────
+let logsLoaded = false;
+
+function logsLoadFailed(message) {
+  loadErrorToast('Error loading logs: ' + message);
+  if (!logsLoaded) {
+    document.getElementById('logs-body').innerHTML = loadFailedRow(7, 'Could not load the logs: ' + message);
+    document.getElementById('pag-info').textContent = 'Could not load';
+  }
+  if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
+}
+
 async function fetchLogs(btn) {
   const seq = ++logsFetchSeq;
   if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
@@ -4542,7 +4655,7 @@ async function fetchLogs(btn) {
     const r = await api(url);
     if (seq !== logsFetchSeq) return;
     if (r.error || !Array.isArray(r.emails)) {
-      if (r.error && !r._unconfirmed) {
+      if (r.error && !r._unconfirmed && logsLoaded) {
         toast('Filter rejected: ' + errText(r), false);
         currentLogsCache = [];
         renderLogs([]);
@@ -4551,11 +4664,11 @@ async function fetchLogs(btn) {
         document.getElementById('btn-next').disabled = true;
         return;
       }
-      loadErrorToast('Error loading logs: ' + errText(r));
-      if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
+      logsLoadFailed(errText(r));
       return;
     }
     const emails = r.emails;
+    logsLoaded = true;
     logsTotal = r.total || emails.length;
     currentLogsCache = emails;
     renderLogs(emails);
@@ -4569,13 +4682,15 @@ async function fetchLogs(btn) {
       await ensureLogEmailExpanded(activeLogEmailId, seq);
     }
   } catch (e) {
-    if (seq === logsFetchSeq) {
-      loadErrorToast('Error loading logs: ' + e.message);
-      if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
-    }
+    if (seq === logsFetchSeq) logsLoadFailed(e.message);
   } finally {
     if (btn) { btn.textContent = 'Filter'; btn.disabled = false; }
   }
+}
+
+function setCaret(cr, open) {
+  cr.classList.toggle('rotated', open);
+  cr.setAttribute('aria-expanded', String(open));
 }
 
 function collapseAllLogRows() {
@@ -4583,7 +4698,7 @@ function collapseAllLogRows() {
     dr.style.display = 'none';
     const bid = dr.id.replace(/^detail-/, '');
     const cr = document.getElementById('caret-' + bid);
-    if (cr) cr.classList.remove('rotated');
+    if (cr) setCaret(cr, false);
   });
 }
 
@@ -4593,7 +4708,7 @@ function expandLogRowById(id) {
   const cr = document.getElementById('caret-' + bid);
   if (!dr) return false;
   dr.style.display = '';
-  if (cr) cr.classList.add('rotated');
+  if (cr) setCaret(cr, true);
   loadDrawerEvents(id, bid);
   const summaryRow = dr.previousElementSibling;
   if (summaryRow && summaryRow.scrollIntoView) {
@@ -4624,7 +4739,7 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
     }
     const tb = document.getElementById('logs-body');
     if (tb && !document.getElementById('detail-log-' + strId)) {
-      const emptyEl = tb.querySelector('.empty-state');
+      const emptyEl = tb.querySelector('.empty-state:not(.load-note)');
       if (emptyEl) tb.innerHTML = '';
       tb.insertAdjacentHTML('afterbegin', renderLogRow(r.email, 'log-', 7));
       if (!currentLogsCache.some(function(x) { return String(x.id) === strId; })) {
@@ -4642,7 +4757,7 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
 function renderLogs(emails) {
   const tb = document.getElementById('logs-body');
   if (!emails.length) {
-    tb.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Logs Found</div><div style="font-size:12.5px;color:var(--text-muted);">No records matched your search query.</div></div></td></tr>';
+    tb.innerHTML = '<tr role="row"><td role="cell" colspan="7"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Logs Found</div><div style="font-size:12.5px;color:var(--text-muted);">No records matched your search query.</div></div></td></tr>';
     return;
   }
   tb.innerHTML = emails.map(e => renderLogRow(e, 'log-', 7)).join('');
@@ -4739,18 +4854,30 @@ function renderLogRow(e, pfx, cols) {
     ? ' <span style="display:inline-flex;align-items:center;gap:3px;background:var(--accent-muted,rgba(99,102,241,0.12));color:var(--accent,#6366f1);border-radius:10px;padding:1px 7px;font-size:10.5px;font-weight:600;vertical-align:middle;">📎 ' + attachCount + '</span>'
     : '';
 
-  return '<tr onclick="toggleDetail(\\'' + esc(e.id) + '\\',\\'' + pfx + '\\')">'
-    + '<td style="text-align:center"><span class="caret-btn" id="caret-' + bid + '">▶</span></td>'
-    + '<td class="mono" style="font-size:13px;font-weight:500">' + esc(to) + '</td>'
-    + '<td>' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(e.subject || '(no subject)') + attBadge + metaChips(e.metadata, 3, true) + '</td>'
-    + '<td>' + sbadge(e) + '</td>'
-    + '<td>' + tbadge(e.provider_used || 'auto') + '</td>'
-    + (cols === 7 ? '<td class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</td>' : '')
-    + '<td class="mono" style="font-size:12px;color:var(--text-muted)">' + fmt(e.created_at) + '</td>'
+  const subject = e.subject || '(no subject)';
+  const cell = (name, label, content) => '<td role="cell" class="c-' + name + '" data-label="' + label + '"><div>' + content + '</div></td>';
+
+  // The row shortens long texts; the opened mail has them in full. A click on the button reaches the row.
+  return '<tr role="row" onclick="toggleDetail(\\'' + esc(e.id) + '\\',\\'' + pfx + '\\')">'
+    + '<td role="cell" class="c-caret"><button type="button" class="caret-btn" id="caret-' + bid + '" aria-expanded="false" aria-controls="detail-' + bid + '" aria-label="' + esc(subject) + '">▶</button></td>'
+    + cell('to', 'Recipient', '<span class="mono clamp-2" style="font-weight:500">' + esc(to) + '</span>')
+    + cell('subject', 'Subject', '<div class="subject-line"><span class="clamp-2">' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(subject) + '</span>' + attBadge + '</div>' + metaChips(e.metadata, 3, true))
+    + cell('status', 'Status', sbadge(e))
+    + cell('circuit', 'Circuit', tbadge(e.provider_used || 'auto'))
+    + (cols === 7 ? cell('attempts', 'Failed attempts', '<span class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</span>') : '')
+    + cell('time', 'Time (local)', '<span class="mono" style="font-size:12px;color:var(--text-muted)">' + fmt(e.created_at) + '</span>')
   + '</tr>'
-  + '<tr id="detail-' + bid + '" class="detail-row" style="display:none">'
-    + '<td colspan="' + cols + '"><div class="drawer-body" onclick="event.stopPropagation()">'
+  + '<tr role="row" id="detail-' + bid + '" class="detail-row" style="display:none">'
+    + '<td role="cell" colspan="' + cols + '"><div class="drawer-body" onclick="event.stopPropagation()">'
       + '<div class="drawer-meta-grid">'
+        + '<div class="meta-card wide">'
+          + '<div class="meta-k">Recipient</div>'
+          + '<div class="meta-v">' + escWrap(to) + '</div>'
+        + '</div>'
+        + '<div class="meta-card wide">'
+          + '<div class="meta-k">Subject</div>'
+          + '<div class="meta-v">' + escWrap(subject) + '</div>'
+        + '</div>'
         + '<div class="meta-card">'
           + '<div class="meta-k">Transmission ID</div>'
           + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">'
@@ -4973,7 +5100,7 @@ function toggleDetail(id, pfx = '') {
   if (!dr) return;
   const opening = dr.style.display === 'none';
   dr.style.display = opening ? '' : 'none';
-  if (cr) cr.classList.toggle('rotated', opening);
+  if (cr) setCaret(cr, opening);
   if (opening) loadDrawerEvents(id, bid);
   if (pfx === 'log-') {
     if (opening) {
@@ -6592,9 +6719,10 @@ function loadTemplateInDispatcher(tplId) {
 
 // ── REST API Reference & Schemas ───────────────────────────
 function docTable(head, rows) {
-  return '<div class="table-container docs-table"><table>' +
-    '<thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead>' +
-    '<tbody>' + rows.map(r => '<tr>' + r.map((c, i) => '<td' + (i === 0 ? ' class="mono"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + '</tbody>' +
+  // Named cells: on a phone each row becomes a block, see .stack-table.
+  return '<div class="table-container docs-table"><table class="stack-table" role="table">' +
+    '<thead role="rowgroup"><tr role="row">' + head.map(h => '<th role="columnheader">' + h + '</th>').join('') + '</tr></thead>' +
+    '<tbody role="rowgroup">' + rows.map(r => '<tr role="row">' + r.map((c, i) => '<td role="cell"' + (head[i] ? ' data-label="' + esc(head[i]) + '"' : '') + (i === 0 ? ' class="mono"' : '') + '><div>' + c + '</div></td>').join('') + '</tr>').join('') + '</tbody>' +
   '</table></div>';
 }
 
@@ -7107,7 +7235,7 @@ function apiKeysLoadFailed(message, quiet) {
   if (!quiet) loadErrorToast('Error loading API keys: ' + message);
   if (apiKeysLoaded) return;
   const tb = document.getElementById('keys-body');
-  if (tb) tb.innerHTML = '<tr><td colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the API keys: ' + escWrap(message) + '</div></div></td></tr>';
+  if (tb) tb.innerHTML = '<tr role="row"><td role="cell" colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the API keys: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 function addrChipsCell(list) {
@@ -7123,28 +7251,28 @@ function renderApiKeys(supported) {
   const newBtn = document.getElementById('btn-new-key');
   if (newBtn) newBtn.disabled = !supported;
   const rootPrefix = serverApiKey ? esc(serverApiKey.slice(0, 8)) + '…' : 'API_KEY';
-  let html = '<tr class="root-row">'
-    + '<td><b>Environment key (root)</b><div class="cell-sub">root · API_KEY / API_SECRET</div></td>'
-    + '<td class="mono" style="font-size:12.5px">' + rootPrefix + '</td>'
-    + '<td>' + addrChipsCell(null) + '</td>'
-    + '<td>' + activeTag(true) + '</td>'
-    + '<td><span class="cell-time">—</span></td>'
-    + '<td><span class="cell-time">—</span></td>'
-    + '<td><span class="muted-note">Read-only (set in the environment)</span></td>'
+  let html = '<tr role="row" class="root-row">'
+    + '<td role="cell" data-label="Label"><div><b>Environment key (root)</b><div class="cell-sub">root · API_KEY / API_SECRET</div></div></td>'
+    + '<td role="cell" data-label="Key" class="mono" style="font-size:12.5px"><div>' + rootPrefix + '</div></td>'
+    + '<td role="cell" data-label="Allowed Senders"><div>' + addrChipsCell(null) + '</div></td>'
+    + '<td role="cell" data-label="Status"><div>' + activeTag(true) + '</div></td>'
+    + '<td role="cell" data-label="Created"><div><span class="cell-time">—</span></div></td>'
+    + '<td role="cell" data-label="Last Used"><div><span class="cell-time">—</span></div></td>'
+    + '<td role="cell"><span class="muted-note">Read-only (set in the environment)</span></td>'
   + '</tr>';
   if (!supported) {
-    html += '<tr><td colspan="7"><div class="muted-note" style="padding:6px 0">Managed API keys need a newer server.</div></td></tr>';
+    html += '<tr role="row"><td role="cell" colspan="7"><div class="muted-note" style="padding:6px 0">Managed API keys need a newer server.</div></td></tr>';
   } else if (!apiKeysCache.length) {
-    html += '<tr><td colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No managed keys yet</div><div style="font-size:12.5px;">Create one key per app or instance, optionally limited to its sender addresses.</div></div></td></tr>';
+    html += '<tr role="row"><td role="cell" colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No managed keys yet</div><div style="font-size:12.5px;">Create one key per app or instance, optionally limited to its sender addresses.</div></div></td></tr>';
   } else {
-    html += apiKeysCache.map(k => '<tr>'
-      + '<td><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></td>'
-      + '<td class="mono" style="font-size:12.5px">' + esc(k.key_prefix) + '…</td>'
-      + '<td>' + addrChipsCell(k.allowed_from) + '</td>'
-      + '<td>' + activeTag(k.is_active) + '</td>'
-      + '<td>' + fmtTimeCell(k.created_at) + '</td>'
-      + '<td>' + fmtTimeCell(k.last_used_at, 'Never') + '</td>'
-      + '<td><div class="row-actions">'
+    html += apiKeysCache.map(k => '<tr role="row">'
+      + '<td role="cell" data-label="Label"><div><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></div></td>'
+      + '<td role="cell" data-label="Key" class="mono" style="font-size:12.5px"><div>' + esc(k.key_prefix) + '…</div></td>'
+      + '<td role="cell" data-label="Allowed Senders"><div>' + addrChipsCell(k.allowed_from) + '</div></td>'
+      + '<td role="cell" data-label="Status"><div>' + activeTag(k.is_active) + '</div></td>'
+      + '<td role="cell" data-label="Created"><div>' + fmtTimeCell(k.created_at) + '</div></td>'
+      + '<td role="cell" data-label="Last Used"><div>' + fmtTimeCell(k.last_used_at, 'Never') + '</div></td>'
+      + '<td role="cell"><div class="row-actions">'
         + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="openKeyModal(this.dataset.id)">Edit</button>'
         + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="toggleApiKey(this.dataset.id, this)">' + (k.is_active ? 'Disable' : 'Enable') + '</button>'
         + '<button class="btn-subtle btn-subtle-danger btn-xs" data-id="' + esc(k.id) + '" onclick="revokeApiKey(this.dataset.id)">Revoke</button>'
@@ -7360,7 +7488,7 @@ async function fetchWebhooks(btn) {
 function webhooksLoadFailed(message) {
   loadErrorToast('Error loading webhooks: ' + message);
   if (webhooksLoaded) return;
-  document.getElementById('wh-body').innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the webhooks: ' + escWrap(message) + '</div></div></td></tr>';
+  document.getElementById('wh-body').innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the webhooks: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 function whScopeLabel(id) {
@@ -7384,16 +7512,16 @@ function whLastCell(w) {
 function renderWebhooks() {
   const tb = document.getElementById('wh-body');
   if (!webhooksCache.length) {
-    tb.innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No webhook endpoints</div><div style="font-size:12.5px;">Add an endpoint to receive email.sent, email.failed, bounces and complaints.</div></div></td></tr>';
+    tb.innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No webhook endpoints</div><div style="font-size:12.5px;">Add an endpoint to receive email.sent, email.failed, bounces and complaints.</div></div></td></tr>';
     return;
   }
-  tb.innerHTML = webhooksCache.map(w => '<tr>'
-    + '<td><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></td>'
-    + '<td>' + whEventsCell(w.events) + '</td>'
-    + '<td>' + whScopeLabel(w.api_key_id) + '</td>'
-    + '<td>' + activeTag(w.is_active) + '</td>'
-    + '<td>' + whLastCell(w) + '</td>'
-    + '<td><div class="row-actions">'
+  tb.innerHTML = webhooksCache.map(w => '<tr role="row">'
+    + '<td role="cell" data-label="Endpoint"><div><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></div></td>'
+    + '<td role="cell" data-label="Events"><div>' + whEventsCell(w.events) + '</div></td>'
+    + '<td role="cell" data-label="Scope"><div>' + whScopeLabel(w.api_key_id) + '</div></td>'
+    + '<td role="cell" data-label="Status"><div>' + activeTag(w.is_active) + '</div></td>'
+    + '<td role="cell" data-label="Last Delivery"><div>' + whLastCell(w) + '</div></td>'
+    + '<td role="cell"><div class="row-actions">'
       + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="testWebhook(this.dataset.id)">Send test</button>'
       + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openDeliveries(this.dataset.id)">Deliveries</button>'
       + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openWebhookModal(this.dataset.id)">Edit</button>'
@@ -7544,7 +7672,7 @@ async function fetchInbound(btn) {
 function inboundLoadFailed(message) {
   loadErrorToast('Error loading received-mail addresses: ' + message);
   if (inboundCache) return;
-  document.getElementById('inbound-body').innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the addresses: ' + escWrap(message) + '</div></div></td></tr>';
+  document.getElementById('inbound-body').innerHTML = '<tr role="row"><td role="cell" colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the addresses: ' + escWrap(message) + '</div></div></td></tr>';
 }
 
 // A linked provider gets its events through the main one, so an address listed under it would never raise a notice.
@@ -7567,19 +7695,19 @@ function renderInbound() {
 
   const tb = document.getElementById('inbound-body');
   if (!inboundCache.length) {
-    tb.innerHTML = '<tr><td colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No addresses listed</div><div style="font-size:12.5px;">Mail that Resend receives raises no notice until you add its address here.</div></div></td></tr>';
+    tb.innerHTML = '<tr role="row"><td role="cell" colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No addresses listed</div><div style="font-size:12.5px;">Mail that Resend receives raises no notice until you add its address here.</div></div></td></tr>';
     return;
   }
   tb.innerHTML = inboundCache.map(a => {
     const p = provsCache.find(x => x.id === a.provider_id);
     const w = webhooksCache.find(x => x.id === a.webhook_id);
     const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
-    return '<tr>'
-      + '<td data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
-      + '<td data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
-      + '<td><div class="row-actions">'
+    return '<tr role="row">'
+      + '<td role="cell" data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
+      + '<td role="cell" data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td role="cell" data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td role="cell" data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
+      + '<td role="cell"><div class="row-actions">'
         + button('Edit', 'openInboundModal(this.dataset.id)')
         + button(a.is_active ? 'Disable' : 'Enable', 'toggleInbound(this.dataset.id, this)')
         + button('Delete', 'deleteInbound(this.dataset.id)', ' btn-subtle-danger')
@@ -7730,7 +7858,7 @@ async function loadDeliveries() {
     if (r.error) { box.innerHTML = '<div class="muted-note" style="overflow-wrap:anywhere">' + escWrap(errText(r)) + '</div>'; return; }
     const list = r.deliveries || [];
     if (!list.length) { box.innerHTML = '<div class="empty-state" style="padding:32px 12px"><div style="font-size:12.5px;">No deliveries yet. Send a test event or an email to see attempts here.</div></div>'; return; }
-    box.innerHTML = '<div class="table-container docs-table"><table class="int-table"><thead><tr><th>Time</th><th>Event</th><th>Result</th><th>HTTP</th><th>Attempts</th><th>Error / next retry</th></tr></thead><tbody>'
+    box.innerHTML = '<div class="table-container docs-table"><table class="int-table stack-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th><th role="columnheader">Event</th><th role="columnheader">Result</th><th role="columnheader">HTTP</th><th role="columnheader">Attempts</th><th role="columnheader">Error / next retry</th></tr></thead><tbody role="rowgroup">'
       + list.map(function(d) {
           const t = d.attempted_at || d.last_attempt_at || d.updated_at || d.created_at;
           const evType = d.event_type || d.type || (d.event && d.event.type) || '—';
@@ -7738,12 +7866,14 @@ async function loadDeliveries() {
           const attempts = d.attempts !== undefined ? d.attempts : d.attempt;
           const err = d.error || d.last_error || '';
           const next = (d.status === 'pending' && d.next_attempt_at) ? 'retry ' + fmt(d.next_attempt_at) : '';
-          return '<tr><td>' + fmtTimeCell(t) + '</td>'
-            + '<td class="mono" style="font-size:12px">' + esc(evType) + (d.event_id ? '<div class="cell-sub">' + esc(d.event_id) + '</div>' : '') + '</td>'
-            + '<td>' + deliveryStatusTag(d) + '</td>'
-            + '<td class="mono" style="font-size:12px">' + (http === null || http === undefined ? '—' : esc(String(http))) + '</td>'
-            + '<td class="mono" style="font-size:12px">' + (attempts === undefined || attempts === null ? '—' : esc(String(attempts))) + '</td>'
-            + '<td class="mono" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere;max-width:240px">' + escWrap([err, next].filter(Boolean).join(' · ') || '—') + '</td></tr>';
+          return '<tr role="row">'
+            + '<td role="cell" data-label="Time"><div>' + fmtTimeCell(t) + '</div></td>'
+            + '<td role="cell" data-label="Event" class="mono" style="font-size:12px"><div>' + esc(evType) + (d.event_id ? '<div class="cell-sub">' + esc(d.event_id) + '</div>' : '') + '</div></td>'
+            + '<td role="cell" data-label="Result"><div>' + deliveryStatusTag(d) + '</div></td>'
+            + '<td role="cell" data-label="HTTP" class="mono" style="font-size:12px"><div>' + (http === null || http === undefined ? '—' : esc(String(http))) + '</div></td>'
+            + '<td role="cell" data-label="Attempts" class="mono" style="font-size:12px"><div>' + (attempts === undefined || attempts === null ? '—' : esc(String(attempts))) + '</div></td>'
+            + '<td role="cell" data-label="Error / next retry" class="mono" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere"><div>' + escWrap([err, next].filter(Boolean).join(' · ') || '—') + '</div></td>'
+          + '</tr>';
         }).join('')
       + '</tbody></table></div>';
   } catch (e) {
