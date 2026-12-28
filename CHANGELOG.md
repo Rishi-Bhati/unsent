@@ -6,7 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-28
+
 ### Upgrade notes
+
+This is a major version because some setups that work with 1.2.1 need a change. Check these before you upgrade:
+
+- **You have not set `ENCRYPTION_KEY`** (see 1.2.0): set it. Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
+- **Your apps send with a `from` address and no `provider_id`**: only providers configured for that address deliver the email now, and it fails if there is none. It used to go out through, or fail over to, the providers of other addresses too. Add a provider for each address you send from, and a second one if you rely on failover, or target one with `provider_id`.
+- **Your apps rely on the server repairing their input**: `POST /api/send` now answers `400 validation_error` to addresses, sender names, attachment filenames and MIME types it used to clean up. The rules are in the Security section below.
+- **A browser app on another origin calls the dashboard or admin endpoints**: it stops working, because these endpoints send no CORS headers. The SDK endpoints still allow any origin unless `ALLOWED_ORIGINS` is set.
+- **Your `SMTP_HOST` fallback points at a private or loopback address, or `SMTP_PORT` is not 25, 465, 587 or 2525**: delivery through it now fails. Use a public mail server and one of these ports. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
+- **A client checks for the error code `unauthorized`** on `GET` requests: a wrong or revoked `X-API-Key` now gets `invalid_api_key`, still with status `401`.
+
+The new fields of `POST /api/send` are optional, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
+
+For every upgrade:
 
 - Follow the new step-by-step guide under "Upgrading" in the README: it covers the backup, the order and going back.
 - Leaving 1.2.1 or older: `git checkout` refuses to replace a `wrangler.toml` you edited, because those releases included the file. Copy it out of the checkout first and put it back afterwards.
@@ -16,11 +31,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - New installs have the flag `global_fetch_strictly_public` in `wrangler.toml`, so that webhooks also reach another Worker on the same `workers.dev` name. Your own `wrangler.toml` is not changed by an upgrade: add the flag to `compatibility_flags` if you need that.
 - During an outage an email is now tried for about 23 hours instead of about two minutes, so your app hears of the failure later. Set `expires_in_seconds` for emails that are useless when late.
 - After a timeout an email is no longer handed to a second provider, because the first one may have it. It is marked as uncertain instead, or with Resend confirmed under the same idempotency key.
-- Existing clients and `POST /api/send` requests without the new fields continue working unchanged, and the env `API_KEY`/`API_SECRET` pair keeps full root access.
-- Set `ENCRYPTION_KEY` if you have not already (see 1.2.0). Without it, creating or updating provider credentials, creating managed API keys, creating webhooks, or rotating webhook secrets fails with `500 server_misconfigured`. `ALLOW_LEGACY_CREDENTIAL_KEY=true` restores the old fallback for provider credentials only and is not recommended.
-- If your `SMTP_HOST` fallback points at a private or loopback address, delivery through it now fails. Set `ALLOW_PRIVATE_SMTP_HOST=true` only for local development.
-- An email sent with a `from` address and no `provider_id` is no longer delivered by providers configured for other addresses. Add a provider for that address, or target one with `provider_id`.
-- Browser apps calling the dashboard or admin endpoints from another origin stop working (they get no CORS headers). The SDK endpoints still allow any origin unless `ALLOWED_ORIGINS` is set.
 - Note on SDK parity: `sdk/` (TypeScript) supports the new U1–U6 fields, senders endpoint, and webhook verification (`sdk/CHANGELOG.md`); `sdk-go`, `sdk-ruby`, and `sdk-rust` do not support the new fields yet.
 
 ### Security
@@ -236,6 +246,7 @@ Initial release.
 - Dashboard output escaping fixes, and unified session-token authentication for the dashboard.
 - Hardening pass across the queue and API that resolved concurrency and logic bugs.
 
+[2.0.0]: https://github.com/Rishi-Bhati/unsent/compare/v1.2.1...v2.0.0
 [1.2.1]: https://github.com/Rishi-Bhati/unsent/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Rishi-Bhati/unsent/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Rishi-Bhati/unsent/compare/e53e5ba...v1.1.0

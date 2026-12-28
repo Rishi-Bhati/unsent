@@ -148,12 +148,12 @@ The installer (`install.sh`) clones the repository at `main` unless told otherwi
 curl -fsSL https://raw.githubusercontent.com/Rishi-Bhati/unsent/vX.Y.Z/install.sh | bash -s -- --ref vX.Y.Z
 ```
 
-The `--ref` flag was added in the unreleased version. Before the first release that includes it, use `main` for the script and pass `--ref vX.Y.Z` to clone the tag.
+The `--ref` flag exists since `v2.0.0`. The scripts of `v1.2.1` and older do not know it: to install one of those, take the script from `main` and pass `--ref vX.Y.Z` to clone the tag.
 
 To cut the first server release with the installer changes:
 
-1. Existing server tags are `v1.1.0`, `v1.2.0` and `v1.2.1`. None of them include the changes listed under `## [Unreleased]` in `CHANGELOG.md`. Choose the next version.
-2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty `## [Unreleased]` above it. Set the root `package.json` version to `X.Y.Z`, which matches the latest CHANGELOG entry today.
+1. Existing server tags are `v1.1.0`, `v1.2.0` and `v1.2.1`. The next one is `v2.0.0`: a major version, because some working setups need a change (see its Upgrade notes in `CHANGELOG.md`). Its version numbers and CHANGELOG entry are already in place, so for this release only check the date in step 2.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty `## [Unreleased]` above it. Set the same version in the root `package.json`, in `package-lock.json` (two places) and in `src/version.ts`, which `GET /api/health` reports. `test/server/smoke.test.mjs` checks that the last one matches `package.json`.
 3. Merge to `main` and wait for CI to pass.
 4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. No SDK workflow runs for this tag.
 5. Tell users to install and upgrade with `--ref vX.Y.Z`, and to read the Upgrade notes in the CHANGELOG entry before deploying. The notes cover the required `ENCRYPTION_KEY`, migration `0006_rate_limits.sql`, the CORS change and the `from_email` routing change.
