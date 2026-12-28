@@ -47,12 +47,13 @@ import {
 } from './sendOptions';
 import { handleWebhookAdminRoute, deleteOldReceivedMailNotices, dispatchDueWebhookDeliveries } from './webhooks';
 import { deleteInboundAddressesOf, handleInboundAddressAdminRoute, receivedMailEnabled } from './inboundMail';
-import { handleProviderEventsRoute } from './providerEvents';
+import { handleProviderEventsRoute, readBodyUpTo } from './providerEvents';
 import { SERVER_VERSION, SERVER_FEATURES } from './version';
 
 // D1 caps a single row at 2,000,000 bytes, and attachments are stored inline in the
 // emails row, so the request ceiling only needs to be slightly above that.
 const MAX_SEND_BODY_BYTES = 3 * 1024 * 1024;
+const MAX_SEND_AGAIN_BODY_BYTES = 4096;
 const MAX_STORED_EMAIL_BYTES = 1_900_000;
 const MAX_EMAIL_BODY_CHARS = 900_000;
 const MAX_RECIPIENTS_PER_FIELD = 100;
@@ -1136,7 +1137,10 @@ const handlers = {
     const sendAgainMatch = url.pathname.match(/^\/api\/emails\/(\d+)\/send-again$/);
     if (sendAgainMatch && request.method === 'POST') {
       try {
-        const rawBody = await request.text();
+        const rawBody = await readBodyUpTo(request, MAX_SEND_AGAIN_BODY_BYTES);
+        if (rawBody === null) {
+          return jsonResponse({ error: 'Request body is too large' }, 413);
+        }
         if (!isAdminSession) {
           // It sends a mail, so an API key has to sign it as it signs POST /api/send.
           const refusal = await refuseSend(env, await verifyRequest(request, rawBody, env), 'POST /api/emails/:id/send-again');

@@ -626,7 +626,7 @@ async function isStoredAcrossLinkChange(
  * The body text exactly as request.text() gives it, or null if it is over `maxBytes`.
  * Reads in chunks and stops at the limit, so a missing Content-Length cannot fill the memory.
  */
-async function readBodyUpTo(request: Request, maxBytes: number): Promise<string | null> {
+export async function readBodyUpTo(request: Request, maxBytes: number): Promise<string | null> {
   if (Number(request.headers.get('content-length')) > maxBytes) return null;
   if (!request.body) return '';
 

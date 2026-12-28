@@ -1013,6 +1013,42 @@ describe('retries', () => {
         for (const key of [own, other]) await revokeKey(token, key.id);
       });
 
+      test('oversized body is refused with 413 before signature check; no login gets 401', async () => {
+        const big = JSON.stringify({ updated_at: 1, pad: 'x'.repeat(5000) });
+        const unauth = await fetch(`${getEnv().baseUrl}/api/emails/1/send-again`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: big,
+        });
+        assert.equal(unauth.status, 401);
+        assert.equal((await unauth.json()).code, 'unauthorized');
+
+        const withLength = await fetch(`${getEnv().baseUrl}/api/emails/1/send-again`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-API-Key': getEnv().apiKey },
+          body: big,
+        });
+        assert.equal(withLength.status, 413);
+        assert.equal((await withLength.json()).code, 'payload_too_large');
+
+        // Chunked stream without Content-Length so the server enforces the limit while reading.
+        const stream = new ReadableStream({
+          start(controller) {
+            const chunk = new TextEncoder().encode('x'.repeat(1024));
+            for (let i = 0; i < 6; i++) controller.enqueue(chunk);
+            controller.close();
+          },
+        });
+        const streamed = await fetch(`${getEnv().baseUrl}/api/emails/1/send-again`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-API-Key': getEnv().apiKey },
+          body: stream,
+          duplex: 'half',
+        });
+        assert.equal(streamed.status, 413);
+        assert.equal((await streamed.json()).code, 'payload_too_large');
+      });
+
       test('no use from other web pages', async () => {
         const res = await fetch(`${getEnv().baseUrl}/api/emails/1/send-again`, {
           method: 'OPTIONS', headers: { Origin: 'https://other.example.com', 'Access-Control-Request-Method': 'POST' },
