@@ -799,7 +799,7 @@ describe('dashboard: failed and waiting emails', () => {
     const provBody = { innerHTML: '<tr><td>Existing Provider</td></tr>' };
     const loadToasts = [];
     let reply = async () => response(200, { providers: [{ id: 'p1', name: 'Existing Provider', is_active: true }] });
-    const fp = pickWithHelpers(['fetchProviders', 'errText'], {
+    const fp = pickWithHelpers(['fetchProviders', 'providersLoadFailed', 'errText'], {
       provsCache: [],
       provsLoaded: false,
       activeDocsSubTab: 'other',
@@ -833,9 +833,11 @@ describe('dashboard: failed and waiting emails', () => {
     };
     const logToasts = [];
     let logsReply = async () => response(200, { emails: [{ id: 1, subject: 'Loaded mail' }], total: 1 });
-    const fl = pickWithHelpers(['fetchLogs', 'errText'], {
+    const fl = pickWithHelpers(['fetchLogs', 'logsLoadFailed', 'errText'], {
+      logsLoaded: false,
       logsFetchSeq: 0,
       logsPage: 0,
+      logsShownPage: 0,
       logsPerPage: 20,
       logsTotal: 0,
       logsMetaFilters: [],
@@ -870,6 +872,7 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(logToasts[2][0], 'Filter rejected: bad filter');
 
     const dashEls = {
+      'dash-metrics': { classList: { add: () => assert.fail('counts were there'), remove: () => {} } },
       'count-staged': { textContent: '3' },
       'count-transit': { textContent: '1' },
       'count-sent': { textContent: '12' },
@@ -877,7 +880,9 @@ describe('dashboard: failed and waiting emails', () => {
       'dash-emails': { innerHTML: '<tr><td>Recent mail</td></tr>' },
     };
     const dashToasts = [];
-    await pickWithHelpers(['fetchDash', 'errText'], {
+    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
+      dashCountsLoaded: true,
+      dashEmailsLoaded: true,
       document: { getElementById: (id) => dashEls[id] },
       api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
       renderQueuedByPriority: () => {},
@@ -890,7 +895,9 @@ describe('dashboard: failed and waiting emails', () => {
     assert.match(dashToasts[0][0], /Error loading telemetry/i);
 
     const statusOnlyToasts = [];
-    await pickWithHelpers(['fetchDash', 'errText'], {
+    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
+      dashCountsLoaded: true,
+      dashEmailsLoaded: true,
       document: { getElementById: (id) => dashEls[id] },
       api: makeApi(async (p) => (p === '/api/status'
         ? response(502, '<html>502</html>', 'text/html')
@@ -904,7 +911,9 @@ describe('dashboard: failed and waiting emails', () => {
     assert.match(statusOnlyToasts[0][0], /Error loading telemetry/i);
 
     const emailsOnlyToasts = [];
-    await pickWithHelpers(['fetchDash', 'errText'], {
+    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
+      dashCountsLoaded: true,
+      dashEmailsLoaded: true,
       document: { getElementById: (id) => dashEls[id] },
       api: makeApi(async (p) => (p === '/api/status'
         ? response(200, { queued: 4, sending: 2, sent: 9, failed: 1, queued_by_priority: {} })
@@ -1268,7 +1277,9 @@ describe('dashboard: failed and waiting emails', () => {
     let handler;
     const ctx = new Function(
       'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
-      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
+      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [], logsLoaded = false;\nconst escWrap = String;\n`
+      + `${/^function loadFailedRow\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function logsLoadFailed\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function applyLogsFilter\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
@@ -1345,7 +1356,9 @@ describe('dashboard: failed and waiting emails', () => {
     let handler;
     const ctx = new Function(
       'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
-      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [];\n`
+      `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [], logsLoaded = false;\nconst escWrap = String;\n`
+      + `${/^function loadFailedRow\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + `${/^function logsLoadFailed\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
       + `${/^function nextLogs\(.*$/m.exec(js)[0]}\n`
@@ -1390,5 +1403,151 @@ describe('dashboard: failed and waiting emails', () => {
     finishNext();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(ctx.getPage(), 0, 'failed reload replacing pending Next reverts to shown page 0');
+  });
+
+  test('a list or number card whose first load fails says so instead of looking empty', async () => {
+    const failures = {
+      'gateway page': makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
+      'no network': async () => { throw new Error('offline'); },
+      'error answer': async () => ({ error: 'boom' }),
+      'answer without data': async () => ({}),
+    };
+    const run = async (names, world, api) => {
+      const els = {};
+      const classes = new Set();
+      const el = (id) => (els[id] ??= {
+        value: '', textContent: '—', innerHTML: 'Loading…', style: {}, disabled: true,
+        classList: { add: (c) => classes.add(id + '.' + c), remove: (c) => classes.delete(id + '.' + c) },
+      });
+      const toasts = [];
+      const fns = pickWithHelpers([...names, 'loadFailedRow', 'errText'], {
+        document: { getElementById: el },
+        escWrap: (text) => `<escaped>${text}</escaped>`,
+        toast: (text, ok) => toasts.push([text, ok !== false]),
+        syncLogsUrl: () => {},
+        api: (path) => run.api(path),
+        ...world,
+      });
+      run.api = api;
+      await fns[names[0]]();
+      return { els, classes, toasts, fns };
+    };
+    const logsWorld = () => ({
+      logsLoaded: false, logsFetchSeq: 0, logsPage: 0, logsShownPage: 0, logsPerPage: 20, logsTotal: 0,
+      logsMetaFilters: [], activeLogEmailId: null, currentLogsCache: [],
+      renderLogs: (list) => { assert.ok(list.length, 'a failed load must not render an empty list'); },
+    });
+    const dashWorld = () => ({
+      dashCountsLoaded: false, dashEmailsLoaded: false, renderQueuedByPriority: () => {}, renderLogRow: (e) => e.subject,
+    });
+    const dashNames = ['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed'];
+
+    for (const [name, api] of Object.entries(failures)) {
+      const prov = await run(['fetchProviders', 'providersLoadFailed'], { provsLoaded: false, provsCache: [] }, api);
+      assert.match(prov.els['prov-body'].innerHTML, /colspan="8".*<escaped>Could not load the providers: \S/, name);
+      assert.equal(prov.toasts[0][1], false, name);
+
+      const logs = await run(['fetchLogs', 'logsLoadFailed'], logsWorld(), api);
+      assert.match(logs.els['logs-body'].innerHTML, /colspan="7".*<escaped>Could not load the logs: \S/, name);
+      assert.equal(logs.els['pag-info'].textContent, 'Could not load', name);
+
+      const dash = await run(dashNames, dashWorld(), api);
+      assert.match(dash.els['dash-emails'].innerHTML, /colspan="6".*<escaped>Could not load the emails: \S/, name);
+      assert.ok(dash.classes.has('dash-metrics.load-failed'), name);
+      for (const id of ['staged', 'transit', 'sent', 'failed']) {
+        assert.ok(!dash.els[`count-${id}`] || dash.els[`count-${id}`].textContent === '—', `${name}: ${id} shows no number`);
+      }
+    }
+
+    // The next good answer takes the message away again.
+    const again = await run(dashNames, dashWorld(), failures['no network']);
+    run.api = async (path) => (path === '/api/status'
+      ? { queued: 0, sending: 0, sent: 7, failed: 0 }
+      : { emails: [{ id: 1, subject: 'Fresh mail' }] });
+    await again.fns.fetchDash();
+    assert.equal(again.classes.size, 0);
+    assert.equal(again.els['count-sent'].textContent, 7);
+    assert.equal(again.els['count-failed'].textContent, 0, 'a counted 0 is shown');
+    assert.equal(again.els['dash-emails'].innerHTML, 'Fresh mail');
+
+    // Before the first answer nothing claims a number or an empty list.
+    for (const id of ['staged', 'transit', 'sent', 'failed']) assert.match(html, new RegExp(`id="count-${id}">—<`));
+    assert.match(html, /id="pag-info">Loading…</);
+  });
+
+  test('tables keep their meaning when a phone shows their rows as blocks', async () => {
+    const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const heads = (table) => [...table.matchAll(/<th role="columnheader"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+    const pageTable = (bodyId) => {
+      const table = html.slice(0, html.indexOf(`id="${bodyId}"`));
+      return table.slice(table.lastIndexOf('<table'));
+    };
+    /** Every cell of the first row carries a role, and the name of its column (all but caret and buttons). */
+    const checkRow = (row, names, where) => {
+      assert.match(row, /^<tr role="row"/, where);
+      assert.doesNotMatch(row, /<td(?! role="cell")/, where);
+      const labels = [...row.matchAll(/<td [^>]*data-label="([^"]*)"/g)].map((m) => m[1]);
+      assert.deepEqual(labels, names, where);
+    };
+    const world = {
+      esc: attr, escWrap: attr, tbadge: attr, qbar: () => '', activeTag: () => '', fmtTimeCell: () => '', addrChipsCell: () => '',
+      whEventsCell: () => '', whScopeLabel: () => '', whLastCell: () => '', serverApiKey: '', webhooksCache: [],
+    };
+
+    for (const id of ['dash-emails', 'logs-body', 'prov-body', 'keys-body', 'wh-body']) {
+      const table = pageTable(id);
+      assert.match(table, /^<table class="[^"]*stack-table[^"]*" role="table">/, id);
+      assert.match(table, /<thead role="rowgroup">\s*<tr role="row">/, id);
+      assert.match(table, /<tbody role="rowgroup" $/, id);
+      assert.doesNotMatch(table, /<th (?!role="columnheader")|<th>/, id);
+    }
+
+    const body = { innerHTML: '' };
+    const document = { getElementById: (id) => (id.endsWith('-body') ? body : null) };
+    pick(['renderProvs'], { ...world, document }).renderProvs([{ id: 'p1', name: 'One', type: 'smtp', priority: 1 }]);
+    checkRow(body.innerHTML, heads(pageTable('prov-body')).slice(0, -1), 'providers');
+
+    pick(['renderApiKeys'], { ...world, document, apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'uk_1' }] }).renderApiKeys(true);
+    const keyRows = body.innerHTML.split(/(?=<tr )/);
+    assert.equal(keyRows.length, 2);
+    for (const row of keyRows) checkRow(row, heads(pageTable('keys-body')).slice(0, -1), 'API keys');
+
+    pick(['renderWebhooks'], { ...world, document, webhooksCache: [{ id: 'w1', url: 'https://hooks.example.com/a' }] }).renderWebhooks();
+    checkRow(body.innerHTML, heads(pageTable('wh-body')).slice(0, -1), 'webhooks');
+
+    const { docTable } = pick(['docTable'], world);
+    const doc = docTable(['Field', 'Type', '', 'Notes'], [['to', 'string', 'required', 'One address']]);
+    assert.deepEqual(heads(doc), ['Field', 'Type', '', 'Notes']);
+    checkRow(doc.slice(doc.indexOf('<tr', doc.indexOf('<tbody')), doc.indexOf('</tbody>')), ['Field', 'Type', 'Notes'], 'docs');
+
+    // A mail row: nothing of a long subject or address is lost, it is in full in the opened mail.
+    const to = `${'long.address.'.repeat(4)}@example.com`;
+    const subject = `A "quoted" <b>subject</b> ${'and more words '.repeat(12)}end`;
+    const world2 = {
+      ...world, fmt: () => 'now', sbadge: () => 'state', pbadge: () => '', metaChips: () => '', drawerRawHtml: {},
+      logEmailCache: {}, drawerExtraCards: () => '', drawerExtraSections: () => '', errorBox: () => '',
+      buildEmailPreviewSrcdoc: () => '', EMAIL_PREVIEW_SANDBOX: '',
+    };
+    const { renderLogRow } = pick(['renderLogRow'], world2);
+    for (const [bodyId, cols] of [['dash-emails', 6], ['logs-body', 7]]) {
+      const out = renderLogRow({ id: 5, to: [to], subject, status: 'sent', attempts: 1 }, 'x-', cols);
+      const [row, detail] = [out.slice(0, out.indexOf('<tr role="row" id="detail-')), out.slice(out.indexOf('<tr role="row" id="detail-'))];
+      assert.ok(detail, 'an opened mail follows its row');
+      checkRow(row, heads(pageTable(bodyId)).filter(Boolean), bodyId);
+      assert.match(row, /<button type="button" class="caret-btn" id="caret-x-5" aria-expanded="false" aria-controls="detail-x-5" aria-label="A &quot;quoted&quot;/);
+      assert.ok(detail.includes(attr(subject)), 'the whole subject is in the opened mail');
+      assert.ok(detail.includes(to), 'the whole address is in the opened mail');
+      assert.doesNotMatch(out, /<b>subject/, 'still escaped');
+    }
+  });
+
+  test('opening and closing a mail tells its button', () => {
+    const state = {};
+    const caret = { classList: { toggle: (name, on) => { state.rotated = on; } }, setAttribute: (name, value) => { state[name] = value; } };
+    const { setCaret } = pick(['setCaret']);
+    setCaret(caret, true);
+    assert.deepEqual(state, { rotated: true, 'aria-expanded': 'true' });
+    setCaret(caret, false);
+    assert.deepEqual(state, { rotated: false, 'aria-expanded': 'false' });
   });
 });
