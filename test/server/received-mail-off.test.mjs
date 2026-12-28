@@ -97,7 +97,7 @@ describe('Received mail switched off', () => {
   test('the dashboard shows neither the section nor the docs row, and does when switched on', async () => {
     const page = async (base) => (await fetch(`${base}/`)).text();
     const [off, on] = [await page(getEnv().baseUrl), await page(shared)];
-    const parts = ['<h2 class="card-title">Received Mail</h2>', 'id="inbound-modal"', 'id="inbound-body"', "['email.received', "];
+    const parts = ['<h2>Received mail</h2>', 'id="inbound-modal"', 'id="inbound-body"', "['email.received', "];
     for (const part of parts) assert.deepEqual([off.includes(part), on.includes(part)], [false, true], part);
     assert.ok(off.includes("['email.delivered', ") && off.includes('const RECEIVED_MAIL = false;') && on.includes('const RECEIVED_MAIL = true;'));
     for (const html of [off, on]) {

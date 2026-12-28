@@ -247,8 +247,9 @@ describe('dashboard: failed and waiting emails', () => {
     const load = async (webhooksLoaded, apiImpl) => {
       const body = { innerHTML: '<tr><td colspan="6"><div class="empty-state">Loading…</div></td></tr>' };
       const toasts = [];
-      const { fetchWebhooks } = pick(['fetchWebhooks', 'webhooksLoadFailed'], {
+      const { fetchWebhooks } = pick(['fetchWebhooks', 'webhooksLoadFailed', 'failedHtml'], {
         webhooksLoaded,
+        webhooksFetchSeq: 0,
         webhooksCache: [],
         setBtnBusy: () => {},
         setWebhooksSupported: () => {},
@@ -256,6 +257,7 @@ describe('dashboard: failed and waiting emails', () => {
         renderInbound: () => {},
         api: apiImpl,
         errText: (r) => r.error,
+        esc: (text) => `<escaped>${text}</escaped>`,
         escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
         document: { getElementById: (id) => (id === 'wh-body' ? body : null) },
@@ -266,12 +268,12 @@ describe('dashboard: failed and waiting emails', () => {
 
     const apiErr = await load(false, async () => ({ error: 'boom', _status: 500 }));
     assert.ok(!apiErr.html.includes('Loading…'), apiErr.html);
-    assert.match(apiErr.html, /Could not load the webhooks: <escaped>boom<\/escaped>/);
-    assert.deepEqual(apiErr.toasts, [['Error loading webhooks: boom', false]]);
+    assert.match(apiErr.html, /Your webhooks didn't load.*The error: <escaped>boom<\/escaped>.*Try again/);
+    assert.deepEqual(apiErr.toasts, []);
 
     const netErr = await load(false, async () => { throw new Error('offline'); });
     assert.ok(!netErr.html.includes('Loading…'), netErr.html);
-    assert.match(netErr.html, /Could not load the webhooks: <escaped>offline<\/escaped>/);
+    assert.match(netErr.html, /Your webhooks didn't load.*The error: <escaped>offline<\/escaped>.*Try again/);
 
     const refreshErr = await load(true, async () => ({ error: 'boom', _status: 500 }));
     assert.match(refreshErr.html, /Loading…/, 'keeps existing table content after a first load');
@@ -281,18 +283,20 @@ describe('dashboard: failed and waiting emails', () => {
     const make = (apiImpl) => {
       const body = { innerHTML: '<tr><td colspan="6"><div class="empty-state">Loading…</div></td></tr>' };
       const toasts = [];
-      const fns = pick(['fetchWebhooks', 'webhooksLoadFailed', 'renderWebhooks', 'errText'], {
+      const fns = pick(['fetchWebhooks', 'webhooksLoadFailed', 'renderWebhooks', 'errText', 'failedHtml', 'whEventsText', 'whLastHtml', 'rowMenu'], {
         webhooksLoaded: false,
+        webhooksFetchSeq: 0,
         webhooksCache: [],
+        WEBHOOK_EVENTS: ['email.sent', 'email.failed', 'email.bounced', 'email.complained', 'email.delivered'],
         setBtnBusy: () => {},
         setWebhooksSupported: () => {},
         renderInbound: () => {},
-        whEventsCell: () => 'events',
-        whScopeLabel: () => 'scope',
-        whLastCell: () => 'last',
-        activeTag: () => 'active',
+        eventWord: (e) => e,
+        keyLabel: (id) => id,
+        agoText: () => 'just now',
+        icon: () => '',
         api: apiImpl,
-        esc: String,
+        esc: (text) => `<escaped>${text}</escaped>`,
         escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
         document: { getElementById: (id) => (id === 'wh-body' ? body : null) },
@@ -305,9 +309,9 @@ describe('dashboard: failed and waiting emails', () => {
     const first = make(async () => html502);
     await first.fetchWebhooks();
     assert.ok(!first.body.innerHTML.includes('Loading…'), first.body.innerHTML);
-    assert.ok(!first.body.innerHTML.includes('No webhook endpoints'), first.body.innerHTML);
-    assert.match(first.body.innerHTML, /Could not load the webhooks: <escaped>Request failed<\/escaped>/);
-    assert.deepEqual(first.toasts, [['Error loading webhooks: Request failed', false]]);
+    assert.ok(!first.body.innerHTML.includes('No webhooks yet'), first.body.innerHTML);
+    assert.match(first.body.innerHTML, /Your webhooks didn't load.*The error: <escaped>Request failed<\/escaped>.*Try again/);
+    assert.deepEqual(first.toasts, []);
 
     let reply = { webhooks: [{ id: 'wh_1', url: 'https://example.com/hook', is_active: true }] };
     const loaded = make(async () => reply);
@@ -317,7 +321,7 @@ describe('dashboard: failed and waiting emails', () => {
     reply = html502;
     await loaded.fetchWebhooks();
     assert.match(loaded.body.innerHTML, /https:\/\/example\.com\/hook/, 'keeps loaded rows');
-    assert.ok(!loaded.body.innerHTML.includes('No webhook endpoints'), loaded.body.innerHTML);
+    assert.ok(!loaded.body.innerHTML.includes('No webhooks yet'), loaded.body.innerHTML);
     assert.deepEqual(loaded.toasts, [['Error loading webhooks: Request failed', false]]);
     loaded.renderWebhooks();
     assert.match(loaded.body.innerHTML, /https:\/\/example\.com\/hook/, 'keeps webhooksCache');
@@ -325,19 +329,19 @@ describe('dashboard: failed and waiting emails', () => {
 
   test('a failed API keys load replaces Loading… and keeps loaded rows', async () => {
     const make = (apiImpl) => {
-      const body = { innerHTML: '<tr><td colspan="7"><div class="empty-state">Loading…</div></td></tr>' };
+      const body = { innerHTML: '<div><div class="empty-state">Loading…</div></div>' };
       const toasts = [];
-      const fns = pick(['fetchApiKeys', 'apiKeysLoadFailed', 'renderApiKeys', 'errText'], {
+      const fns = pick(['fetchApiKeys', 'apiKeysLoadFailed', 'renderApiKeys', 'errText', 'failedHtml', 'sendersText', 'rowMenu'], {
         apiKeysLoaded: false,
+        apiKeysFetchSeq: 0,
         apiKeysCache: [],
         webhooksCache: [],
         serverApiKey: 'root_12345678',
         setBtnBusy: () => {},
-        addrChipsCell: () => 'any',
-        activeTag: () => 'active',
-        fmtTimeCell: () => 'never',
+        agoText: () => 'never',
+        icon: () => '',
         api: apiImpl,
-        esc: String,
+        esc: (text) => `<escaped>${text}</escaped>`,
         escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
         document: { getElementById: (id) => (id === 'keys-body' ? body : null) },
@@ -356,14 +360,12 @@ describe('dashboard: failed and waiting emails', () => {
         const s = make(apiImpl);
         await s.fetchApiKeys(null, quiet);
         assert.ok(!s.body.innerHTML.includes('Loading…'), `${name} quiet=${quiet}: ${s.body.innerHTML}`);
-        assert.ok(!s.body.innerHTML.includes('No managed keys yet'), `${name} quiet=${quiet}: ${s.body.innerHTML}`);
-        assert.match(s.body.innerHTML, /colspan="7"/, `${name} quiet=${quiet}`);
+        assert.ok(!s.body.innerHTML.includes('No other keys yet'), `${name} quiet=${quiet}: ${s.body.innerHTML}`);
         assert.ok(
-          s.body.innerHTML.includes(`Could not load the API keys: <escaped>${expected}</escaped>`),
+          s.body.innerHTML.includes(`Your keys didn't load`) && s.body.innerHTML.includes(`The error: <escaped>${expected}</escaped>`),
           `${name} quiet=${quiet}: ${s.body.innerHTML}`,
         );
-        if (quiet) assert.deepEqual(s.toasts, [], `${name} quiet=${quiet}`);
-        else assert.deepEqual(s.toasts, [[`Error loading API keys: ${expected}`, false]], `${name} quiet=${quiet}`);
+        assert.deepEqual(s.toasts, [], `${name} quiet=${quiet}`);
       }
     }
 
@@ -377,8 +379,8 @@ describe('dashboard: failed and waiting emails', () => {
       reply = failImpl;
       await s.fetchApiKeys();
       assert.match(s.body.innerHTML, /Example app/, `${name} keeps loaded rows`);
-      assert.ok(!s.body.innerHTML.includes('No managed keys yet'), `${name}: ${s.body.innerHTML}`);
-      assert.ok(!s.body.innerHTML.includes('Could not load'), `${name}: ${s.body.innerHTML}`);
+      assert.ok(!s.body.innerHTML.includes('No other keys yet'), `${name}: ${s.body.innerHTML}`);
+      assert.ok(!s.body.innerHTML.includes("didn't load"), `${name}: ${s.body.innerHTML}`);
       assert.deepEqual(s.toasts, [[`Error loading API keys: ${expected}`, false]], `${name} toast`);
       s.renderApiKeys(true);
       assert.match(s.body.innerHTML, /Example app/, `${name} keeps apiKeysCache`);
@@ -386,7 +388,7 @@ describe('dashboard: failed and waiting emails', () => {
 
     const unsupported = make(async () => ({ _status: 404, error: 'Not found' }));
     await unsupported.fetchApiKeys();
-    assert.match(unsupported.body.innerHTML, /Managed API keys need a newer server\./);
+    assert.match(unsupported.body.innerHTML, /More API keys need a newer server\./);
   });
 
   test('api() accepts clear Unsent JSON and marks every other reply unconfirmed', async () => {
@@ -505,7 +507,7 @@ describe('dashboard: failed and waiting emails', () => {
       fetchApiKeys: () => {},
     });
     await revokeApiKey('k1');
-    assert.deepEqual(okToasts, [['API key revoked', true]]);
+    assert.deepEqual(okToasts, [['Key deleted', true]]);
   });
 
   test('disable API key, webhook, and inbound address do not report success when unconfirmed', async () => {
@@ -513,14 +515,14 @@ describe('dashboard: failed and waiting emails', () => {
     const keyToasts = [];
     await pickWithHelpers(['toggleApiKey', 'errText'], {
       apiKeysCache: [{ id: 'k1', label: 'App', is_active: true }],
-      confirm: () => true,
+      showConfirmModal: async () => true,
       setBtnBusy: () => {},
       api: html502,
       toast: (t, ok) => keyToasts.push([t, ok !== false]),
       fetchApiKeys: () => {},
     }).toggleApiKey('k1');
     assert.equal(keyToasts[0][1], false);
-    assert.doesNotMatch(keyToasts[0][0], /disabled|enabled/i);
+    assert.doesNotMatch(keyToasts[0][0], /disabled|enabled|is off|is on/i);
     assert.match(keyToasts[0][0], /not confirmed.*refresh and check/i);
 
     const whToasts = [];
@@ -532,19 +534,19 @@ describe('dashboard: failed and waiting emails', () => {
       fetchWebhooks: () => {},
     }).toggleWebhook('w1');
     assert.equal(whToasts[0][1], false);
-    assert.doesNotMatch(whToasts[0][0], /disabled|enabled/i);
+    assert.doesNotMatch(whToasts[0][0], /disabled|enabled|webhook off|webhook on/i);
     assert.match(whToasts[0][0], /not confirmed.*refresh and check/i);
 
     const okKeyToasts = [];
     await pickWithHelpers(['toggleApiKey', 'errText'], {
       apiKeysCache: [{ id: 'k1', label: 'App', is_active: true }],
-      confirm: () => true,
+      showConfirmModal: async () => true,
       setBtnBusy: () => {},
       api: makeApi(async () => response(200, { api_key: { id: 'k1', is_active: false } })).api,
       toast: (t, ok) => okKeyToasts.push([t, ok !== false]),
       fetchApiKeys: () => {},
     }).toggleApiKey('k1');
-    assert.deepEqual(okKeyToasts, [['Key disabled', true]]);
+    assert.deepEqual(okKeyToasts, [['App is off', true]]);
   });
 
   test('delete webhook, provider, and inbound address do not report success when unconfirmed', async () => {
@@ -594,7 +596,7 @@ describe('dashboard: failed and waiting emails', () => {
     const reveals = [];
     await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
       webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
-      confirm: () => true,
+      showConfirmModal: async () => true,
       api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
       toast: (t, ok) => toasts.push([t, ok !== false]),
       fetchWebhooks: () => {},
@@ -603,21 +605,21 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(reveals.length, 0);
     assert.equal(toasts[0][1], false);
     assert.match(toasts[0][0], /not confirmed/i);
-    assert.match(toasts[0][0], /rotated without the new one being shown/i);
+    assert.match(toasts[0][0], /replaced without the new one being shown/i);
     assert.match(toasts[0][0], /24 more hours/i);
-    assert.match(toasts[0][0], /rotate again/i);
-    assert.match(toasts[0][0], /at the receiver at once/i);
+    assert.match(toasts[0][0], /replace it again/i);
+    assert.match(toasts[0][0], /enter the new one in your app at once/i);
 
     const okReveals = [];
     await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
       webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
-      confirm: () => true,
+      showConfirmModal: async () => true,
       api: makeApi(async () => response(200, { webhook: { id: 'w1' }, secret: 'whsec_new' })).api,
       toast: () => {},
       fetchWebhooks: () => {},
       revealWebhookSecret: (...args) => okReveals.push(args),
     }).rotateWebhookSecret('w1');
-    assert.deepEqual(okReveals, [['New signing secret', 'whsec_new']]);
+    assert.deepEqual(okReveals, [['Copy the new secret', 'whsec_new']]);
   });
 
   test('create API key and webhook keep the form open and never show empty secrets when unconfirmed', async () => {
@@ -647,7 +649,7 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(keyToasts[0][1], false);
     assert.match(keyToasts[0][0], /without its secret being shown/i);
     assert.match(keyToasts[0][0], /before pressing again/i);
-    assert.match(keyToasts[0][0], /revoke it/i);
+    assert.match(keyToasts[0][0], /delete it/i);
 
     const whEls = {
       'wf-id': { value: '' },
@@ -785,6 +787,7 @@ describe('dashboard: failed and waiting emails', () => {
 
     const resBox = { innerHTML: '' };
     await pickWithHelpers(['testWebhook', 'errText'], {
+      deliveriesWebhookId: 'w1',
       openDeliveries: () => {},
       loadDeliveries: () => {},
       fetchWebhooks: () => {},
@@ -793,8 +796,8 @@ describe('dashboard: failed and waiting emails', () => {
       esc: String,
       escWrap: String,
     }).testWebhook('w1');
-    assert.doesNotMatch(resBox.innerHTML, /Test event (?:not )?delivered/i);
-    assert.match(resBox.innerHTML, /unclear.*Deliveries/i);
+    assert.doesNotMatch(resBox.innerHTML, /The test call (?:did not )?work/i);
+    assert.match(resBox.innerHTML, /unclear.*Recent calls/i);
   });
 
   test('provider save, setDefault, and fetchProviders handle unconfirmed answers safely', async () => {
@@ -1049,6 +1052,7 @@ describe('dashboard: failed and waiting emails', () => {
 
     const resBox = { innerHTML: '' };
     const whTest = pickWithHelpers(['testWebhook', 'errText'], {
+      deliveriesWebhookId: 'w1',
       openDeliveries: () => {},
       loadDeliveries: () => {},
       fetchWebhooks: () => {},
@@ -1058,10 +1062,11 @@ describe('dashboard: failed and waiting emails', () => {
       escWrap: String,
     });
     await whTest.testWebhook('w1');
-    assert.match(resBox.innerHTML, /Test event not delivered/);
-    assert.match(resBox.innerHTML, /HTTP 500/);
+    assert.match(resBox.innerHTML, /The test call did not work/);
+    assert.match(resBox.innerHTML, /500/);
 
     const whOk = pickWithHelpers(['testWebhook', 'errText'], {
+      deliveriesWebhookId: 'w1',
       openDeliveries: () => {},
       loadDeliveries: () => {},
       fetchWebhooks: () => {},
@@ -1071,26 +1076,30 @@ describe('dashboard: failed and waiting emails', () => {
       escWrap: String,
     });
     await whOk.testWebhook('w1');
-    assert.match(resBox.innerHTML, /Test event delivered/);
+    assert.match(resBox.innerHTML, /The test call worked/);
 
     const delivBox = { innerHTML: '' };
-    await pickWithHelpers(['loadDeliveries', 'errText'], {
+    await pickWithHelpers(['loadDeliveries', 'errText', 'callHtml', 'failedHtml'], {
       deliveriesWebhookId: 'w1',
+      deliveriesShown: '',
+      deliveriesFetchSeq: 0,
       document: { getElementById: () => delivBox },
       api: makeApi(async () => response(200, { deliveries: [{ event_type: 'webhook.test', status: 'delivered', last_status: 200, attempts: 1 }] })).api,
-      fmtTimeCell: () => 'now',
-      deliveryStatusTag: () => 'Delivered',
+      eventWord: (e) => e,
+      ago: () => 'now',
     }).loadDeliveries();
-    assert.match(delivBox.innerHTML, /webhook\.test/);
+    assert.match(delivBox.innerHTML, /Test call/);
 
-    await pickWithHelpers(['loadDeliveries', 'errText'], {
+    await pickWithHelpers(['loadDeliveries', 'errText', 'callHtml', 'failedHtml'], {
       deliveriesWebhookId: 'w1',
+      deliveriesShown: '',
+      deliveriesFetchSeq: 0,
       document: { getElementById: () => delivBox },
       api: html502,
-      fmtTimeCell: () => 'now',
-      deliveryStatusTag: () => 'Delivered',
+      eventWord: (e) => e,
+      ago: () => 'now',
     }).loadDeliveries();
-    assert.doesNotMatch(delivBox.innerHTML, /No deliveries yet/i);
+    assert.doesNotMatch(delivBox.innerHTML, /No calls yet/i);
     assert.match(delivBox.innerHTML, /No clear answer/i);
 
     const evEl = { dataset: {}, innerHTML: '' };
@@ -1179,7 +1188,7 @@ describe('dashboard: failed and waiting emails', () => {
       assert.equal(reveals.length, 0, `saveApiKey ${name}: must not open reveal box`);
       assert.equal(closed.length, 0, `saveApiKey ${name}: must keep modal open`);
       assert.equal(toasts[0][1], false, `saveApiKey ${name}`);
-      assert.match(toasts[0][0], /without its secret being shown.*revoke it/i, `saveApiKey ${name}`);
+      assert.match(toasts[0][0], /without its secret being shown.*delete it/i, `saveApiKey ${name}`);
     }
 
     const whEls = {
@@ -1218,7 +1227,7 @@ describe('dashboard: failed and waiting emails', () => {
       const reveals = [];
       await pickWithHelpers(['rotateWebhookSecret', 'errText'], {
         webhooksCache: [{ id: 'w1', url: 'https://example.com/hook' }],
-        confirm: () => true,
+        showConfirmModal: async () => true,
         api: makeApi(async () => response(200, payload)).api,
         toast: (t, ok) => toasts.push([t, ok !== false]),
         fetchWebhooks: () => {},
@@ -1226,7 +1235,7 @@ describe('dashboard: failed and waiting emails', () => {
       }).rotateWebhookSecret('w1');
       assert.equal(reveals.length, 0, `rotateWebhookSecret ${name}: must not open reveal box`);
       assert.equal(toasts[0][1], false, `rotateWebhookSecret ${name}`);
-      assert.match(toasts[0][0], /rotated without the new one being shown.*24 more hours.*at the receiver at once/i, `rotateWebhookSecret ${name}`);
+      assert.match(toasts[0][0], /replaced without the new one being shown.*24 more hours.*enter the new one in your app at once/i, `rotateWebhookSecret ${name}`);
     }
   });
 
@@ -1558,27 +1567,22 @@ describe('dashboard: failed and waiting emails', () => {
       assert.deepEqual(labels, names, where);
     };
     const world = {
-      esc: attr, escWrap: attr, activeTag: () => '', fmtTimeCell: () => '', addrChipsCell: () => '',
-      whEventsCell: () => '', whScopeLabel: () => '', whLastCell: () => '', serverApiKey: '', webhooksCache: [],
+      esc: attr, escWrap: attr, icon: () => '', agoText: () => 'just now', keyLabel: (id) => id,
+      WEBHOOK_EVENTS: ['email.sent', 'email.failed', 'email.bounced', 'email.complained', 'email.delivered'],
+      eventWord: (e) => e, serverApiKey: '', webhooksCache: [],
     };
-
-    for (const id of ['keys-body', 'wh-body']) {
-      const table = pageTable(id);
-      assert.match(table, /^<table class="[^"]*stack-table[^"]*" role="table">/, id);
-      assert.match(table, /<thead role="rowgroup">\s*<tr role="row">/, id);
-      assert.match(table, /<tbody role="rowgroup" $/, id);
-      assert.doesNotMatch(table, /<th (?!role="columnheader")|<th>/, id);
-    }
 
     const body = { innerHTML: '' };
     const document = { getElementById: (id) => (id.endsWith('-body') ? body : null) };
-    pick(['renderApiKeys'], { ...world, document, apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'uk_1' }] }).renderApiKeys(true);
-    const keyRows = body.innerHTML.split(/(?=<tr )/);
-    assert.equal(keyRows.length, 2);
-    for (const row of keyRows) checkRow(row, heads(pageTable('keys-body')).slice(0, -1), 'API keys');
+    pick(['renderApiKeys', 'sendersText', 'rowMenu'], { ...world, document, apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'uk_1', is_active: 1 }] }).renderApiKeys(true);
+    assert.match(body.innerHTML, /^<ul class="list"><li class="item">/);
+    assert.match(body.innerHTML, /Main key/);
+    assert.match(body.innerHTML, /Options for App/);
 
-    pick(['renderWebhooks'], { ...world, document, webhooksCache: [{ id: 'w1', url: 'https://hooks.example.com/a' }] }).renderWebhooks();
-    checkRow(body.innerHTML, heads(pageTable('wh-body')).slice(0, -1), 'webhooks');
+    pick(['renderWebhooks', 'whEventsText', 'whLastHtml', 'rowMenu'], { ...world, document, webhooksCache: [{ id: 'w1', url: 'https://hooks.example.com/a', is_active: 1 }] }).renderWebhooks();
+    assert.match(body.innerHTML, /^<ul class="list"><li class="item">/);
+    assert.match(body.innerHTML, /https:\/\/hooks\.example\.com\/a/);
+    assert.match(body.innerHTML, /Options for https:\/\/hooks\.example\.com\/a/);
 
     const { docTable } = pick(['docTable'], world);
     const doc = docTable(['Field', 'Type', '', 'Notes'], [['to', 'string', 'required', 'One address']]);

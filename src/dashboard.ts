@@ -7337,7 +7337,7 @@ async function testWebhook(id) {
   const btn = document.getElementById('whd-test');
   // The answer belongs to this webhook. Someone may have opened another one meanwhile.
   const say = html => { if (deliveriesWebhookId === id) document.getElementById('whd-result').innerHTML = html; };
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
   say('<p class="soft">Calling your app…</p>');
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/test', { method: 'POST', body: {} });
@@ -7352,7 +7352,7 @@ async function testWebhook(id) {
   } catch (e) {
     say('<p class="bad wrap">' + escWrap(UNCONFIRMED_TEXT.webhook_test) + '</p>');
   } finally {
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
   }
   if (deliveriesWebhookId === id) loadDeliveries();
   fetchWebhooks();
