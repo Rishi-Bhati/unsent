@@ -247,6 +247,7 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
 ### If an upgrade goes wrong
 
 - **The database update failed**: the new code was not deployed. Fix the reported problem and run `npm run deploy` again. Migrations that were already applied are skipped.
+- **A migration stops halfway with `duplicate column name`**: SQLite cannot skip an `ALTER TABLE ... ADD COLUMN` that already ran, so re-running `0011` or `0013` after a partial run fails on that line. Run only the statements after the column that already exists (the `DROP INDEX IF EXISTS` and `CREATE INDEX IF NOT EXISTS` lines are safe to repeat), then verify the columns and indexes are in place.
 - **The database was updated but the deploy failed**: run `npm run deploy` again soon, because the old code may not be able to send with the new database.
 - **You want the old version back**: the database stays as it is, only the code goes back. Versions up to 1.2.1 need an index that migration `0010` removed, and without it every send fails with `500`. Put it back first:
 
