@@ -2578,7 +2578,7 @@ export function renderDashboard(receivedMail: boolean): string {
       .stack-table td.row-no { position: absolute; top: 10px; right: 20px; display: flex; gap: 0; }
       .stack-table td.row-no + td { padding-right: 32px; }
       .stack-table .root-row { background: var(--bg-subtle); }
-      .mail-table .c-caret { position: absolute; top: 4px; right: 8px; padding: 0; }
+      .mail-table .c-caret { position: absolute; top: 4px; right: 10px; padding: 0; } /* room for the corners of the button while it turns */
       .mail-table .caret-btn { width: 44px; height: 44px; }
       .mail-table .c-to, .mail-table .c-subject { padding-right: 38px; }
       /* A 60-character address in full, but many recipients in a few lines; the opened mail has them all. */
