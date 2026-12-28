@@ -705,6 +705,7 @@ describe('dashboard: failed and waiting emails', () => {
       'te-subj': { value: 'Hi' },
       'te-body': { value: '<p>Hi</p>' },
       'te-text': { value: '' },
+      'te-ishtml': { checked: true },
       'te-prov': { value: '' },
       'te-files': { value: 'keep.txt', files: [] },
     };
@@ -820,6 +821,44 @@ describe('dashboard: failed and waiting emails', () => {
     assert.match(loadToasts[0][0], /Error loading providers/i);
   });
 
+  const HOME_FUNCTIONS = ['fetchDash', 'homeAnswer', 'failureOf', 'renderHome', 'errText', 'num', 'ago', 'mailState', 'mailRow',
+    'mailList', 'blankHtml', 'failedHtml', 'usedToday', 'hasRoom', 'useText', 'useBar', 'routeOrder', 'routeHtml'];
+  const mail = (x = {}) => ({
+    id: 1, to: ['a@example.com'], subject: 'Recent mail', status: 'sent', attempts: 0, created_at: Date.now(), updated_at: Date.now(), ...x,
+  });
+  const provider = (x = {}) => ({
+    id: 'p1', name: 'One', routing_policy: 'priority', priority: 10, daily_limit: 0, daily_sent_count: 0, is_active: true, ...x,
+  });
+  const failure = (name, error, x = {}) => mail({
+    status: 'failed', attempts: 3, error_message: `[${name}]: ${error}`,
+    failover_history: JSON.stringify([{ provider: name, type: 'smtp', error }]), ...x,
+  });
+
+  /** Home with made-up answers. 'html' stands for the error page of a gateway, a function may throw. */
+  function makeHome(answers = {}) {
+    const els = {};
+    const el = (id) => (els[id] ??= { textContent: '—', innerHTML: 'Loading', hidden: false, className: '' });
+    const home = {
+      els,
+      answers: {
+        status: { queued: 0, sending: 0, sent: 12, failed: 0, queued_by_priority: {} },
+        latest: { emails: [mail()] }, providers: { providers: [provider()] }, failed: { emails: [] }, oldest: { emails: [] }, ...answers,
+      },
+    };
+    const answer = (path) => home.answers[path === '/api/status' ? 'status' : path === '/api/providers' ? 'providers'
+      : path.includes('status=failed') ? 'failed' : path.includes('status=queued') ? 'oldest' : 'latest'];
+    const net = makeApi(async (path) => {
+      const a = answer(path);
+      if (typeof a === 'function') return a();
+      return a === 'html' ? response(502, '<html>502</html>', 'text/html') : response(200, a);
+    });
+    return Object.assign(home, pickWithHelpers(HOME_FUNCTIONS, {
+      dashEmailsLoaded: false, dashFetchSeq: 0, HOME_FAILED_LIMIT: 100, provsCache: [],
+      ICONS: { queued: '', sending: '', sent: '', failed: '' }, icon: () => '', renderQueuedByPriority: () => {},
+      document: { getElementById: el }, api: net.api,
+    }));
+  }
+
   test('log list and dashboard overview keep loaded rows when unconfirmed', async () => {
     const logsEls = {
       'lf-q': { value: '' },
@@ -871,60 +910,35 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(logToasts[2][1], false);
     assert.equal(logToasts[2][0], 'Filter rejected: bad filter');
 
-    const dashEls = {
-      'dash-metrics': { classList: { add: () => assert.fail('counts were there'), remove: () => {} } },
-      'count-staged': { textContent: '3' },
-      'count-transit': { textContent: '1' },
-      'count-sent': { textContent: '12' },
-      'count-failed': { textContent: '0' },
-      'dash-emails': { innerHTML: '<tr><td>Recent mail</td></tr>' },
-    };
-    const dashToasts = [];
-    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
-      dashCountsLoaded: true,
-      dashEmailsLoaded: true,
-      document: { getElementById: (id) => dashEls[id] },
-      api: makeApi(async () => response(502, '<html>502</html>', 'text/html')).api,
-      renderQueuedByPriority: () => {},
-      renderLogRow: (e) => e.subject,
-      toast: (t, ok) => dashToasts.push([t, ok !== false]),
-    }).fetchDash();
-    assert.equal(dashEls['count-sent'].textContent, '12');
-    assert.equal(dashEls['dash-emails'].innerHTML, '<tr><td>Recent mail</td></tr>');
-    assert.equal(dashToasts[0][1], false);
-    assert.match(dashToasts[0][0], /Error loading telemetry/i);
+    // Home keeps the numbers and rows it has, and says that they are not up to date.
+    const home = makeHome();
+    await home.fetchDash();
+    assert.equal(home.els['dash-title'].textContent, 'Your mail is going out');
+    assert.equal(home.els['count-sent'].textContent, '12');
+    assert.match(home.els['dash-emails'].innerHTML, /Recent mail/);
 
-    const statusOnlyToasts = [];
-    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
-      dashCountsLoaded: true,
-      dashEmailsLoaded: true,
-      document: { getElementById: (id) => dashEls[id] },
-      api: makeApi(async (p) => (p === '/api/status'
-        ? response(502, '<html>502</html>', 'text/html')
-        : response(200, { emails: [{ id: 2, subject: 'Fresh mail' }] }))).api,
-      renderQueuedByPriority: () => {},
-      renderLogRow: (e) => e.subject,
-      toast: (t, ok) => statusOnlyToasts.push([t, ok !== false]),
-    }).fetchDash();
-    assert.equal(dashEls['count-sent'].textContent, '12', 'failed status keeps counts');
-    assert.equal(dashEls['dash-emails'].innerHTML, 'Fresh mail', 'working emails still render');
-    assert.match(statusOnlyToasts[0][0], /Error loading telemetry/i);
-
-    const emailsOnlyToasts = [];
-    await pickWithHelpers(['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed', 'errText'], {
-      dashCountsLoaded: true,
-      dashEmailsLoaded: true,
-      document: { getElementById: (id) => dashEls[id] },
-      api: makeApi(async (p) => (p === '/api/status'
-        ? response(200, { queued: 4, sending: 2, sent: 9, failed: 1, queued_by_priority: {} })
-        : response(502, '<html>502</html>', 'text/html'))).api,
-      renderQueuedByPriority: () => {},
-      renderLogRow: (e) => e.subject,
-      toast: (t, ok) => emailsOnlyToasts.push([t, ok !== false]),
-    }).fetchDash();
-    assert.equal(dashEls['count-sent'].textContent, 9, 'working status still updates counts');
-    assert.equal(dashEls['dash-emails'].innerHTML, 'Fresh mail', 'failed emails keeps rows');
-    assert.match(emailsOnlyToasts[0][0], /Error loading telemetry/i);
+    for (const broken of Object.keys(home.answers)) {
+      const good = home.answers[broken];
+      home.answers[broken] = 'html';
+      home.answers.latest = broken === 'latest' ? 'html' : { emails: [mail({ subject: 'Fresh mail' })] };
+      await home.fetchDash();
+      assert.equal(home.els['dash-title'].textContent, "Can't check your mail right now", broken);
+      assert.match(home.els['dash-say'].innerHTML, /not up to date|nothing here is up to date/, broken);
+      assert.match(home.els['dash-do'].innerHTML, /fetchDash\(this\).*Try again/, broken);
+      assert.equal(home.els['dash-metrics'].hidden, true, `${broken}: old numbers do not look current`);
+      assert.equal(home.els['count-sent'].textContent, '12', `${broken}: the numbers are kept`);
+      assert.match(home.els['dash-emails'].innerHTML, broken === 'latest' ? /mail/ : /Fresh mail/, `${broken}: working emails still render`);
+      home.answers[broken] = good;
+    }
+    home.answers.status = { queued: 4, sending: 2, sent: 9, failed: 1, queued_by_priority: {} };
+    home.answers.latest = 'html';
+    await home.fetchDash();
+    assert.equal(home.els['count-sent'].textContent, '9', 'working status still updates counts');
+    assert.match(home.els['dash-emails'].innerHTML, /mail/, 'failed emails keeps rows');
+    home.answers.latest = { emails: [mail()] };
+    await home.fetchDash();
+    assert.equal(home.els['dash-title'].textContent, 'Your mail is going out');
+    assert.equal(home.els['dash-metrics'].hidden, false);
   });
 
   test('normal answers and inbound unconfirmed errors work across remaining callers', async () => {
@@ -1437,11 +1451,6 @@ describe('dashboard: failed and waiting emails', () => {
       logsMetaFilters: [], activeLogEmailId: null, currentLogsCache: [],
       renderLogs: (list) => { assert.ok(list.length, 'a failed load must not render an empty list'); },
     });
-    const dashWorld = () => ({
-      dashCountsLoaded: false, dashEmailsLoaded: false, renderQueuedByPriority: () => {}, renderLogRow: (e) => e.subject,
-    });
-    const dashNames = ['fetchDash', 'dashCountsLoadFailed', 'dashEmailsLoadFailed'];
-
     for (const [name, api] of Object.entries(failures)) {
       const prov = await run(['fetchProviders', 'providersLoadFailed'], { provsLoaded: false, provsCache: [] }, api);
       assert.match(prov.els['prov-body'].innerHTML, /colspan="8".*<escaped>Could not load the providers: \S/, name);
@@ -1451,26 +1460,37 @@ describe('dashboard: failed and waiting emails', () => {
       assert.match(logs.els['logs-body'].innerHTML, /colspan="7".*<escaped>Could not load the logs: \S/, name);
       assert.equal(logs.els['pag-info'].textContent, 'Could not load', name);
 
-      const dash = await run(dashNames, dashWorld(), api);
-      assert.match(dash.els['dash-emails'].innerHTML, /colspan="6".*<escaped>Could not load the emails: \S/, name);
-      assert.ok(dash.classes.has('dash-metrics.load-failed'), name);
+      const home = makeHome();
+      const world = pickWithHelpers(HOME_FUNCTIONS, {
+        dashEmailsLoaded: false, dashFetchSeq: 0, HOME_FAILED_LIMIT: 100, provsCache: [], escWrap: String,
+        document: { getElementById: (id) => (home.els[id] ??= { textContent: '—', innerHTML: 'Loading', hidden: false }) }, api,
+      });
+      await world.fetchDash();
+      assert.equal(home.els['dash-title'].textContent, "Can't check your mail right now", name);
+      assert.match(home.els['dash-say'].innerHTML, /The error:<\/span> <code>\S/, name);
+      assert.match(home.els['dash-emails'].innerHTML, /Your emails didn't load.*The error: \S/, name);
+      assert.equal(home.els['dash-metrics'].hidden, true, name);
       for (const id of ['staged', 'transit', 'sent', 'failed']) {
-        assert.ok(!dash.els[`count-${id}`] || dash.els[`count-${id}`].textContent === '—', `${name}: ${id} shows no number`);
+        assert.ok(!home.els[`count-${id}`] || home.els[`count-${id}`].textContent === '—', `${name}: ${id} shows no number`);
       }
     }
 
     // The next good answer takes the message away again.
-    const again = await run(dashNames, dashWorld(), failures['no network']);
-    run.api = async (path) => (path === '/api/status'
-      ? { queued: 0, sending: 0, sent: 7, failed: 0 }
-      : { emails: [{ id: 1, subject: 'Fresh mail' }] });
-    await again.fns.fetchDash();
-    assert.equal(again.classes.size, 0);
-    assert.equal(again.els['count-sent'].textContent, 7);
-    assert.equal(again.els['count-failed'].textContent, 0, 'a counted 0 is shown');
-    assert.equal(again.els['dash-emails'].innerHTML, 'Fresh mail');
+    const again = makeHome({ latest: 'html', status: 'html' });
+    await again.fetchDash();
+    assert.match(again.els['dash-emails'].innerHTML, /didn't load/);
+    again.answers.status = { queued: 0, sending: 0, sent: 7, failed: 0 };
+    again.answers.latest = { emails: [mail({ subject: 'Fresh mail' })] };
+    await again.fetchDash();
+    assert.equal(again.els['dash-title'].textContent, 'Your mail is going out');
+    assert.equal(again.els['count-sent'].textContent, '7');
+    assert.equal(again.els['count-failed'].textContent, '0', 'a counted 0 is shown');
+    assert.match(again.els['dash-emails'].innerHTML, /Fresh mail/);
 
     // Before the first answer nothing claims a number or an empty list.
+    assert.match(html, /<h1 id="dash-title">Checking your mail<\/h1>/);
+    assert.match(html, /<div id="dash-emails"><div role="status"><span class="sr">Loading</);
+    assert.match(html, /id="dash-metrics" hidden>/);
     for (const id of ['staged', 'transit', 'sent', 'failed']) assert.match(html, new RegExp(`id="count-${id}">—<`));
     assert.match(html, /id="pag-info">Loading…</);
   });
@@ -1494,7 +1514,7 @@ describe('dashboard: failed and waiting emails', () => {
       whEventsCell: () => '', whScopeLabel: () => '', whLastCell: () => '', serverApiKey: '', webhooksCache: [],
     };
 
-    for (const id of ['dash-emails', 'logs-body', 'prov-body', 'keys-body', 'wh-body']) {
+    for (const id of ['logs-body', 'prov-body', 'keys-body', 'wh-body']) {
       const table = pageTable(id);
       assert.match(table, /^<table class="[^"]*stack-table[^"]*" role="table">/, id);
       assert.match(table, /<thead role="rowgroup">\s*<tr role="row">/, id);
@@ -1529,7 +1549,7 @@ describe('dashboard: failed and waiting emails', () => {
       buildEmailPreviewSrcdoc: () => '', EMAIL_PREVIEW_SANDBOX: '',
     };
     const { renderLogRow } = pick(['renderLogRow'], world2);
-    for (const [bodyId, cols] of [['dash-emails', 6], ['logs-body', 7]]) {
+    for (const [bodyId, cols] of [['logs-body', 7]]) {
       const out = renderLogRow({ id: 5, to: [to], subject, status: 'sent', attempts: 1 }, 'x-', cols);
       const [row, detail] = [out.slice(0, out.indexOf('<tr role="row" id="detail-')), out.slice(out.indexOf('<tr role="row" id="detail-'))];
       assert.ok(detail, 'an opened mail follows its row');
@@ -1549,5 +1569,105 @@ describe('dashboard: failed and waiting emails', () => {
     assert.deepEqual(state, { rotated: true, 'aria-expanded': 'true' });
     setCaret(caret, false);
     assert.deepEqual(state, { rotated: false, 'aria-expanded': 'false' });
+  });
+
+  test('Home gives the first true answer to "is my mail going out?"', async () => {
+    const MIN = 60000;
+    const now = Date.now();
+    const shown = async (answers) => {
+      const home = makeHome(answers);
+      await home.fetchDash();
+      const text = (id) => String(home.els[id].innerHTML).replace(/<[^>]*>/g, '');
+      return { title: home.els['dash-title'].textContent, say: text('dash-say'), buttons: home.els['dash-do'].innerHTML, look: home.els['dash-state'].className, els: home.els };
+    };
+    const status = (x) => ({ queued: 0, sending: 0, sent: 12, failed: 0, ...x });
+    const refused = { emails: [failure('One', '535 wrong password'), failure('One', '535 wrong password'), failure('Two', '550 no such user')] };
+    const waiting = { emails: [mail({ status: 'queued', created_at: now - 22 * MIN })] };
+
+    // All of them are true at once. Each step takes away the first one.
+    const all = { status: 'html', providers: { providers: [] }, failed: refused, oldest: waiting };
+    assert.equal((await shown(all)).title, "Can't check your mail right now");
+    all.status = status({ queued: 3 });
+    const noProvider = await shown(all);
+    assert.equal(noProvider.title, "3 emails can't go out");
+    assert.match(noProvider.say, /No provider is switched on/);
+    assert.equal(noProvider.els['dash-start'].hidden, false);
+    all.providers = { providers: [provider(), provider({ id: 'p2', name: 'Two', priority: 20 })] };
+    const needs = await shown(all);
+    assert.equal(needs.title, "3 emails didn't go out");
+    assert.match(needs.say, /1 other has a different one/);
+    assert.match(needs.say, /One answered: 535 wrong password$/);
+    assert.doesNotMatch(needs.say, /will fail too/);
+    assert.match(needs.buttons, /data-id="p1"[^>]*>Fix One</);
+    assert.match(needs.look, /needs/);
+    all.failed = { emails: [failure('One', 'x', { updated_at: now - 25 * 60 * MIN })] };
+    assert.equal((await shown(all)).title, 'Mail is waiting longer than it should', 'yesterday\'s failure is over');
+    all.oldest = { emails: [mail({ status: 'queued', created_at: now - 4 * MIN })] };
+    const ok = await shown(all);
+    assert.equal(ok.title, 'Your mail is going out');
+    assert.equal(ok.look, 'state');
+
+    const fresh = await shown({ status: status({ sent: 0 }), latest: { emails: [] } });
+    assert.equal(fresh.title, 'Nothing has been sent yet');
+    assert.equal(fresh.els['dash-start'].hidden, false);
+    assert.match(fresh.els['dash-emails'].innerHTML, /No emails yet/);
+    // The very first email failed: its error is more use than the first steps.
+    assert.equal((await shown({ status: status({ sent: 0, failed: 1 }), failed: { emails: [failure('One', 'x')] } })).title, "1 email didn't go out");
+    // Mail that goes out through the SMTP settings of the server itself.
+    assert.equal((await shown({ providers: { providers: [] }, latest: { emails: [mail({ provider_used: 'Env SMTP' })] } })).title, 'Your mail is going out');
+    assert.equal((await shown({ failed: { emails: [failure('One', 'x', { delivery_uncertain: true })] } })).title, '1 email may not have arrived');
+  });
+
+  test('Home says "at least" when the list of failures ends inside the last 24 hours', async () => {
+    const title = async (emails) => {
+      const home = makeHome({ failed: { emails } });
+      await home.fetchDash();
+      return home.els['dash-title'].textContent;
+    };
+    const failures = (n) => Array.from({ length: n }, () => failure('One', 'x'));
+    assert.equal(await title(failures(99)), "99 emails didn't go out");
+    assert.equal(await title(failures(100)), "At least 100 emails didn't go out");
+    const old = failure('One', 'x', { updated_at: Date.now() - 25 * 3600 * 1000 });
+    assert.equal(await title([...failures(99), old]), "99 emails didn't go out", 'the list reaches back far enough');
+  });
+
+  test('Home says that new mail will fail too only when nothing else can take it', () => {
+    const { homeAnswer } = makeHome();
+    const full = { daily_limit: 5, daily_sent_count: 5 };
+    const backup = provider({ id: 'b', name: 'Backup', routing_policy: 'last_resort' });
+    const failsToo = (providers, name = 'Backup') => homeAnswer({
+      status: { queued: 0, sending: 0, sent: 5, failed: 1 }, latest: [], providers, failed: [failure(name, 'x')], failedLimit: 100,
+    }, Date.now()).nextFailsToo;
+    assert.equal(failsToo([provider(full), backup]), true);
+    assert.equal(failsToo([provider({ is_active: false }), backup]), true);
+    assert.equal(failsToo([provider(), backup]), false);
+    assert.equal(failsToo([provider(full), backup], 'One'), false);
+    assert.equal(failsToo([provider({ ...full, last_reset_date: '2020-01-01' }), backup]), false, 'the limit of an earlier day is over');
+  });
+
+  test('the route on Home follows the order in which the server asks the providers', () => {
+    const { routeHtml } = makeHome();
+    const html = routeHtml([
+      provider({ id: 'c', name: 'Backup', routing_policy: 'last_resort', priority: 1 }), provider({ id: 'b', name: 'Second', priority: 5 }),
+      provider({ id: 'a', name: 'Default', priority: 50, is_default: true, daily_limit: 100, daily_sent_count: 100 }),
+      provider({ id: 'd', name: 'Asked', routing_policy: 'direct_only' }), provider({ id: 'e', name: 'Off', is_active: false }),
+    ]);
+    assert.deepEqual([...html.matchAll(/<b class="cut">([^<]*)/g)].map((m) => m[1]), ['Default', 'Second', 'Backup']);
+    assert.match(html, /<li class="now">(?:(?!<li).)*Second.*In use now, 0 today, no limit/);
+    assert.match(html, /100 of 100, full today/);
+  });
+
+  test('a list of emails names each one, with its state, for every reader', () => {
+    const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const { mailList } = pickWithHelpers(HOME_FUNCTIONS, {
+      esc: attr, dashEmailsLoaded: false, dashFetchSeq: 0, HOME_FAILED_LIMIT: 100, provsCache: [], ICONS: { sent: '', failed: '' }, icon: () => '',
+    });
+    const subject = `A "quoted" <b>subject</b> ${'and more words '.repeat(12)}end`;
+    const out = mailList([mail({ id: 5, subject }), mail({ id: 6, status: 'failed', attempts: 3 })]);
+    assert.equal(out.match(/<li><button type="button" class="mail" data-id="[56]"/g).length, 2);
+    assert.ok(out.includes(attr(subject)), 'the whole subject, cut only by its style');
+    assert.doesNotMatch(out, /<b>subject/, 'escaped');
+    assert.match(out, /a@example\.com/);
+    assert.match(out, />Failed<\/span><time datetime="/);
   });
 });

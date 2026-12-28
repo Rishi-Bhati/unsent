@@ -29,6 +29,7 @@ const NAV = [
   ['v-docs', 'docs', 'docs', 'Docs'],
 ] as const;
 
+const GHOST = '<div role="status"><span class="sr">Loading</span><ul class="list ghost" aria-hidden="true">' + '<li><i></i><i></i><i></i><i></i></li>'.repeat(6) + '</ul></div>';
 const accountMenu = (id: string, label: string, cls: string): string =>
   `<details class="menu" id="${id}"><summary class="${cls}" aria-label="Account">${label}</summary><div>
     <span class="who" data-user="Signed in as "></span>
@@ -298,8 +299,8 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
   section+section{margin-top:44px}
   .tally{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
   .route{grid-auto-flow:row;gap:20px}
-  .route li{grid-template-columns:auto minmax(0,1fr)} .route b{grid-column:1;grid-row:1} .route small{grid-column:2;grid-row:1;text-align:end}
-  .route .bar,.route li:first-child .bar,.route li:last-child .bar{grid-column:1/3;grid-row:2;height:12px;border-radius:6px;margin:0}
+  .route li{display:flex;flex-wrap:wrap;justify-content:space-between} .route b{max-width:100%}
+  .route .bar,.route li:first-child .bar,.route li:last-child .bar{order:3;width:100%;height:12px;border-radius:6px;margin:0}
   .mail{grid-template-columns:20px minmax(0,1fr) auto;gap:2px 12px;padding:12px 8px;min-height:72px}
   .mail .g{grid-column:1;grid-row:1} .mail .to{grid-column:2;grid-row:1} .mail time{grid-column:3;grid-row:1}
   .mail .subj{grid-column:2;grid-row:2} .mail .st{grid-column:3;grid-row:2;text-align:end}
@@ -343,6 +344,12 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
 #toast{position:fixed;z-index:60;inset-inline:16px;top:0;margin-inline:auto;width:fit-content;max-width:min(480px,calc(100vw - 32px));max-height:45vh;overflow:hidden;overflow-wrap:anywhere;padding:12px 18px;border-radius:12px;background:var(--ink);color:var(--page);box-shadow:var(--float);display:flex;gap:10px;align-items:baseline;opacity:0;pointer-events:none;transition:opacity .16s var(--ease)}
 #toast.show{opacity:1}
 #toast.terr::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:#ff8672} :root[data-theme=dark] #toast.terr::before{background:#c22f1c}
+/* ---------- home ---------- */
+.state code{font:400 14px/1.6 var(--mono);overflow-wrap:anywhere} .state blockquote.wrap{max-width:72ch}
+.state .row-btns .btn{max-width:100%}
+.route.long{grid-auto-flow:row;gap:20px} .route.long .bar,.route.long li .bar{height:12px;border-radius:6px}
+.file{display:flex;align-items:center;gap:8px;min-height:32px;font-size:15px} .file svg{flex:none} .file .cut{flex:1}
+
 /* OLD-START: styles of the views that still wait for the new look */
     :root, :root[data-theme="light"] {
       --bg-base: #f4f4f6;
@@ -2427,116 +2434,35 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
 <div>
 <div class="top"><a href="#dashboard" onclick="return navTo(event,'v-dash')" aria-label="Unsent, home">${LOGO}</a>${accountMenu('top-account', icon('user'), 'icon')}</div>
 <main id="main">
-    <!-- ── VIEW: DASHBOARD ──────────────────────────────────────── -->
-    <div id="v-dash" class="old view active">
-      <!-- 4-COLUMN METRIC ROW -->
-      <div class="metrics-row" id="dash-metrics">
-        <div class="metric-card">
-          <div class="metric-title">Staged</div>
-          <div class="metric-number" id="count-staged">—</div>
-          <div class="metric-caption" id="staged-caption">Holding (awaiting dispatch)</div>
-          <div class="metric-caption not-loaded">Could not load</div>
-          <div class="prio-split" id="staged-prio" style="display:none" title="Queued emails by priority"></div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-title">In Transit</div>
-          <div class="metric-number" id="count-transit">—</div>
-          <div class="metric-caption">Worker executing</div>
-          <div class="metric-caption not-loaded">Could not load</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-title">Escaped</div>
-          <div class="metric-number" style="color:var(--status-delivered)" id="count-sent">—</div>
-          <div class="metric-caption">Accepted by the provider</div>
-          <div class="metric-caption not-loaded">Could not load</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-title">Struck</div>
-          <div class="metric-number" style="color:var(--status-failed)" id="count-failed">—</div>
-          <div class="metric-caption">Not sent, or delivery uncertain</div>
-          <div class="metric-caption not-loaded">Could not load</div>
-        </div>
-      </div>
-
-      <!-- WORKSPACE SPLIT (70% TABLE / 30% FORM) -->
-      <div class="workspace-layout">
-        <!-- LEFT: RECENT ACTIVITY TABLE -->
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Recent Transmissions</h2>
-            <button class="btn-subtle" onclick="fetchDash(this)">Refresh</button>
-          </div>
-          <div class="table-container">
-            <table class="mail-table stack-table" role="table">
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th role="columnheader" class="c-caret"></th>
-                  <th role="columnheader" class="c-to">Recipient</th>
-                  <th role="columnheader" class="c-subject">Subject</th>
-                  <th role="columnheader" class="c-status">Status</th>
-                  <th role="columnheader" class="c-circuit">Circuit</th>
-                  <th role="columnheader" class="c-time">Time (local)</th>
-                </tr>
-              </thead>
-              <tbody role="rowgroup" id="dash-emails">
-                <tr role="row"><td role="cell" colspan="6"><div class="empty-state load-note">Loading…</div></td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- RIGHT: QUICK DISPATCH CONSOLE -->
+    <!-- ── VIEW: HOME ───────────────────────────────────────────── -->
+    <div id="v-dash" class="view active">
+      <div class="state" id="dash-state">
         <div>
-          <div class="card" style="padding:22px;">
-            <div style="margin-bottom:18px;">
-              <h2 class="card-title">Quick Dispatch</h2>
-              <p style="font-size:12.5px;color:var(--text-muted);margin-top:2px;">Enqueue payload directly to the edge worker</p>
-            </div>
-            <form onsubmit="sendTest(event)">
-              <div class="form-control">
-                <label>Recipient Address</label>
-                <input class="mono" type="email" id="te-to" placeholder="recipient@example.com" required autocomplete="off" />
-              </div>
-              <div class="form-control">
-                <label>Subject</label>
-                <input type="text" id="te-subj" placeholder="Subject line" value="Test Message from Unsent" required />
-              </div>
-              <div class="form-control">
-                <label>Routing Provider</label>
-                <select class="mono" id="te-prov">
-                  <option value="">Auto (Default priority)</option>
-                </select>
-              </div>
-              <div class="form-control">
-                <label>Body (HTML)</label>
-                <textarea id="te-body" placeholder="<p>Write HTML message...</p>" spellcheck="false">&lt;p&gt;This is a test delivery from Unsent queue service.&lt;/p&gt;</textarea>
-              </div>
-              <div class="form-control">
-                <label>Plain Text Alternative <span style="font-weight:400;color:var(--text-muted)">(optional — multipart/alternative)</span></label>
-                <textarea id="te-text" placeholder="Plain text version of the email..." spellcheck="false" style="min-height:60px;font-size:12.5px;"></textarea>
-              </div>
-              <div class="form-control">
-                <label>Attachments <span style="font-weight:400;color:var(--text-muted)">(optional, max 20 files, ~1.4 MB total)</span></label>
-                <input type="file" id="te-files" multiple accept="*/*" style="display:block;width:100%;padding:7px 10px;background:var(--bg-input,var(--bg-secondary));border:1px solid var(--border);border-radius:6px;font-size:12.5px;color:var(--text-primary);cursor:pointer;" onchange="updateFileList(this)" />
-                <div id="te-file-list" style="margin-top:6px;display:none;"></div>
-              </div>
-              <button type="submit" class="btn-action-primary" id="te-btn">Send Dispatch</button>
-            </form>
+          <h1 id="dash-title">Checking your mail</h1>
+          <div id="dash-say"><p class="say">One moment</p></div>
+          <div class="tally" id="dash-metrics" hidden>
+            <a href="#logs?status=queued"><b id="count-staged">—</b><span>queued</span></a>
+            <a href="#logs?status=sending"><b id="count-transit">—</b><span>sending</span></a>
+            <a href="#logs?status=sent"><b id="count-sent">—</b><span>sent in all</span></a>
+            <a href="#logs?status=failed"><b id="count-failed">—</b><span>failed in all</span></a>
           </div>
-
-          <!-- SYSTEM SPEC TELEMETRY DOCK -->
-          <div class="card" style="margin-top:20px;padding:18px 20px;">
-            <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);margin-bottom:12px;">System Telemetry</div>
-            <div class="telemetry-table">
-              <div class="tel-row"><span class="tel-key">Endpoint</span><span class="tel-val mono" id="qr-base">—</span></div>
-              <div class="tel-row"><span class="tel-key">Authentication</span><span class="tel-val mono" id="qr-auth">API Key</span></div>
-              <div class="tel-row"><span class="tel-key">Configured Circuits</span><span class="tel-val mono" id="qr-provs">—</span></div>
-              <div class="tel-row"><span class="tel-key">Storage Engine</span><span class="tel-val mono status-delivered">D1 SQLite Bound</span></div>
-              <div class="tel-row"><span class="tel-key">Edge Runtime</span><span class="tel-val mono tag-staged">Cloudflare Worker (V8)</span></div>
-            </div>
-          </div>
+          <div class="row-btns" id="dash-do" hidden></div>
         </div>
+        <button type="button" class="btn main" id="dash-send" onclick="openModal('test-modal')" hidden>Send a test email</button>
       </div>
+      <ol class="start" id="dash-start" hidden>
+        <li><span class="n">1</span><div><h3>Add a provider</h3><p class="soft">The account that delivers your mail, such as Resend or any SMTP server</p></div><button type="button" class="btn main" onclick="openAddProv()">Add a provider</button></li>
+        <li><span class="n">2</span><div><h3>Send a test email</h3><p class="soft">To yourself, to see that it arrives</p></div><button type="button" class="btn" onclick="openModal('test-modal')">Send a test</button></li>
+        <li><span class="n">3</span><div><h3>Connect your app</h3><p class="soft">Make a key for it and copy the example</p></div><button type="button" class="btn" onclick="navTo(event,'v-docs')">See how</button></li>
+      </ol>
+      <section id="dash-route-box" hidden>
+        <div class="sec"><h2>Today's route</h2><a class="link" href="#providers" onclick="return navTo(event,'v-prov')">Providers</a></div>
+        <div id="dash-route"></div>
+      </section>
+      <section id="dash-latest">
+        <div class="sec"><h2>Latest emails</h2><div class="row-btns"><button type="button" class="icon" onclick="fetchDash(this)" aria-label="Refresh" title="Refresh">${icon('again')}</button><a class="link" href="#logs" onclick="return navTo(event,'v-logs')">All emails</a></div></div>
+        <div id="dash-emails">${GHOST}</div>
+      </section>
     </div>
 
     <!-- ── VIEW: PROVIDERS ──────────────────────────────────────── -->
@@ -2749,6 +2675,7 @@ ${receivedMail ? `      <div class="card">
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
     <div id="v-docs" class="old view">
+      <p>Address <span class="mono" id="qr-base">—</span></p>
       <div class="card docs-card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:12px;">
           <div>
@@ -3165,6 +3092,25 @@ ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ───�
 </div>
 
 </div>
+<dialog id="test-modal" aria-labelledby="test-title">
+  <div class="dh"><h2 id="test-title">Send a test email</h2><button type="button" class="icon" onclick="closeModal('test-modal')" aria-label="Close">${icon('x')}</button></div>
+  <form onsubmit="sendTest(event)">
+    <div class="db">
+      <label class="f"><span>To</span><input type="email" id="te-to" placeholder="you@example.com" required autocomplete="off" /></label>
+      <label class="f"><span>Subject</span><input type="text" id="te-subj" value="Test email from Unsent" required /></label>
+      <label class="f"><span>Message</span><textarea id="te-body" rows="4">This is a test email from Unsent.</textarea></label>
+      <details class="fold"><summary>More options</summary><div>
+        <div class="f"><span id="te-prov-label">Send through</span><select id="te-prov" aria-labelledby="te-prov-label"><option value="">Whichever is next</option></select></div>
+        <label class="pick"><input type="checkbox" id="te-ishtml" /><span>The message is HTML</span></label>
+        <label class="f"><span>Plain text version</span><textarea id="te-text" rows="3"></textarea><small>For mail apps that don't show HTML</small></label>
+        <label class="f"><span>Attachments</span><input type="file" id="te-files" multiple accept="*/*" onchange="updateFileList(this)" /><small>Up to 20 files, about 1.4 MB together</small></label>
+        <div id="te-file-list" style="display:none"></div>
+      </div></details>
+    </div>
+    <div class="df"><button type="button" class="btn" onclick="closeModal('test-modal')">Cancel</button><button type="submit" class="btn main" id="te-btn">Send</button></div>
+  </form>
+</dialog>
+
 <div id="toast" role="status"></div>
 
 <script>
@@ -3689,7 +3635,6 @@ async function doAuth() {
     sessionStorage.setItem('unsent_admin_user', r.username || username);
     document.getElementById('auth-overlay').style.display = 'none';
     document.getElementById('qr-base').innerHTML = escWrap(window.location.origin);
-    document.getElementById('qr-auth').textContent = 'Admin: ' + (r.username || username);
 
     fetchDash();
     fetchProviders();
@@ -3973,57 +3918,244 @@ function switchView(id, updateHistory) {
 }
 
 // ── Dashboard Data ─────────────────────────────────────────
-let dashCountsLoaded = false;
 let dashEmailsLoaded = false;
+let dashFetchSeq = 0;
+const HOME_FAILED_LIMIT = 100;
 
 // A list that never loaded says so: it must not look empty.
 function loadFailedRow(cols, text) {
   return '<tr role="row"><td role="cell" colspan="' + cols + '"><div class="empty-state load-note" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">' + escWrap(text) + '</div></div></td></tr>';
 }
 
-function dashCountsLoadFailed(message) {
-  loadErrorToast('Error loading telemetry: ' + message);
-  if (!dashCountsLoaded) document.getElementById('dash-metrics').classList.add('load-failed');
-}
 
-function dashEmailsLoadFailed(message) {
-  loadErrorToast('Error loading telemetry: ' + message);
-  if (!dashEmailsLoaded) document.getElementById('dash-emails').innerHTML = loadFailedRow(6, 'Could not load the emails: ' + message);
-}
 
 async function fetchDash(btn) {
-  if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
-  try {
-    const [st, em] = await Promise.all([api('/api/status'), api('/api/emails?limit=10')]);
-    if (st.error || ![st.queued, st.sending, st.sent, st.failed].every(Number.isFinite)) {
-      dashCountsLoadFailed(errText(st));
-    } else {
-      dashCountsLoaded = true;
-      document.getElementById('dash-metrics').classList.remove('load-failed');
-      document.getElementById('count-staged').textContent = st.queued;
-      document.getElementById('count-transit').textContent = st.sending;
-      document.getElementById('count-sent').textContent = st.sent;
-      document.getElementById('count-failed').textContent = st.failed;
-      renderQueuedByPriority(st.queued_by_priority);
-    }
-    if (em.error || !Array.isArray(em.emails)) {
-      dashEmailsLoadFailed(errText(em));
-    } else {
-      dashEmailsLoaded = true;
-      const tb = document.getElementById('dash-emails');
-      const emails = em.emails;
-      if (!emails.length) {
-        tb.innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;opacity:0.4;"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Transmissions Logged</div><div style="font-size:12.5px;color:var(--text-muted);">Dispatched emails will appear here in real-time.</div></div></td></tr>';
-      } else {
-        tb.innerHTML = emails.map(e => renderLogRow(e, 'dash-', 6)).join('');
-      }
-    }
-  } catch (e) {
-    dashCountsLoadFailed(e.message);
-    dashEmailsLoadFailed(e.message);
-  } finally {
-    if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
+  const seq = ++dashFetchSeq;
+  if (btn) btn.disabled = true;
+  const ask = path => api(path).catch(e => ({ error: e.message }));
+  const [st, em, prov, bad, old] = await Promise.all([
+    ask('/api/status'),
+    ask('/api/emails?limit=7'),
+    ask('/api/providers'),
+    ask('/api/logs?status=failed&sort=updated_at_desc&limit=' + HOME_FAILED_LIMIT),
+    ask('/api/logs?status=queued&sort=created_at_asc&limit=1'),
+  ]);
+  if (btn) btn.disabled = false;
+  if (seq !== dashFetchSeq) return;
+
+  const list = r => !r.error && Array.isArray(r.emails);
+  const counted = !st.error && [st.queued, st.sending, st.sent, st.failed].every(Number.isFinite);
+  const routed = !prov.error && Array.isArray(prov.providers);
+  if (counted) {
+    document.getElementById('count-staged').textContent = num(st.queued);
+    document.getElementById('count-transit').textContent = num(st.sending);
+    document.getElementById('count-sent').textContent = num(st.sent);
+    document.getElementById('count-failed').textContent = num(st.failed);
+    renderQueuedByPriority(st.queued_by_priority);
   }
+  if (routed) {
+    provsCache = prov.providers;
+    document.getElementById('dash-route').innerHTML = routeHtml(provsCache);
+  }
+  if (list(em)) {
+    dashEmailsLoaded = true;
+    document.getElementById('dash-emails').innerHTML = em.emails.length
+      ? mailList(em.emails)
+      : blankHtml('No emails yet', 'Emails your apps send show up here');
+  } else if (!dashEmailsLoaded) {
+    document.getElementById('dash-emails').innerHTML = failedHtml('Your emails', errText(em), 'fetchDash(this)');
+  }
+  // An answer made of old or missing parts would be a guess, so one failed call is enough to say so.
+  const missing = [[st, counted], [em, list(em)], [prov, routed], [bad, list(bad)], [old, list(old)]].find(x => !x[1]);
+  renderHome(missing
+    ? { kind: 'failed', error: errText(missing[0]) }
+    : homeAnswer({ status: st, latest: em.emails, providers: prov.providers, failed: bad.emails, failedLimit: HOME_FAILED_LIMIT, oldest: old.emails[0] }, Date.now()));
+}
+
+/** Is my mail going out? The first of these that is true. */
+function homeAnswer(d, now) {
+  const on = d.providers.filter(p => p.is_active);
+  // The SMTP settings of the server itself are not in the list of providers.
+  const serverSmtp = d.latest.some(e => e.status === 'sent' && e.provider_used === 'Env SMTP');
+  if (!on.length && !serverSmtp) return { kind: 'first', waiting: d.status.queued, sent: d.status.sent };
+
+  // Newest first, so a full page that reaches back more than a day still holds every failure of the day.
+  const recent = d.failed.filter(e => now - e.updated_at < 24 * 3600 * 1000);
+  if (recent.length) {
+    const groups = new Map();
+    for (const e of recent) {
+      const f = failureOf(e);
+      const key = JSON.stringify([f.provider, f.text]);
+      const g = groups.get(key) || { provider: f.provider, text: f.text, count: 0 };
+      g.count++;
+      groups.set(key, g);
+    }
+    const top = [...groups.values()].sort((a, b) => b.count - a.count)[0];
+    const same = on.filter(p => p.name === top.provider);
+    const backups = on.filter(p => p.routing_policy === 'last_resort');
+    const usual = on.filter(p => p.routing_policy !== 'last_resort' && p.routing_policy !== 'direct_only');
+    return {
+      kind: 'needs',
+      count: recent.length,
+      atLeast: recent.length >= d.failedLimit,
+      uncertain: recent.filter(e => e.delivery_uncertain).length,
+      provider: top.provider,
+      providerId: same.length === 1 ? same[0].id : '',
+      text: top.text,
+      others: recent.length - top.count,
+      nextFailsToo: !usual.some(hasRoom) && backups.length === 1 && same.length === 1 && backups[0].id === same[0].id,
+    };
+  }
+  if (d.oldest && now - d.oldest.created_at > 5 * 60 * 1000) return { kind: 'late', since: d.oldest.created_at, error: d.oldest.error_message || '' };
+  if (!d.status.sent) return { kind: 'first', waiting: 0, sent: 0 };
+  return { kind: 'ok' };
+}
+
+/** Who refused an email and in which words. Without one clear provider: the stored error as it is. */
+function failureOf(e) {
+  const full = String(e.error_message || e.error || '');
+  let tries = [];
+  try { tries = JSON.parse(e.failover_history || '[]'); } catch (err) { /* the stored error is enough */ }
+  const asked = new Map();
+  for (const t of Array.isArray(tries) ? tries : []) {
+    // A provider that was full for the day was not asked.
+    if (!t || t.type === 'none' || !t.error || /^(Daily limit reached|The daily limit could not be read)/.test(t.error)) continue;
+    if (full.includes('[' + t.provider + ']: ' + t.error)) asked.set(t.provider, t.error);
+  }
+  if (asked.size !== 1) return { provider: '', text: full || 'No error was stored' };
+  const [[provider, text]] = asked;
+  return { provider, text };
+}
+
+function renderHome(a) {
+  const el = id => document.getElementById(id);
+  const button = (text, action, main) => '<button type="button" class="btn' + (main ? ' main' : '') + '" onclick="' + action + '">' + text + '</button>';
+  const say = text => '<p class="say">' + text + '</p>';
+  const quote = (who, text) => '<blockquote class="wrap"><span>' + who + '</span> <code>' + esc(text) + '</code></blockquote>';
+  const some = (n, one, many) => num(n) + ' ' + (n === 1 ? one : many);
+  const test = button('Send a test email', "openModal(\\'test-modal\\')");
+  let title, text = '', buttons = '';
+  if (a.kind === 'failed') {
+    title = "Can't check your mail right now";
+    text = say("The dashboard couldn't get an answer it needs, so nothing here is up to date. Your apps may still be sending.") + quote('The error:', a.error);
+    buttons = button('Try again', 'fetchDash(this)', true);
+  } else if (a.kind === 'first') {
+    title = a.waiting ? some(a.waiting, "email can't go out", "emails can't go out") : a.sent ? 'No provider is switched on' : 'Nothing has been sent yet';
+    text = say(a.waiting ? 'No provider is switched on. Add one, and mail that is still waiting goes out.'
+      : a.sent ? 'New mail has no way out until you add one'
+      : 'Three steps and your first email is out');
+  } else if (a.kind === 'needs') {
+    const n = a.count, they = n === 1 ? 'It' : 'They';
+    title = (a.atLeast ? 'At least ' : '') + (a.uncertain === n
+      ? some(n, 'email may not have arrived', 'emails may not have arrived')
+      : some(n, "email didn't go out", "emails didn't go out"));
+    text = say(they + ' failed in the last 24 hours.'
+      + (a.others ? ' This is the most common error. ' + some(a.others, 'other has', 'others have') + ' a different one.' : '')
+      + (a.uncertain && a.uncertain < n ? ' ' + some(a.uncertain, 'may have arrived', 'may have arrived') + ' after all.' : '')
+      + (a.nextFailsToo ? ' No other provider is free today, so new mail will fail too until this is fixed.' : ''))
+      + quote(a.provider ? esc(a.provider) + ' answered:' : 'The error:', a.text);
+    buttons = button(n === 1 ? 'See the email' : a.atLeast ? 'See the failed emails' : 'See the ' + num(n) + ' emails', "location.hash=\\'logs?status=failed\\'", true)
+      + (a.providerId ? '<button type="button" class="btn cut" data-id="' + esc(a.providerId) + '" onclick="openEditProv(this.dataset.id)">Fix ' + esc(a.provider) + '</button>' : '')
+      + test;
+  } else if (a.kind === 'late') {
+    title = 'Mail is waiting longer than it should';
+    text = say('The oldest email has been in the queue since ' + fmt(a.since) + '.') + (a.error ? quote('Its last try failed:', a.error) : '');
+    buttons = button('See waiting emails', "location.hash=\\'logs?status=queued\\'", true) + test;
+  } else {
+    title = 'Your mail is going out';
+  }
+  const yellow = a.kind === 'needs' || a.kind === 'late' || (a.kind === 'first' && a.waiting > 0);
+  el('dash-state').className = 'state' + (yellow ? ' needs' : '');
+  el('dash-title').textContent = title;
+  el('dash-say').innerHTML = text;
+  el('dash-do').innerHTML = buttons;
+  el('dash-do').hidden = !buttons;
+  // Numbers next to "can't check" would look current.
+  el('dash-metrics').hidden = a.kind === 'failed' || a.kind === 'first';
+  el('dash-send').hidden = a.kind !== 'ok';
+  el('dash-start').hidden = a.kind !== 'first';
+  el('dash-route-box').hidden = a.kind === 'failed' || a.kind === 'first';
+  el('dash-route-box').className = yellow ? 'calm' : '';
+  el('dash-latest').hidden = !dashEmailsLoaded || (a.kind === 'first' && !a.sent && !a.waiting);
+}
+
+// ── Pieces used on more than one screen ────────────────────
+function num(n) { return Number(n || 0).toLocaleString('en'); }
+
+function ago(t) {
+  const min = Math.floor((Date.now() - t) / 60000);
+  if (min < 1) return 'Now';
+  if (min < 60) return min + ' min';
+  if (min < 24 * 60) return Math.floor(min / 60) + ' h';
+  if (min < 48 * 60) return 'Yesterday';
+  const d = new Date(t), y = d.getFullYear() !== new Date().getFullYear();
+  return d.toLocaleDateString('en', y ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' });
+}
+
+/** The state of an email: icon, one word for a row, the full words and what they mean. */
+function mailState(e) {
+  if (e.status === 'queued' && e.attempts > 0) return { cls: 'queued', word: 'Retrying', label: 'Waiting for next try', note: 'The last try failed. Unsent tries again by itself.' };
+  if (e.status === 'sending' && e.next_try_at) return { cls: 'sending', word: 'Checking', label: 'Waiting for confirmation', note: 'Resend did not answer. Unsent repeats the same request, which Resend does not send twice.' };
+  if (e.status === 'failed' && e.delivery_uncertain) return { cls: 'failed', word: 'Uncertain', label: 'Delivery uncertain', note: 'The provider may have accepted this email.' };
+  const word = { queued: 'Queued', sending: 'Sending', sent: 'Sent', failed: 'Failed' }[e.status] || String(e.status || '');
+  return { cls: ICONS[e.status] ? e.status : 'queued', word, label: word, note: '' };
+}
+
+function mailRow(e) {
+  const s = mailState(e), to = Array.isArray(e.to) ? e.to : [e.to || ''];
+  const more = to.length + (e.cc || []).length + (e.bcc || []).length - 1;
+  return '<li><button type="button" class="mail" data-id="' + esc(e.id) + '" onclick="openMail(this.dataset.id)">'
+    + '<span class="g ' + s.cls + '">' + icon(s.cls) + '</span>'
+    + '<span class="to cut">' + esc(to[0]) + (more > 0 ? ' <span class="dim">+' + more + '</span>' : '') + '</span>'
+    + '<span class="subj cut">' + (e.priority === 'high' && e.status !== 'sent' ? '<span class="pr">High priority</span> ' : '') + esc(e.subject || '(no subject)')
+    + ((e.attachments || []).length ? '<span class="clip">' + icon('clip') + '<span class="sr">has attachment</span></span>' : '') + '</span>'
+    + '<span class="st ' + s.cls + '"' + (s.note ? ' title="' + s.label + '. ' + s.note + '"' : '') + '>' + esc(s.word) + '</span>'
+    + '<time datetime="' + new Date(e.created_at || 0).toISOString() + '" title="' + esc(fmt(e.created_at)) + '">' + ago(e.created_at) + '</time></button></li>';
+}
+
+function mailList(emails) { return '<ul class="list">' + emails.map(mailRow).join('') + '</ul>'; }
+
+function openMail(id) { location.hash = 'logs/' + encodeURIComponent(id); }
+
+function blankHtml(title, text, button) {
+  return '<div class="blank"><h3>' + title + '</h3><p>' + text + '</p>' + (button || '') + '</div>';
+}
+
+/** A list that never loaded says so: it must not look empty. */
+function failedHtml(what, message, retry) {
+  return '<div class="blank fail" role="alert"><h3>' + what + " didn't load</h3><p>This says nothing about whether mail is going out.</p>"
+    + '<p class="wrap small">The error: ' + esc(message) + '</p><button type="button" class="btn main" onclick="' + retry + '">Try again</button></div>';
+}
+
+// The count belongs to a day in UTC. The server sets it back only when it next sends.
+function usedToday(p) {
+  return p.last_reset_date && p.last_reset_date < new Date().toISOString().slice(0, 10) ? 0 : p.daily_sent_count || 0;
+}
+function hasRoom(p) { return !(p.daily_limit > 0) || usedToday(p) < p.daily_limit; }
+function useText(p) {
+  if (!(p.daily_limit > 0)) return num(usedToday(p)) + ' today, no limit';
+  return num(usedToday(p)) + ' of ' + num(p.daily_limit) + (hasRoom(p) ? ' today' : ', full today');
+}
+function useBar(p) {
+  return '<span class="bar"><i style="width:' + (p.daily_limit > 0 ? Math.min(100, usedToday(p) / p.daily_limit * 100).toFixed(1) : 0) + '%"></i></span>';
+}
+
+/** Providers in the order the server asks them: the default one, then by number, then the backups. */
+function routeOrder(provs) {
+  const byNumber = (a, b) => (a.priority - b.priority) || String(a.id).localeCompare(String(b.id));
+  const usual = provs.filter(p => p.is_active && p.routing_policy !== 'last_resort' && p.routing_policy !== 'direct_only');
+  return usual.sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0) || byNumber(a, b))
+    .concat(provs.filter(p => p.is_active && p.routing_policy === 'last_resort').sort(byNumber));
+}
+
+function routeHtml(provs) {
+  const route = routeOrder(provs), now = route.find(hasRoom);
+  if (!route.length) return '<p class="soft">No provider takes mail by itself. Mail goes out only when an app names one.</p>';
+  return '<ol class="route' + (route.length > 5 ? ' long' : '') + '">' + route.map(p => {
+    const backup = p.routing_policy === 'last_resort';
+    const role = p === now ? (backup ? 'Backup, in use now, ' : 'In use now, ') : backup ? 'Backup, ' : '';
+    return '<li' + (p === now ? ' class="now"' : '') + '>' + useBar(p) + '<b class="cut">' + esc(p.name) + '</b><small class="small soft">' + role + useText(p) + '</small></li>';
+  }).join('') + '</ol>';
 }
 
 // ── Quick Dispatch ─────────────────────────────────────────
@@ -4039,9 +4171,7 @@ function updateFileList(input) {
     const sz = f.size < 1024 ? f.size + ' B'
               : f.size < 1024*1024 ? (f.size/1024).toFixed(1) + ' KB'
               : (f.size/(1024*1024)).toFixed(1) + ' MB';
-    return '<div style="display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;">'
-         + '<span>📎</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(f.name) + '</span>'
-         + '<span style="color:var(--text-muted);flex-shrink:0;">' + sz + '</span></div>';
+    return '<div class="file">' + icon('clip') + '<span class="cut">' + esc(f.name) + '</span><span class="dim">' + sz + '</span></div>';
   }).join('');
 }
 
@@ -4064,9 +4194,11 @@ async function sendTest(ev) {
   btn.textContent = 'Sending…';
   btn.disabled = true;
   const to = document.getElementById('te-to').value.trim();
-  const subj = document.getElementById('te-subj').value.trim() || 'Test Message from Unsent';
-  const html = document.getElementById('te-body').value.trim() || '<p>This is a test delivery from Unsent.</p>';
-  const textVal = document.getElementById('te-text').value.trim();
+  const subj = document.getElementById('te-subj').value.trim() || 'Test email from Unsent';
+  const message = document.getElementById('te-body').value.trim() || 'This is a test email from Unsent.';
+  const isHtml = document.getElementById('te-ishtml').checked;
+  const html = isHtml ? message : '<p>' + esc(message).split(String.fromCharCode(10)).join('<br>') + '</p>';
+  const textVal = document.getElementById('te-text').value.trim() || (isHtml ? '' : message);
   const provId = document.getElementById('te-prov').value;
   const filesInput = document.getElementById('te-files');
   let requestSent = false;
@@ -4075,15 +4207,15 @@ async function sendTest(ev) {
     let attachments = [];
     if (filesInput && filesInput.files && filesInput.files.length > 0) {
       if (filesInput.files.length > 20) {
-        toast('Too many attachments (max 20)', false);
-        btn.textContent = 'Send Dispatch';
+        toast('At most 20 files fit in one email', false);
+        btn.textContent = 'Send';
         btn.disabled = false;
         return;
       }
       const totalBytes = Array.from(filesInput.files).reduce(function(n, f) { return n + f.size; }, 0);
       if (totalBytes > 1.4 * 1024 * 1024) {
-        toast('Attachments too large (max ~1.4 MB total)', false);
-        btn.textContent = 'Send Dispatch';
+        toast('The files are too large. Together they can be about 1.4 MB', false);
+        btn.textContent = 'Send';
         btn.disabled = false;
         return;
       }
@@ -4102,16 +4234,17 @@ async function sendTest(ev) {
     requestSent = true;
     const r = await api('/api/send', opts);
     if (r.error) {
-      toast(failureText(r, 'send', 'Dispatch rejected: '), false);
+      toast(failureText(r, 'send', 'Not sent: '), false);
     } else {
-      toast('Transmission queued successfully (ID #' + (r.id || 'OK') + ')');
+      toast('Your test email is in the queue');
+      closeModal('test-modal');
       if (filesInput) { filesInput.value = ''; updateFileList(filesInput); }
       fetchDash();
     }
   } catch (e) {
-    toast(requestSent ? UNCONFIRMED_TEXT.send : 'Execution error: ' + e.message, false);
+    toast(requestSent ? UNCONFIRMED_TEXT.send : 'Not sent: ' + e.message, false);
   } finally {
-    btn.textContent = 'Send Dispatch';
+    btn.textContent = 'Send';
     btn.disabled = false;
   }
 }
@@ -4130,7 +4263,6 @@ async function fetchProviders(btn) {
     renderProvs(provsCache);
     renderInbound();
     fillTestSelect(provsCache);
-    document.getElementById('qr-provs').textContent = provsCache.filter(p => p.is_active).length + ' Active';
     if (activeDocsSubTab === 'sdks') renderDocCodeSnippets();
   } catch (e) {
     providersLoadFailed(e.message);
@@ -4187,12 +4319,12 @@ function renderProvs(provs) {
 function fillTestSelect(provs) {
   const sel = document.getElementById('te-prov');
   const cur = sel.value;
-  sel.innerHTML = '<option value="">Auto (Default priority)</option>'
+  sel.innerHTML = '<option value="">Whichever is next</option>'
     + provs.filter(p => p.is_active).map(p => {
         let tag = '';
-        if (p.routing_policy === 'direct_only') tag = ' [Target Only]';
-        else if (p.routing_policy === 'last_resort') tag = ' [Last Resort]';
-        return '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.type) + ')' + tag + '</option>';
+        if (p.routing_policy === 'direct_only') tag = ', only when asked';
+        else if (p.routing_policy === 'last_resort') tag = ', backup';
+        return '<option value="' + esc(p.id) + '">' + esc(p.name) + tag + '</option>';
       }).join('');
   sel.value = cur;
   initCustomSelect('te-prov');
@@ -6907,11 +7039,11 @@ function topDialog() {
   return openDialogs.filter(function(d) { return d.open; }).pop() || open[open.length - 1] || null;
 }
 
-// Newest last. Each dialog names in data-close what its close button, Esc and a click beside it do.
+// Newest last. data-close names the function that Esc and a click beside the dialog call. Empty: they do nothing.
 const openDialogs = [];
 const heldDialogs = [];
 document.querySelectorAll('dialog').forEach(function(d) {
-  const leave = function() { new Function(d.dataset.close || 'closeModal(' + JSON.stringify(d.id) + ')')(); };
+  const leave = function() { window[d.dataset.close || 'closeModal'](d.id); };
   new MutationObserver(function() {
     const at = openDialogs.indexOf(d);
     if (at !== -1) openDialogs.splice(at, 1);
@@ -7875,7 +8007,6 @@ if (savedSession) {
   document.getElementById('auth-overlay').style.display = 'none';
   onSignedInChange();
   document.getElementById('qr-base').innerHTML = escWrap(window.location.origin);
-  document.getElementById('qr-auth').textContent = 'Admin: ' + (savedUser || 'admin');
   if (initialRoute.viewId !== 'v-dash') fetchDash();
   if (initialRoute.viewId !== 'v-prov') fetchProviders();
   fetchKeys();
