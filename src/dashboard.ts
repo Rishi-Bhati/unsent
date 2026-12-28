@@ -2286,16 +2286,16 @@ export function renderDashboard(receivedMail: boolean): string {
     /* Long names and addresses wrap before a table outgrows its card. */
     .stack-table .may-wrap { overflow-wrap: anywhere; min-width: 130px; }
     /* A width in px, because a percentage does not count while the table works out its columns. */
-    .addr-chips .meta-chip { max-width: 220px; }
+    .sender-list .meta-chip { max-width: 238px; }
     @media (min-width: 861px) and (max-width: 1160px) {
       .stack-table:not(.mail-table) th, .stack-table:not(.mail-table) td { padding-left: 10px; padding-right: 10px; }
       .stack-table:not(.mail-table) th { white-space: normal; }
-      .addr-chips .meta-chip { max-width: 150px; }
+      .sender-list .meta-chip { max-width: 168px; }
     }
     @media (min-width: 861px) and (max-width: 960px) {
       .stack-table .may-wrap { min-width: 110px; }
       .stack-table:not(.mail-table) .status-tag { white-space: normal; }
-      .addr-chips .meta-chip { max-width: 110px; }
+      .sender-list .meta-chip { max-width: 128px; }
     }
     /* Room for all buttons on one line; long names may still take it back. */
     @media (min-width: 1240px) {
@@ -2384,6 +2384,9 @@ export function renderDashboard(receivedMail: boolean): string {
       outline: none;
     }
     .addr-chips .filter-chip { background: var(--bg-surface); }
+    /* The only place that shows a long sender in full, so it wraps here. */
+    #kf-addr-chips .filter-chip { height: auto; min-height: 26px; max-width: 100%; padding-top: 3px; padding-bottom: 3px; }
+    #kf-addr-chips .filter-chip span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
     .addr-suggest {
       display: flex;
       flex-wrap: wrap;
@@ -2584,7 +2587,7 @@ export function renderDashboard(receivedMail: boolean): string {
       /* A 60-character address in full, but many recipients in a few lines; the opened mail has them all. */
       .mail-table .c-to .clamp-2 { -webkit-line-clamp: 3; }
       .stack-table .status-tag { white-space: normal; }
-      .addr-chips .meta-chip { max-width: 100%; }
+      .sender-list .meta-chip { max-width: 100%; }
       .mail-table .detail-row { padding: 0; }
       .stack-table .url-cell { max-width: none; }
     }
@@ -7278,7 +7281,7 @@ function addrChipsCell(list) {
   if (!list) return '<span class="muted-note">Any sender</span>';
   const shown = list.slice(0, 3).map(a => '<span class="meta-chip" title="' + esc(a) + '">' + esc(a) + '</span>').join('');
   const more = list.length > 3 ? '<span class="meta-chip-more" title="' + esc(list.slice(3).join(', ')) + '">+' + (list.length - 3) + '</span>' : '';
-  return '<div class="meta-chips addr-chips" style="margin-top:0">' + shown + more + '</div>';
+  return '<div class="meta-chips sender-list" style="margin-top:0">' + shown + more + '</div>';
 }
 
 function renderApiKeys(supported) {
