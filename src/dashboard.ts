@@ -919,6 +919,7 @@ function unconfirmedResult(status, detail) {
 
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
+  const isGet = String(method).toUpperCase() === 'GET';
   const bodyStr = opts.body ? JSON.stringify(opts.body) : '';
   const hdrs = { 'Content-Type': 'application/json' };
   const sessionToken = sessionStorage.getItem('unsent_session_token');
@@ -927,51 +928,73 @@ async function api(path, opts = {}) {
   }
   if (opts.provId) hdrs['X-Provider-Id'] = opts.provId;
   if (opts.senderEmail) hdrs['X-Sender-Email'] = opts.senderEmail;
-  let res;
-  try {
-    res = await fetch(path, { method, headers: hdrs, body: bodyStr || undefined, credentials: 'omit' });
-  } catch (e) {
-    return unconfirmedResult(undefined, 'Connection error');
+  let ctl = null;
+  let timer = null;
+  let timedOut = false;
+  let timeoutP = null;
+  if (isGet) {
+    ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    timeoutP = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        if (ctl) ctl.abort();
+        reject(new Error('Request timed out'));
+      }, 20000);
+    });
   }
-  if (res.status === 401) {
-    sessionStorage.removeItem('unsent_session_token');
-    sessionStorage.removeItem('unsent_admin_user');
-    const overlay = document.getElementById('auth-overlay');
-    if (overlay && overlay.style.display === 'none') {
-      hideToast();
-      overlay.style.display = '';
-      const errEl = document.getElementById('auth-err');
-      if (errEl) {
-        errEl.textContent = 'Your session ended or the password was changed. Sign in again';
-        errEl.style.display = '';
+  try {
+    let res;
+    try {
+      const fetchOpts = { method, headers: hdrs, body: bodyStr || undefined, credentials: 'omit' };
+      if (ctl) fetchOpts.signal = ctl.signal;
+      const reqP = fetch(path, fetchOpts);
+      res = await (timeoutP ? Promise.race([reqP, timeoutP]) : reqP);
+    } catch (e) {
+      return unconfirmedResult(undefined, timedOut ? 'Request timed out' : 'Connection error');
+    }
+    if (res.status === 401) {
+      sessionStorage.removeItem('unsent_session_token');
+      sessionStorage.removeItem('unsent_admin_user');
+      const overlay = document.getElementById('auth-overlay');
+      if (overlay && overlay.style.display === 'none') {
+        hideToast();
+        overlay.style.display = '';
+        const errEl = document.getElementById('auth-err');
+        if (errEl) {
+          errEl.textContent = 'Your session ended or the password was changed. Sign in again';
+          errEl.style.display = '';
+        }
       }
     }
-  }
-  const ct = (res.headers.get('content-type') || '').toLowerCase();
-  if (res.status === 204 || !ct.includes('application/json')) {
-    return unconfirmedResult(res.status);
-  }
-  let data;
-  try {
-    data = await res.json();
-  } catch (e) {
-    return unconfirmedResult(res.status);
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return unconfirmedResult(res.status);
-  }
-  if (!res.ok) {
-    if (typeof data.error === 'string' && data.error.trim()) {
-      Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
-      return data;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 204 || !ct.includes('application/json')) {
+      return unconfirmedResult(res.status);
     }
-    return unconfirmedResult(res.status);
+    let data;
+    try {
+      const jsonP = res.json();
+      data = await (timeoutP ? Promise.race([jsonP, timeoutP]) : jsonP);
+    } catch (e) {
+      return unconfirmedResult(timedOut ? undefined : res.status, timedOut ? 'Request timed out' : undefined);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return unconfirmedResult(res.status);
+    }
+    if (!res.ok) {
+      if (typeof data.error === 'string' && data.error.trim()) {
+        Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
+        return data;
+      }
+      return unconfirmedResult(res.status);
+    }
+    if (!isGet && !isConfirmedChange(data)) {
+      return unconfirmedResult(res.status);
+    }
+    Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
+    return data;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
-  if (String(method).toUpperCase() !== 'GET' && !isConfirmedChange(data)) {
-    return unconfirmedResult(res.status);
-  }
-  Object.defineProperty(data, '_status', { value: res.status, enumerable: false });
-  return data;
 }
 
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').split(String.fromCharCode(96)).join('&#96;').split(String.fromCharCode(47)).join('&#47;').split(String.fromCharCode(92)).join('&#92;');

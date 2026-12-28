@@ -477,6 +477,100 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(sendNoFlag._unconfirmed, true, 'POST /api/send without success:true is unconfirmed');
   });
 
+  test('api() times out hanging GET requests and bodies after 20 s, never POST/PUT/DELETE, and ignores stale answers', async () => {
+    const makeTimedApi = (fetchImpl) => {
+      const timers = [];
+      let nextId = 1;
+      const storage = new Map([['unsent_session_token', 'tok'], ['unsent_admin_user', 'admin']]);
+      const overlay = { style: { display: 'none' } };
+      const { api } = pickWithHelpers(['api'], {
+        fetch: fetchImpl,
+        setTimeout: (fn, ms) => { const t = { id: nextId++, fn, ms, cleared: false }; timers.push(t); return t.id; },
+        clearTimeout: (id) => { const t = timers.find((x) => x.id === id); if (t) t.cleared = true; },
+        sessionStorage: { getItem: (k) => storage.get(k) ?? null, removeItem: (k) => storage.delete(k) },
+        hideToast: () => {},
+        document: { getElementById: (id) => (id === 'auth-overlay' ? overlay : null) },
+      });
+      return { api, timers };
+    };
+
+    // 1. GET that never answers times out after 20 s and aborts its signal
+    let getSignal = null;
+    const hanging = makeTimedApi((_url, opts) => { getSignal = opts.signal; return new Promise(() => {}); });
+    const hangP = hanging.api('/api/logs');
+    assert.equal(hanging.timers.length, 1);
+    assert.equal(hanging.timers[0].ms, 20000);
+    assert.equal(getSignal.aborted, false);
+    hanging.timers[0].fn();
+    const hangRes = await hangP;
+    assert.equal(getSignal.aborted, true);
+    assert.equal(hangRes._unconfirmed, true);
+    assert.equal(hangRes.error, 'Request timed out');
+    assert.equal(hanging.timers[0].cleared, true);
+
+    // 2. GET whose headers arrive quickly, then body never ends, times out after 20 s
+    let bodySignal = null;
+    const slowBody = makeTimedApi((_url, opts) => {
+      bodySignal = opts.signal;
+      return Promise.resolve({
+        status: 200, ok: true,
+        headers: { get: () => 'application/json' },
+        json: () => new Promise(() => {}),
+      });
+    });
+    const bodyP = slowBody.api('/api/status');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(slowBody.timers.length, 1);
+    assert.equal(slowBody.timers[0].cleared, false);
+    slowBody.timers[0].fn();
+    const bodyRes = await bodyP;
+    assert.equal(bodySignal.aborted, true);
+    assert.equal(bodyRes._unconfirmed, true);
+    assert.equal(bodyRes.error, 'Request timed out');
+    assert.equal(slowBody.timers[0].cleared, true);
+
+    // 3. POST slower than 20 s has no timer, no abort signal, and completes normally
+    let postSignal;
+    let finishPost;
+    const slowPost = makeTimedApi((_url, opts) => {
+      postSignal = opts.signal;
+      return new Promise((resolve) => { finishPost = () => resolve(response(202, { success: true, id: 42 })); });
+    });
+    const postP = slowPost.api('/api/send', { method: 'POST', body: { to: 'a@example.com' } });
+    assert.equal(slowPost.timers.length, 0);
+    assert.equal(postSignal, undefined);
+    finishPost();
+    const postRes = await postP;
+    assert.equal(postRes.success, true);
+    assert.equal(postRes.id, 42);
+    assert.equal(postRes._unconfirmed, undefined);
+
+    // 4. Stale GET answer arriving after a newer one does not overwrite newer keys
+    const body = { innerHTML: '' };
+    const resolvers = [];
+    const { fetchApiKeys } = pick(['fetchApiKeys', 'apiKeysLoadFailed', 'renderApiKeys', 'errText', 'failedHtml', 'sendersText', 'rowMenu'], {
+      apiKeysLoaded: false,
+      apiKeysFetchSeq: 0,
+      apiKeysCache: [],
+      webhooksCache: [],
+      serverApiKey: 'root_1234',
+      agoText: () => 'just now',
+      icon: () => '',
+      api: () => new Promise((res) => resolvers.push(res)),
+      toast: () => {},
+      document: { getElementById: (id) => (id === 'keys-body' ? body : null) },
+    });
+    const pOld = fetchApiKeys();
+    const pNew = fetchApiKeys();
+    resolvers[1]({ api_keys: [{ id: 'k_new', label: 'Newer key', key_prefix: 'unk_new', is_active: 1 }] });
+    await pNew;
+    resolvers[0]({ api_keys: [{ id: 'k_old', label: 'Older key', key_prefix: 'unk_old', is_active: 1 }] });
+    await pOld;
+    assert.match(body.innerHTML, /Newer key/);
+    assert.doesNotMatch(body.innerHTML, /Older key/);
+  });
+
   test('revoke API key does not report success when unconfirmed', async () => {
     const html502 = async () => response(502, '<html>502 Bad Gateway</html>', 'text/html');
     const dropped = async () => { throw new Error('connection dropped'); };
