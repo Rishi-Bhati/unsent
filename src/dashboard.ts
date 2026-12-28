@@ -395,6 +395,10 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
 .param-pill-opt{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--raised);color:var(--ink-2);font-size:13px;white-space:nowrap}
 .docs-table{margin:12px 0 16px}
 .docs-ref-section+.docs-ref-section{margin-top:24px}
+#docs-variations .tabs{flex-wrap:wrap}
+@media(min-width:801px){
+  .docs-table .stack-table td:first-child{white-space:nowrap;overflow-wrap:normal}
+}
 .tpl-frame{display:block;width:100%;height:520px;border:1px solid var(--line);border-radius:12px;background:#fff}
 @media(max-width:800px){
   .conn{padding:8px 16px 12px}
