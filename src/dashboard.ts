@@ -196,6 +196,8 @@ section+section{margin-top:56px}
 .prov .bar{height:10px;border-radius:5px;margin-top:8px}
 .group{margin-top:40px} .group>h2{margin-bottom:4px} .group>p{color:var(--ink-2);margin-bottom:16px}
 
+.stack{display:grid;gap:20px} .stack .pick{padding:0} .item>.menu{justify-self:end}
+
 /* ---------- filters ---------- */
 .find{display:flex;gap:8px;margin-bottom:12px}
 .search{flex:1;position:relative} .search svg{position:absolute;inset-inline-start:14px;top:14px;color:var(--ink-3);pointer-events:none}
@@ -2481,35 +2483,12 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
     </div>
 
     <!-- ── VIEW: PROVIDERS ──────────────────────────────────────── -->
-    <div id="v-prov" class="old view">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Configured Provider Circuits</h2>
-          <div style="display:flex;gap:8px;">
-            <button class="btn-subtle" onclick="fetchProviders(this)">Refresh</button>
-            <button class="btn-subtle" style="background:var(--btn-primary-bg);color:var(--btn-primary-fg);border-color:transparent;" onclick="openAddProv()">+ Add Provider</button>
-          </div>
-        </div>
-        <div class="table-container">
-          <table class="stack-table prov-table" role="table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" style="width:36px">#</th>
-                <th role="columnheader">Provider ID &amp; Name</th>
-                <th role="columnheader">Type</th>
-                <th role="columnheader">Routing Policy</th>
-                <th role="columnheader">From Address</th>
-                <th role="columnheader">Daily Quota</th>
-                <th role="columnheader">Status</th>
-                <th role="columnheader">Actions</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" id="prov-body">
-              <tr role="row"><td role="cell" colspan="8"><div class="empty-state load-note">Loading…</div></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+    <div id="v-prov" class="view">
+      <div class="head"><div><h1>Providers</h1><p>Unsent works down this list. When one is full or fails, the next one takes over. An email that names its sender goes only through providers with that address.</p></div><div class="row-btns">
+        <button type="button" class="icon" onclick="fetchProviders(this)" aria-label="Refresh">${icon('again')}</button>
+        <button type="button" class="btn main" onclick="openAddProv()">Add a provider</button>
+      </div></div>
+      <div id="prov-body">${GHOST}</div>
     </div>
 
     <!-- ── VIEW: LOGS ───────────────────────────────────────────── -->
@@ -2728,181 +2707,76 @@ ${receivedMail ? `      <div class="card">
 
 <div class="old">
 <!-- ── MODAL: ADD / EDIT PROVIDER ─────────────────────────────── -->
-<div class="modal-overlay" id="prov-modal">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 class="modal-title" id="prov-modal-title">Add Provider</h3>
-      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeProvModal()">✕</button>
+<dialog id="prov-modal" data-close="closeProvModal" aria-labelledby="prov-modal-title">
+  <div class="dh"><h2 id="prov-modal-title">Add a provider</h2><button type="button" class="icon" onclick="closeProvModal()" aria-label="Close">${icon('x')}</button></div>
+  <form id="prov-form" onsubmit="saveProv(event)">
+    <input type="hidden" id="prov-editing-id">
+    <input type="hidden" id="pf-prio" value="1">
+    <input type="hidden" id="pf-routing-policy" value="priority">
+    <div class="db">
+      <div class="f"><span id="pf-type-label">Who delivers the mail</span><select id="pf-type" aria-labelledby="pf-type-label" onchange="onTypeChange()">
+        <option value="">Choose one</option>
+        <option value="resend">Resend</option>
+        <option value="sendgrid">SendGrid</option>
+        <option value="mailgun">Mailgun</option>
+        <option value="postmark">Postmark</option>
+        <option value="smtp">Any SMTP server</option>
+      </select></div>
+      <div id="cfg-smtp" class="stack">
+        <div class="two">
+          <label class="f"><span>Server</span><input class="mono" type="text" id="pf-smtp-host" placeholder="smtp.example.com" autocomplete="off" spellcheck="false"></label>
+          <label class="f"><span>Port</span><input type="number" id="pf-smtp-port" placeholder="587" value="587"></label>
+        </div>
+        <div class="two">
+          <label class="f"><span>Username</span><input class="mono" type="text" id="pf-smtp-user" autocomplete="off" spellcheck="false"></label>
+          <label class="f"><span>Password</span><input type="password" id="pf-smtp-pass" autocomplete="new-password"></label>
+        </div>
+        <label class="pick"><input type="checkbox" id="pf-smtp-starttls" checked><span>Use STARTTLS<small>Usual on port 587</small></span></label>
+      </div>
+      <div id="cfg-api" style="display:none"><label class="f"><span id="pf-apikey-label">API key</span><input type="password" id="pf-apikey" autocomplete="new-password"></label></div>
+      <div class="two">
+        <label class="f"><span>Send from</span><input type="email" id="pf-from" placeholder="hello@example.com" required></label>
+        <label class="f"><span>Sender name</span><input type="text" id="pf-fromname" placeholder="Example shop"></label>
+      </div>
+      <label class="f"><span>Daily limit</span><input type="number" id="pf-limit" min="0" placeholder="No limit"><small>Unsent moves on to the next provider at this number</small></label>
+      <fieldset><legend>When to use it</legend>
+        <label class="pick"><input type="radio" name="pf-policy" value="priority" checked onchange="setPolicy(this.value)"><span>In order<small>Takes its turn in your list</small></span></label>
+        <label class="pick"><input type="radio" name="pf-policy" value="last_resort" onchange="setPolicy(this.value)"><span>As a backup<small>Only when all the others have failed</small></span></label>
+        <label class="pick"><input type="radio" name="pf-policy" value="direct_only" onchange="setPolicy(this.value)"><span>Only when asked<small>When a request names it, never picked by itself</small></span></label>
+      </fieldset>
+      <div>
+        <details class="fold" id="cfg-events"><summary>Hear about bounces and spam reports</summary><div>
+          <p class="soft" id="pf-ev-hint"></p>
+          <div class="f" id="pf-ev-url-group" style="display:none"><label for="pf-ev-url">Address to paste</label><div class="with-btn"><input type="text" class="mono" id="pf-ev-url" readonly><button type="button" class="btn" onclick="copyCredValue(document.getElementById('pf-ev-url').value, this)">Copy</button></div></div>
+          <p class="hint" id="pf-ev-url-pending" style="display:none">Save the provider first. The address to paste uses its ID.</p>
+          <label class="f" data-ev="resend"><span>Signing secret</span><input class="mono" type="password" id="pf-ev-webhook_secret" placeholder="whsec_…" autocomplete="new-password" spellcheck="false"></label>
+          <div class="f" data-ev="resend"><span id="pf-ev-from-label">Also accept events from</span><select id="pf-ev-from" aria-labelledby="pf-ev-from-label"></select><small>For providers of the same Resend account. Pick the one whose webhook is set up in Resend. It then also reports what happens to emails sent through this provider, so this one needs no webhook of its own.</small></div>
+          <label class="f" data-ev="sendgrid"><span>Verification key</span><input class="mono" type="password" id="pf-ev-webhook_public_key" placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" autocomplete="new-password" spellcheck="false"></label>
+          <label class="f" data-ev="mailgun"><span>Webhook signing key</span><input class="mono" type="password" id="pf-ev-webhook_signing_key" autocomplete="new-password" spellcheck="false"></label>
+          <div class="two" data-ev="postmark">
+            <label class="f"><span>Webhook username</span><input class="mono" type="text" id="pf-ev-webhook_username" placeholder="unsent" autocomplete="off" spellcheck="false"></label>
+            <label class="f"><span>Webhook password</span><input class="mono" type="password" id="pf-ev-webhook_password" autocomplete="new-password"></label>
+          </div>
+        </div></details>
+        <details class="fold"><summary>Name and ID</summary><div class="two">
+          <label class="f"><span>Name</span><input type="text" id="pf-name" maxlength="200"></label>
+          <label class="f"><span>ID</span><input class="mono" type="text" id="pf-id" pattern="[a-zA-Z0-9_\\-]+" autocomplete="off" spellcheck="false"><small>What your code uses to name it</small></label>
+        </div></details>
+      </div>
     </div>
-    <div class="modal-body">
-      <form id="prov-form" onsubmit="saveProv(event)">
-        <input type="hidden" id="prov-editing-id">
-        <div class="form-grid">
-          <div class="form-control">
-            <label>Provider ID *</label>
-            <input class="mono" type="text" id="pf-id" placeholder="e.g. smtp_main" pattern="[a-zA-Z0-9_-]+" required>
-          </div>
-          <div class="form-control">
-            <label>Display Name *</label>
-            <input type="text" id="pf-name" placeholder="e.g. Primary SMTP" required>
-          </div>
-        </div>
-
-        <div class="form-control">
-          <label>Provider Type *</label>
-          <select class="mono" id="pf-type" onchange="onTypeChange()">
-            <option value="">Select a provider type</option>
-            <option value="smtp">SMTP</option>
-            <option value="resend">Resend API</option>
-            <option value="sendgrid">SendGrid API</option>
-            <option value="mailgun">Mailgun API</option>
-            <option value="postmark">Postmark API</option>
-          </select>
-        </div>
-
-        <!-- SMTP FIELDS -->
-        <div id="cfg-smtp">
-          <div class="form-grid">
-            <div class="form-control">
-              <label>SMTP Host *</label>
-              <input class="mono" type="text" id="pf-smtp-host" placeholder="smtp.gmail.com">
-            </div>
-            <div class="form-control">
-              <label>SMTP Port *</label>
-              <input class="mono" type="number" id="pf-smtp-port" placeholder="587" value="587">
-            </div>
-          </div>
-          <div class="form-grid">
-            <div class="form-control">
-              <label>Username *</label>
-              <input class="mono" type="text" id="pf-smtp-user" placeholder="user@gmail.com" autocomplete="off">
-            </div>
-            <div class="form-control">
-              <label>Password / App Secret *</label>
-              <input class="mono" type="password" id="pf-smtp-pass" placeholder="••••••••" autocomplete="new-password">
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
-            <input type="checkbox" id="pf-smtp-starttls" checked style="accent-color:var(--border-focus);cursor:pointer;">
-            <label for="pf-smtp-starttls" style="cursor:pointer;font-size:13px;color:var(--text-muted)">Enable STARTTLS (port 587)</label>
-          </div>
-        </div>
-
-        <!-- API KEY FIELDS -->
-        <div id="cfg-api" style="display:none">
-          <div class="form-control">
-            <label id="pf-apikey-label">API Key *</label>
-            <input class="mono" type="password" id="pf-apikey" placeholder="••••••••" autocomplete="new-password">
-          </div>
-          <div class="prov-section" id="cfg-events">
-            <div class="prov-section-title">Bounce &amp; complaint events <span style="font-weight:400;color:var(--text-muted)">(optional)</span></div>
-            <div class="prov-section-sub" id="pf-ev-hint">Point this provider's event webhook at Unsent so bounces, complaints and deliveries show up on each email and are forwarded to your status webhooks.</div>
-            <div class="form-control" id="pf-ev-url-group" style="display:none">
-              <label>Inbound URL (paste into the provider)</label>
-              <div class="creds-input-row">
-                <input type="text" class="creds-input mono" id="pf-ev-url" readonly style="padding-right:64px;">
-                <div class="creds-actions"><button type="button" class="creds-btn" onclick="copyCredValue(document.getElementById('pf-ev-url').value, this)">Copy</button></div>
-              </div>
-            </div>
-            <div class="form-control" id="pf-ev-url-pending" style="display:none">
-              <div class="field-hint" style="margin-top:0">Save the provider first; the inbound URL uses its ID.</div>
-            </div>
-            <div class="form-control" data-ev="resend">
-              <label>Signing secret <span class="set-pill" id="pf-ev-set-webhook_secret"></span></label>
-              <input class="mono" type="password" id="pf-ev-webhook_secret" placeholder="whsec_…" autocomplete="new-password" spellcheck="false">
-            </div>
-            <div class="form-control" data-ev="resend">
-              <label>Also accept events from</label>
-              <select id="pf-ev-from"></select>
-              <div class="field-hint">For providers of the same Resend account. Pick the one whose webhook is set up in Resend; it then also reports events for emails sent through this provider, so this one needs no webhook of its own.</div>
-            </div>
-            <div class="form-control" data-ev="sendgrid">
-              <label>Verification public key <span class="set-pill" id="pf-ev-set-webhook_public_key"></span></label>
-              <input class="mono" type="password" id="pf-ev-webhook_public_key" placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" autocomplete="new-password" spellcheck="false">
-            </div>
-            <div class="form-control" data-ev="mailgun">
-              <label>HTTP webhook signing key <span class="set-pill" id="pf-ev-set-webhook_signing_key"></span></label>
-              <input class="mono" type="password" id="pf-ev-webhook_signing_key" placeholder="••••••••" autocomplete="new-password" spellcheck="false">
-            </div>
-            <div class="form-grid" data-ev="postmark">
-              <div class="form-control">
-                <label>Basic auth username <span class="set-pill" id="pf-ev-set-webhook_username"></span></label>
-                <input class="mono" type="text" id="pf-ev-webhook_username" placeholder="unsent" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="form-control">
-                <label>Basic auth password <span class="set-pill" id="pf-ev-set-webhook_password"></span></label>
-                <input class="mono" type="password" id="pf-ev-webhook_password" placeholder="••••••••" autocomplete="new-password">
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-grid">
-          <div class="form-control">
-            <label>From Email *</label>
-            <input class="mono" type="email" id="pf-from" placeholder="noreply@example.com" required>
-          </div>
-          <div class="form-control">
-            <label>Sender Name</label>
-            <input type="text" id="pf-fromname" placeholder="Unsent Service">
-          </div>
-        </div>
-
-        <div class="form-control" style="margin-bottom:14px;">
-          <label>Priority &amp; Routing Waterfall Policy *</label>
-          <select id="pf-routing-policy" onchange="onRoutingPolicyChange()" style="width:100%;">
-            <option value="priority">Include in Priority Waterfall (Default)</option>
-            <option value="direct_only">Exclude from Priority: Target Only (Default when excluded — never auto-selected)</option>
-            <option value="last_resort">Exclude from Priority: Last Resort Backup (Used only if all priority providers fail)</option>
-          </select>
-          <div id="pf-routing-hint" style="font-size:12px;color:var(--text-muted);margin-top:6px;line-height:1.45;"></div>
-        </div>
-
-        <div class="form-grid">
-          <div class="form-control" id="pf-prio-group">
-            <label>Priority (1 = highest)</label>
-            <input class="mono" type="number" id="pf-prio" value="1" min="1" max="100">
-          </div>
-          <div class="form-control">
-            <label>Daily Limit (0 = unlimited)</label>
-            <input class="mono" type="number" id="pf-limit" value="0" min="0">
-          </div>
-        </div>
-
-        <div class="modal-actions">
-          <button type="button" class="btn-subtle" onclick="closeProvModal()">Cancel</button>
-          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="pf-save-btn">Save Provider</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
+    <div class="df"><button type="button" class="btn" onclick="closeProvModal()">Cancel</button><button type="submit" class="btn main" id="pf-save-btn">Add provider</button></div>
+  </form>
+</dialog>
 
 <!-- ── MODAL: TEST PROVIDER ───────────────────────────────────── -->
-<div class="modal-overlay" id="tp-modal">
-  <div class="modal-card" style="max-width:440px;">
-    <div class="modal-header">
-      <h3 class="modal-title">Test Provider Connection</h3>
-      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeTestModal()">✕</button>
-    </div>
-    <div class="modal-body">
-      <form onsubmit="doTestProv(event)">
-        <input type="hidden" id="tp-prov-id">
-        <div class="form-control">
-          <label>Recipient Address *</label>
-          <input class="mono" type="email" id="tp-to" placeholder="recipient@example.com" required>
-        </div>
-        <p style="font-size:12.5px;color:var(--text-muted);margin:10px 0 16px;">
-          Sends an immediate test email to verify credentials and SMTP connectivity.
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="btn-subtle" onclick="closeTestModal()">Cancel</button>
-          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="tp-btn">Send Test Email</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
+<dialog id="tp-modal" aria-labelledby="tp-title">
+  <div class="dh"><h2 id="tp-title"></h2><button type="button" class="icon" onclick="closeModal('tp-modal')" aria-label="Close">${icon('x')}</button></div>
+  <form onsubmit="doTestProv(event)">
+    <input type="hidden" id="tp-prov-id">
+    <div class="db"><label class="f"><span>Send a test to</span><input type="email" id="tp-to" placeholder="you@example.com" required><small id="tp-note" class="wrap"></small></label></div>
+    <div class="df"><button type="button" class="btn" onclick="closeModal('tp-modal')">Cancel</button><button type="submit" class="btn main" id="tp-btn">Send test</button></div>
+  </form>
+</dialog>
 
 <!-- ── MODAL: CREATE / EDIT API KEY ───────────────────────────── -->
 <div class="modal-overlay" id="key-modal">
@@ -3118,6 +2992,8 @@ let activeLogEmailId = null;
 let logsFetchSeq = 0;
 let provsCache = [];
 let provsLoaded = false;
+let provsFetchSeq = 0;
+let provMoving = false;
 let currentLogsCache = [];
 
 // ── Helpers ────────────────────────────────────────────────
@@ -3409,19 +3285,7 @@ function syncCustomSelect(selectId) {
   if (idx < 0) idx = 0;
 
   const selectedOpt = sel.options[idx] || sel.options[0];
-  const isRouting = sel.id === 'pf-routing-policy';
-
-  if (isRouting && selectedOpt) {
-    if (selectedOpt.value === 'direct_only') {
-      labelEl.innerHTML = '<span class="tag-dot" style="background:#ef4444;flex-shrink:0;">●</span><span style="font-weight:600;color:#ef4444;">Target Only</span> <span style="font-size:12px;color:var(--text-muted);">(Excluded)</span>';
-    } else if (selectedOpt.value === 'last_resort') {
-      labelEl.innerHTML = '<span class="tag-dot" style="background:#f59e0b;flex-shrink:0;">●</span><span style="font-weight:600;color:#f59e0b;">Last Resort Backup</span>';
-    } else {
-      labelEl.innerHTML = '<span class="tag-dot" style="background:#3b82f6;flex-shrink:0;">●</span><span style="font-weight:600;">Priority Waterfall</span> <span style="font-size:12px;color:var(--text-muted);">(Default)</span>';
-    }
-  } else {
-    labelEl.textContent = selectedOpt ? selectedOpt.textContent : '';
-  }
+  labelEl.textContent = selectedOpt ? selectedOpt.textContent : '';
 
   wrapper.querySelector('.c-select-trigger').setAttribute('aria-label', (sel.getAttribute('aria-label') || '') + ': ' + labelEl.textContent);
 
@@ -3435,34 +3299,8 @@ function syncCustomSelect(selectId) {
       item.setAttribute('aria-selected', 'true');
     }
 
-    if (isRouting) {
-      let iconColor = '#3b82f6';
-      let title = 'Include in Priority Waterfall';
-      let sub = 'Standard priority failover (Default)';
-      let badge = '';
-      if (opt.value === 'direct_only') {
-        iconColor = '#ef4444';
-        title = 'Exclude from Priority: Target Only';
-        sub = 'Direct request only (provider_id or header). Never in fallback.';
-        badge = '<span class="status-tag" style="background:rgba(239,68,68,0.12);color:#ef4444;font-size:10.5px;padding:1px 6px;">Excluded</span>';
-      } else if (opt.value === 'last_resort') {
-        iconColor = '#f59e0b';
-        title = 'Exclude from Priority: Last Resort Backup';
-        sub = 'Attempted if all normal priority providers fail (before env fallback).';
-        badge = '<span class="status-tag" style="background:rgba(245,158,11,0.12);color:#f59e0b;font-size:10.5px;padding:1px 6px;">Backup</span>';
-      }
-      item.innerHTML = '<div style="display:flex;align-items:flex-start;gap:8px;flex:1;">'
-        + '<span class="tag-dot" style="background:' + iconColor + ';margin-top:4px;flex-shrink:0;">●</span>'
-        + '<div style="flex:1;">'
-          + '<div style="font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;">' + title + ' ' + badge + '</div>'
-          + '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;font-weight:normal;line-height:1.35;">' + sub + '</div>'
-        + '</div>'
-      + '</div>'
+    item.innerHTML = '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;">' + esc(opt.textContent) + '</span>'
       + (optIdx === idx ? '<span class="c-select-check">' + icon('sent') + '</span>' : '');
-    } else {
-      item.innerHTML = '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;">' + esc(opt.textContent) + '</span>'
-        + (optIdx === idx ? '<span class="c-select-check">' + icon('sent') + '</span>' : '');
-    }
 
     item.addEventListener('click', function(ev) {
       ev.preventDefault();
@@ -3502,16 +3340,7 @@ document.addEventListener('keydown', function(ev) {
 
 // ── Status Tags ───────────────────────────────────────────
 
-function tbadge(t) {
-  return '<span class="circuit-pill">' + esc(t) + '</span>';
-}
 
-function qbar(sent, lim) {
-  if (!lim) return '<span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">Unlimited</span>';
-  const p = Math.min(100, Math.round(sent / lim * 100));
-  const c = p >= 90 ? 'danger' : p >= 70 ? 'warn' : '';
-  return '<div class="quota-container"><div class="quota-rail"><div class="quota-meter ' + c + '" style="width:' + p + '%"></div></div><span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">' + sent + ' / ' + lim + '</span></div>';
-}
 
 function copySnippet(btn) {
   const panel = btn.closest('.code-panel');
@@ -4093,7 +3922,7 @@ function useBar(p) {
 
 /** Providers in the order the server asks them: the default one, then by number, then the backups. */
 function routeOrder(provs) {
-  const byNumber = (a, b) => (a.priority - b.priority) || String(a.id).localeCompare(String(b.id));
+  const byNumber = (a, b) => (a.priority - b.priority) || (a.id < b.id ? -1 : 1);
   const usual = provs.filter(p => p.is_active && p.routing_policy !== 'last_resort' && p.routing_policy !== 'direct_only');
   return usual.sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0) || byNumber(a, b))
     .concat(provs.filter(p => p.is_active && p.routing_policy === 'last_resort').sort(byNumber));
@@ -4202,9 +4031,11 @@ async function sendTest(ev) {
 
 // ── Providers ──────────────────────────────────────────────
 async function fetchProviders(btn) {
-  if (btn) { btn.textContent = 'Loading…'; btn.disabled = true; }
+  const seq = ++provsFetchSeq;
+  if (btn) btn.disabled = true;
   try {
     const r = await api('/api/providers');
+    if (seq !== provsFetchSeq) return;
     if (r.error || !Array.isArray(r.providers)) {
       providersLoadFailed(errText(r));
       return;
@@ -4216,55 +4047,113 @@ async function fetchProviders(btn) {
     fillTestSelect(provsCache);
     if (activeDocsSubTab === 'sdks') renderDocCodeSnippets();
   } catch (e) {
-    providersLoadFailed(e.message);
+    if (seq === provsFetchSeq) providersLoadFailed(e.message);
   } finally {
-    if (btn) { btn.textContent = 'Refresh'; btn.disabled = false; }
+    if (btn) btn.disabled = false;
   }
 }
 
 function providersLoadFailed(message) {
-  loadErrorToast('Error loading providers: ' + message);
-  if (!provsLoaded) document.getElementById('prov-body').innerHTML = loadFailedRow(8, 'Could not load the providers: ' + message);
+  if (provsLoaded) loadErrorToast('Error loading providers: ' + message);
+  else document.getElementById('prov-body').innerHTML = failedHtml('Your providers', message, 'fetchProviders(this)');
+}
+
+/** After a change: Home shows the same providers. */
+function providersChanged() {
+  if (document.getElementById('v-dash').classList.contains('active')) fetchDash();
+  return fetchProviders();
+}
+
+function providerType(type) {
+  return { smtp: 'SMTP', resend: 'Resend', sendgrid: 'SendGrid', mailgun: 'Mailgun', postmark: 'Postmark' }[type] || String(type || '');
+}
+
+/** One group in the order the server follows. Only the first group puts the default provider on top. */
+function provGroup(provs, policy) {
+  const top = p => (policy === 'priority' && p.is_default ? 0 : 1);
+  return provs.filter(p => (p.routing_policy || 'priority') === policy)
+    .sort((a, b) => top(a) - top(b) || (a.priority - b.priority) || (a.id < b.id ? -1 : 1));
+}
+
+/** The ones that can change places. The default provider is asked first whatever its number, so it stays put. */
+function movable(provs, policy) {
+  return provGroup(provs, policy).filter(p => policy !== 'priority' || !p.is_default);
 }
 
 function renderProvs(provs) {
-  const tb = document.getElementById('prov-body');
+  const box = document.getElementById('prov-body');
   if (!provs.length) {
-    tb.innerHTML = '<tr role="row"><td role="cell" colspan="8"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Providers Configured</div><div style="font-size:12.5px;color:var(--text-muted);">Add your first SMTP or API provider circuit to start sending.</div></div></td></tr>';
+    box.innerHTML = blankHtml('No providers yet', 'A provider is the account that delivers your mail. Add one and Unsent can start sending.');
     return;
   }
-  tb.innerHTML = provs.map((p, i) => {
-    const defBadge = p.is_default ? '<span class="default-pill">Default</span>' : '';
-    const ab = p.is_active
-      ? '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Active</span>'
-      : '<span class="status-tag" style="color:var(--text-muted)"><span class="tag-dot">○</span>Disabled</span>';
+  const now = routeOrder(provs).find(hasRoom);
+  const group = (policy, title, text) => {
+    const list = provGroup(provs, policy), moves = movable(provs, policy);
+    let n = 0;
+    return !list.length ? '' : '<section class="group"><h2>' + title + '</h2><p>' + text + '</p><ul class="list">' + list.map(p => {
+      const id = ' data-id="' + esc(p.id) + '" onclick="';
+      const item = (label, call, cls) => '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + id + call + '">' + label + '</button>';
+      const at = policy === 'direct_only' ? -1 : moves.indexOf(p);
+      const by = providerType(p.type);
+      const tags = (p === now ? '<small>In use now</small>' : '') + (p.is_default ? '<small>Default</small>' : '') + (p.is_active ? '' : '<small>Off</small>');
+      return '<li class="item prov' + (p === now ? ' now' : '') + '" data-prov="' + esc(p.id) + '"><span class="n">' + (policy === 'priority' && p.is_active ? ++n : '') + '</span>'
+        + '<div><h3><span class="wrap">' + esc(p.name) + '</span>' + tags + '</h3><p class="soft small wrap">' + escWrap(p.from_email || 'No sender address') + (by === p.name ? '' : ', by ' + esc(by)) + '</p></div>'
+        + '<div class="use"><span class="small soft">' + useText(p) + '</span>' + (p.daily_limit > 0 ? useBar(p) : '') + '</div>'
+        + '<details class="menu"><summary class="icon" aria-label="Options for ' + esc(p.name) + '">' + icon('more') + '</summary><div>'
+          + item('Send a test', 'openTestProv(this.dataset.id)') + item('Edit', 'openEditProv(this.dataset.id)')
+          + (at > 0 ? item('Move up', 'moveProv(this.dataset.id,-1)') : '')
+          + (at > -1 && at < moves.length - 1 ? item('Move down', 'moveProv(this.dataset.id,1)') : '')
+          + (!p.is_default && p.is_active && policy !== 'direct_only' ? item('Make default', 'setDefault(this.dataset.id)') : '')
+          + '<hr>' + item('Delete', 'deleteProv(this.dataset.id)', 'risky')
+        + '</div></details></li>';
+    }).join('') + '</ul></section>';
+  };
+  box.innerHTML = group('priority', 'In this order', 'Tried first to last')
+    + group('last_resort', 'Backup', 'Only when everything above has failed')
+    + group('direct_only', 'Only when asked', 'Used when a request names it, never picked by itself');
+}
 
-    let policyBadge = '';
-    if (p.routing_policy === 'direct_only') {
-      policyBadge = '<span class="status-tag" style="background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.25);" title="Excluded from automatic waterfall. Can only be dispatched when explicitly targeted."><span class="tag-dot" style="background:#ef4444;">●</span>Target Only (Excluded)</span>';
-    } else if (p.routing_policy === 'last_resort') {
-      policyBadge = '<span class="status-tag" style="background:rgba(245,158,11,0.1);color:#f59e0b;border:1px solid rgba(245,158,11,0.25);" title="Excluded from normal waterfall. Attempted only if all normal providers fail."><span class="tag-dot" style="background:#f59e0b;">●</span>Last Resort (Prio ' + esc(p.priority) + ')</span>';
-    } else {
-      policyBadge = '<span class="status-tag" style="background:rgba(59,130,246,0.1);color:#3b82f6;border:1px solid rgba(59,130,246,0.25);" title="Included in automatic priority waterfall."><span class="tag-dot" style="background:#3b82f6;">●</span>Priority ' + esc(p.priority) + '</span>';
+/** The numbers to save so that two neighbours change places. Equal numbers cannot be swapped, so then the later ones go up. */
+function swapNumbers(list, i, j) {
+  const order = list.slice();
+  [order[i], order[j]] = [order[j], order[i]];
+  const numbers = list.map(p => p.priority);
+  for (let k = 1; k < order.length; k++) {
+    const tie = order[k - 1].id < order[k].id ? 0 : 1;
+    numbers[k] = Math.max(numbers[k], numbers[k - 1] + tie);
+  }
+  return order.map((p, k) => ({ id: p.id, priority: numbers[k] })).filter((s, k) => s.priority !== order[k].priority);
+}
+
+async function moveProv(id, step) {
+  const p = provsCache.find(x => x.id === id);
+  if (!p || provMoving) return;
+  const list = movable(provsCache, p.routing_policy || 'priority');
+  const from = list.indexOf(p);
+  if (!list[from + step]) return;
+  provMoving = true;
+  let saved = 0, failed = '', unclear = false;
+  try {
+    for (const change of swapNumbers(list, from, from + step)) {
+      const r = await api('/api/providers?id=' + encodeURIComponent(change.id), { method: 'PUT', body: change });
+      if (r.error) { failed = failureText(r, 'change'); unclear = Boolean(r._unconfirmed); break; }
+      saved++;
     }
+  } catch (e) {
+    failed = UNCONFIRMED_TEXT.change;
+    unclear = true;
+  }
+  if (!failed) toast('Order changed');
+  else toast((saved ? 'The order is only partly changed. ' : unclear ? 'The order may not have changed. ' : 'The order was not changed. ') + failed, false);
+  // Also after a failure: the list must show the order that is really stored.
+  try { await providersChanged(); } finally { provMoving = false; }
+  focusProv(id);
+}
 
-    const setDefBtn = (!p.is_default && p.routing_policy !== 'direct_only') ? '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="setDefault(\\'' + esc(p.id) + '\\')">Set Default</button>' : '';
-    return '<tr role="row">'
-      + '<td role="cell" class="row-no" data-label="#" style="color:var(--text-muted);font-weight:500"><div>' + (i + 1) + '</div></td>'
-      + '<td role="cell" class="may-wrap" data-label="Provider ID &amp; Name"><div><b>' + esc(p.name) + '</b> ' + defBadge + '<br><span class="mono" style="font-size:11.5px;color:var(--text-muted)">' + esc(p.id) + '</span></div></td>'
-      + '<td role="cell" data-label="Type"><div>' + tbadge(p.type) + '</div></td>'
-      + '<td role="cell" data-label="Routing Policy"><div>' + policyBadge + '</div></td>'
-      + '<td role="cell" data-label="From Address" class="mono may-wrap" style="font-size:13px"><div>' + esc(p.from_email || '—') + '</div></td>'
-      + '<td role="cell" data-label="Daily Quota"><div>' + qbar(p.daily_sent_count || 0, p.daily_limit || 0) + '</div></td>'
-      + '<td role="cell" data-label="Status"><div>' + ab + '</div></td>'
-      + '<td role="cell" class="c-actions"><div class="row-actions">'
-        + setDefBtn
-        + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openTestProv(\\'' + esc(p.id) + '\\')">Test</button>'
-        + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openEditProv(\\'' + esc(p.id) + '\\')">Edit</button>'
-        + '<button class="btn-subtle btn-subtle-danger" style="height:28px;font-size:12px;" onclick="deleteProv(\\'' + esc(p.id) + '\\')">Delete</button>'
-      + '</div></td>'
-    + '</tr>';
-  }).join('');
+/** The list is drawn again after a change, so the keyboard goes back to the row it was on. */
+function focusProv(id) {
+  const row = Array.from(document.querySelectorAll('#prov-body [data-prov]')).find(li => li.dataset.prov === id);
+  if (row && document.activeElement === document.body) row.querySelector('summary').focus();
 }
 
 function fillTestSelect(provs) {
@@ -4282,88 +4171,79 @@ function fillTestSelect(provs) {
   syncCustomSelect('te-prov');
 }
 
-function onRoutingPolicyChange() {
-  const sel = document.getElementById('pf-routing-policy');
-  const hint = document.getElementById('pf-routing-hint');
-  if (!sel || !hint) return;
-  const val = sel.value;
-  if (val === 'direct_only') {
-    hint.innerHTML = '<span style="color:#ef4444;font-weight:600">Excluded from Priority List:</span> Used ONLY when explicitly targeted in request (<code class="mono">provider_id</code> or <code class="mono">X-Provider-Id</code>). If all normal providers fail, Unsent uses env SMTP credentials, <span style="font-weight:600;color:#ef4444">never</span> this provider.';
-  } else if (val === 'last_resort') {
-    hint.innerHTML = '<span style="color:#f59e0b;font-weight:600">Last Resort Backup:</span> Excluded from normal priority waterfall, but attempted as a last resort if all normal providers fail, before falling back to env SMTP credentials.';
-  } else {
-    hint.innerHTML = '<span style="color:#3b82f6;font-weight:600">Standard Priority:</span> Included in the automatic priority failover waterfall sorted by priority (1 = highest).';
-  }
-}
 
 function onTypeChange() {
   const t = document.getElementById('pf-type').value;
-  const isSmtp = t === 'smtp';
-  document.getElementById('cfg-smtp').style.display = isSmtp ? '' : 'none';
-  document.getElementById('cfg-api').style.display = (!isSmtp && t) ? '' : 'none';
-  const label = document.getElementById('pf-apikey-label');
-  if (label) {
-    label.textContent = t === 'postmark' ? 'Server Token *' : 'API Key *';
-  }
+  document.getElementById('cfg-smtp').style.display = t === 'smtp' ? '' : 'none';
+  document.getElementById('cfg-api').style.display = t && t !== 'smtp' ? '' : 'none';
+  document.getElementById('pf-apikey-label').textContent = (t === 'postmark' ? 'Server token' : 'API key') + ' from ' + providerType(t);
   syncProviderEventFields(t);
+  if (!document.getElementById('prov-editing-id').value) suggestProvName(t);
 }
 
-function openAddProv() {
-  document.getElementById('prov-modal-title').textContent = 'Add Provider';
-  document.getElementById('prov-editing-id').value = '';
-  document.getElementById('prov-form').reset();
-  document.getElementById('pf-id').disabled = false;
-  document.getElementById('pf-routing-policy').value = 'priority';
-  resetProviderEventFields(null, null);
-  onRoutingPolicyChange();
+/** Name and ID are optional: without them the provider is called after its service, "Resend 2" for the second one. */
+function suggestProvName(type) {
+  let name = '', id = '';
+  for (let n = 1; type && (!id || provsCache.some(p => p.id === id || p.name === name)); n++) {
+    name = providerType(type) + (n > 1 ? ' ' + n : '');
+    id = type + (n > 1 ? '_' + n : '');
+  }
+  document.getElementById('pf-name').placeholder = name;
+  document.getElementById('pf-id').placeholder = id;
+}
+
+function setPolicy(policy) {
+  document.getElementById('pf-routing-policy').value = policy;
+  document.querySelectorAll('[name="pf-policy"]').forEach(r => { r.checked = r.value === policy; });
+}
+
+function showProvForm(p) {
+  const el = id => document.getElementById(id);
+  const saved = p ? 'Saved. Type to replace it' : '';
+  el('prov-form').reset();
+  document.querySelectorAll('#prov-form details').forEach(x => { x.open = false; });
+  el('prov-modal-title').textContent = p ? 'Edit ' + p.name : 'Add a provider';
+  el('pf-save-btn').textContent = p ? 'Save' : 'Add provider';
+  el('prov-editing-id').value = p ? p.id : '';
+  el('pf-id').value = p ? p.id : '';
+  el('pf-id').readOnly = Boolean(p);
+  el('pf-name').value = p ? p.name || '' : '';
+  el('pf-name').required = Boolean(p);
+  el('pf-type').value = p ? p.type || 'smtp' : '';
+  el('pf-from').value = p ? p.from_email || '' : '';
+  el('pf-fromname').value = p ? p.from_name || '' : '';
+  el('pf-limit').value = p && p.daily_limit ? p.daily_limit : '';
+  // A new provider takes the last place, so it does not carry mail before anyone has tried it.
+  el('pf-prio').value = p ? p.priority : Math.max(0, ...provsCache.map(x => x.priority || 0)) + 1;
+  setPolicy(p ? p.routing_policy || 'priority' : 'priority');
+  const creds = p && p.type === 'smtp' ? p.credentials || {} : {};
+  el('pf-smtp-host').value = creds.host || (p && p.smtp_host) || '';
+  el('pf-smtp-port').value = creds.port || (p && p.smtp_port) || 587;
+  el('pf-smtp-user').value = creds.username || (p && p.smtp_user) || '';
+  el('pf-smtp-starttls').checked = creds.starttls !== false;
+  el('pf-smtp-pass').placeholder = saved;
+  el('pf-apikey').placeholder = saved;
+  resetProviderEventFields(p ? p.credentials : null, p ? p.id : null);
   onTypeChange();
   initCustomSelect('pf-type');
-  initCustomSelect('pf-routing-policy');
   syncCustomSelect('pf-type');
-  syncCustomSelect('pf-routing-policy');
-  document.getElementById('prov-modal').classList.add('show');
+  openModal('prov-modal');
 }
+
+// A field the browser refuses must be in sight, also when it sits in a closed fold.
+document.addEventListener('invalid', ev => {
+  const fold = ev.target.closest('details');
+  if (fold) fold.open = true;
+}, true);
+
+function openAddProv() { showProvForm(null); }
 
 function openEditProv(id) {
   const p = provsCache.find(x => x.id === id);
-  if (!p) return;
-  document.getElementById('prov-modal-title').textContent = 'Edit Provider: ' + p.name;
-  document.getElementById('prov-editing-id').value = p.id;
-  document.getElementById('pf-id').value = p.id;
-  document.getElementById('pf-id').disabled = true;
-  document.getElementById('pf-name').value = p.name || '';
-  document.getElementById('pf-type').value = p.type || 'smtp';
-  document.getElementById('pf-from').value = p.from_email || '';
-  document.getElementById('pf-fromname').value = p.from_name || '';
-  document.getElementById('pf-routing-policy').value = p.routing_policy || 'priority';
-  document.getElementById('pf-prio').value = p.priority || 1;
-  document.getElementById('pf-limit').value = p.daily_limit || 0;
-  resetProviderEventFields(p.credentials, p.id);
-  onRoutingPolicyChange();
-  onTypeChange();
-  initCustomSelect('pf-type');
-  initCustomSelect('pf-routing-policy');
-  syncCustomSelect('pf-type');
-  syncCustomSelect('pf-routing-policy');
-  if (p.type === 'smtp') {
-    const creds = p.credentials || {};
-    document.getElementById('pf-smtp-host').value = creds.host || p.smtp_host || '';
-    document.getElementById('pf-smtp-port').value = creds.port || p.smtp_port || 587;
-    document.getElementById('pf-smtp-user').value = creds.username || p.smtp_user || '';
-    document.getElementById('pf-smtp-pass').value = '';
-    document.getElementById('pf-smtp-pass').placeholder = '•••••••• (leave blank to keep)';
-    document.getElementById('pf-smtp-starttls').checked = creds.starttls !== false;
-  } else {
-    document.getElementById('pf-apikey').value = '';
-    document.getElementById('pf-apikey').placeholder = '•••••••• (leave blank to keep)';
-  }
-  document.getElementById('prov-modal').classList.add('show');
+  if (p) showProvForm(p);
 }
 
-function closeProvModal() {
-  closeAllCustomSelects();
-  document.getElementById('prov-modal').classList.remove('show');
-}
+function closeProvModal() { closeModal('prov-modal'); }
 
 async function saveProv(ev) {
   ev.preventDefault();
@@ -4375,9 +4255,9 @@ async function saveProv(ev) {
   const type = document.getElementById('pf-type').value;
 
   if (!type) {
-    toast('Please select a provider type', false);
+    toast('Choose who delivers the mail first', false);
     btn.disabled = false;
-    btn.textContent = 'Save Provider';
+    btn.textContent = 'Add provider';
     return;
   }
 
@@ -4403,19 +4283,19 @@ async function saveProv(ev) {
   if (type !== 'smtp') collectProviderEventFields(type, creds);
 
   const payload = {
-    name: document.getElementById('pf-name').value.trim(),
+    name: document.getElementById('pf-name').value.trim() || (isEdit ? '' : document.getElementById('pf-name').placeholder),
     type,
     from_email: document.getElementById('pf-from').value.trim(),
     from_name: document.getElementById('pf-fromname').value.trim() || undefined,
     routing_policy: document.getElementById('pf-routing-policy').value || 'priority',
-    priority: parseInt(document.getElementById('pf-prio').value, 10) || 1,
+    priority: Number(document.getElementById('pf-prio').value),
     daily_limit: parseInt(document.getElementById('pf-limit').value, 10) || 0,
     credentials: creds,
   };
   // Sent only when changed, so saving an old form does not bring back a link removed meanwhile.
   const evFrom = document.getElementById('pf-ev-from');
   if (type === 'resend' && evFrom.value !== evFrom.dataset.initial) payload.events_from_provider_id = evFrom.value || null;
-  if (!isEdit) payload.id = document.getElementById('pf-id').value.trim();
+  if (!isEdit) payload.id = document.getElementById('pf-id').value.trim() || document.getElementById('pf-id').placeholder;
 
   try {
     const method = isEdit ? 'PUT' : 'POST';
@@ -4427,12 +4307,12 @@ async function saveProv(ev) {
     } else {
       toast(isEdit ? 'Provider updated' : 'Provider added');
       closeProvModal();
-      fetchProviders();
+      providersChanged();
     }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
   } finally {
-    btn.textContent = 'Save Provider';
+    btn.textContent = isEdit ? 'Save' : 'Add provider';
     btn.disabled = false;
   }
 }
@@ -4441,7 +4321,7 @@ async function setDefault(id) {
   try {
     const r = await api('/api/providers/set-default', { method: 'POST', body: { id } });
     if (r.error) toast(failureText(r, 'change'), false);
-    else { toast('Default provider updated'); fetchProviders(); }
+    else { toast('Default provider updated'); providersChanged(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
   }
@@ -4449,45 +4329,50 @@ async function setDefault(id) {
 
 async function deleteProv(id) {
   const p = provsCache.find(x => x.id === id);
-  const inboundNote = RECEIVED_MAIL && p && p.type === 'resend' ? ' Its addresses under Received Mail are removed too.' : '';
-  if (!confirm('Are you sure you want to delete provider "' + id + '"?' + inboundNote)) return;
+  const inboundNote = RECEIVED_MAIL && p && p.type === 'resend' ? ' Its addresses for received mail are removed too.' : '';
+  const sure = await showConfirmModal({
+    title: 'Delete ' + (p ? p.name : id) + '?',
+    message: 'Unsent stops using it and forgets its sign-in details. Emails already sent stay in your list.' + inboundNote,
+    confirmLabel: 'Delete',
+  });
+  if (!sure) return;
   try {
     const r = await api('/api/providers?id=' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast(failureText(r, 'change'), false);
-    else { toast('Provider deleted'); fetchProviders(); }
+    else { toast('Provider deleted'); providersChanged(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
   }
 }
 
 function openTestProv(id) {
+  const name = (provsCache.find(p => p.id === id) || { name: id }).name;
   document.getElementById('tp-prov-id').value = id;
-  document.getElementById('tp-modal').classList.add('show');
+  document.getElementById('tp-title').textContent = 'Test ' + name;
+  document.getElementById('tp-note').textContent = 'Goes out right away, only through ' + name;
+  openModal('tp-modal');
 }
 
-function closeTestModal() {
-  document.getElementById('tp-modal').classList.remove('show');
-}
 
 async function doTestProv(ev) {
   ev.preventDefault();
   const id = document.getElementById('tp-prov-id').value;
   const to = document.getElementById('tp-to').value.trim();
   const btn = document.getElementById('tp-btn');
-  btn.textContent = 'Testing…';
+  btn.textContent = 'Sending…';
   btn.disabled = true;
   try {
     const r = await api('/api/providers/test', { method: 'POST', body: { id, to } });
     if (r.error) toast(failureText(r, 'provider_test', 'Test failed: '), false);
     else {
       toast('Test email sent successfully');
-      closeTestModal();
-      fetchProviders();
+      closeModal('tp-modal');
+      providersChanged();
     }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.provider_test, false);
   } finally {
-    btn.textContent = 'Send Test Email';
+    btn.textContent = 'Send test';
     btn.disabled = false;
   }
 }
@@ -7717,31 +7602,29 @@ const PROVIDER_EVENT_FIELDS = {
 };
 const ALL_EVENT_FIELDS = ['webhook_secret', 'webhook_public_key', 'webhook_signing_key', 'webhook_username', 'webhook_password'];
 const PROVIDER_EVENT_HINTS = {
-  resend: 'In Resend, open Webhooks, add the inbound URL below for email.bounced, email.complained and email.delivered, and paste the signing secret here.',
-  sendgrid: 'In SendGrid, open Mail Settings → Event Webhook, set the inbound URL below, turn on the Signed Event Webhook and paste its verification key here.',
-  mailgun: 'In Mailgun, open Sending → Webhooks, add the inbound URL below for bounces, complaints and deliveries, and paste the HTTP webhook signing key here.',
-  postmark: 'In Postmark, add a webhook with the inbound URL below and Basic auth credentials, then enter the same username and password here.'
+  resend: 'In Resend, open Webhooks, add the address below for email.bounced, email.complained and email.delivered, and paste the signing secret here.',
+  sendgrid: 'In SendGrid, open Mail Settings → Event Webhook, set the address below, turn on the Signed Event Webhook and paste its verification key here.',
+  mailgun: 'In Mailgun, open Sending → Webhooks, add the address below for bounces, complaints and deliveries, and paste the HTTP webhook signing key here.',
+  postmark: 'In Postmark, add a webhook with the address below and Basic auth credentials, then enter the same username and password here.'
 };
 
 function resetProviderEventFields(creds, providerId) {
   const c = creds || {};
   ALL_EVENT_FIELDS.forEach(function(f) {
     const inp = document.getElementById('pf-ev-' + f);
-    const pill = document.getElementById('pf-ev-set-' + f);
     const isSet = c[f] !== undefined && c[f] !== null && c[f] !== '';
     if (inp) {
       if (!inp.dataset.ph) inp.dataset.ph = inp.placeholder;
       const plainUser = f === 'webhook_username' && isSet && String(c[f]).indexOf('•') === -1;
       inp.value = plainUser ? String(c[f]) : '';
-      inp.placeholder = isSet && !plainUser ? '•••••••• (leave blank to keep)' : inp.dataset.ph;
+      inp.placeholder = isSet && !plainUser ? 'Saved. Type to replace it' : inp.dataset.ph;
     }
-    if (pill) pill.textContent = isSet ? '● Set' : '';
   });
   const linked = (provsCache.find(p => p.id === providerId && p.type === 'resend') || {}).events_from_provider_id;
   const from = document.getElementById('pf-ev-from');
-  from.innerHTML = '<option value="">No other provider (own webhook only)</option>'
+  from.innerHTML = '<option value="">No other provider</option>'
     + provsCache.filter(p => p.type === 'resend' && p.id !== providerId).map(p =>
-        '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')' + (p.is_active ? '' : ' [Disabled]') + '</option>'
+        '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + esc(p.id) + ')' + (p.is_active ? '' : ', off') + '</option>'
       ).join('');
   from.value = linked || '';
   from.dataset.initial = from.value;
@@ -7777,7 +7660,7 @@ function collectProviderEventFields(type, creds) {
   return creds;
 }
 
-['pf-type', 'pf-routing-policy', 'te-prov', 'lf-prio'].forEach(id => {
+['pf-type', 'te-prov', 'lf-prio'].forEach(id => {
   initCustomSelect(id);
 });
 

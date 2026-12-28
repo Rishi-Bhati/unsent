@@ -565,12 +565,12 @@ describe('dashboard: failed and waiting emails', () => {
 
     const provToasts = [];
     await pickWithHelpers(['deleteProv', 'errText'], {
-      provsCache: [{ id: 'p1', type: 'resend' }],
+      provsCache: [{ id: 'p1', name: 'One', type: 'resend' }],
       RECEIVED_MAIL: false,
-      confirm: () => true,
+      showConfirmModal: async () => true,
       api: html502,
       toast: (t, ok) => provToasts.push([t, ok !== false]),
-      fetchProviders: () => {},
+      providersChanged: () => {},
     }).deleteProv('p1');
     assert.equal(provToasts[0][1], false);
     assert.doesNotMatch(provToasts[0][0], /deleted/i);
@@ -819,7 +819,7 @@ describe('dashboard: failed and waiting emails', () => {
       collectProviderEventFields: () => {},
       api: html502,
       closeProvModal: () => { closed = true; },
-      fetchProviders: () => {},
+      providersChanged: () => {},
       toast: (t, ok) => saveToasts.push([t, ok !== false]),
     }).saveProv({ preventDefault: () => {} });
     assert.equal(closed, false);
@@ -830,7 +830,7 @@ describe('dashboard: failed and waiting emails', () => {
     const defToasts = [];
     await pickWithHelpers(['setDefault', 'errText'], {
       api: html502,
-      fetchProviders: () => {},
+      providersChanged: () => {},
       toast: (t, ok) => defToasts.push([t, ok !== false]),
     }).setDefault('p1');
     assert.equal(defToasts[0][1], false);
@@ -843,6 +843,7 @@ describe('dashboard: failed and waiting emails', () => {
     const fp = pickWithHelpers(['fetchProviders', 'providersLoadFailed', 'errText'], {
       provsCache: [],
       provsLoaded: false,
+      provsFetchSeq: 0,
       activeDocsSubTab: 'other',
       api: makeApi(() => reply()).api,
       renderProvs: (list) => { provBody.innerHTML = list.map((p) => p.name).join(','); },
@@ -1498,9 +1499,9 @@ describe('dashboard: failed and waiting emails', () => {
       renderLogs: (list) => { assert.ok(list.length, 'a failed load must not render an empty list'); },
     });
     for (const [name, api] of Object.entries(failures)) {
-      const prov = await run(['fetchProviders', 'providersLoadFailed'], { provsLoaded: false, provsCache: [] }, api);
-      assert.match(prov.els['prov-body'].innerHTML, /colspan="8".*<escaped>Could not load the providers: \S/, name);
-      assert.equal(prov.toasts[0][1], false, name);
+      const prov = await run(['fetchProviders', 'providersLoadFailed'], { provsLoaded: false, provsFetchSeq: 0, provsCache: [] }, api);
+      assert.match(prov.els['prov-body'].innerHTML, /Your providers didn't load.*The error: \S.*Try again/, name);
+      assert.deepEqual(prov.toasts, [], name);
 
       const logs = await run(['fetchLogs', 'logsLoadFailed'], logsWorld(), api);
       assert.match(logs.els['logs-body'].innerHTML, /Your emails didn't load.*The error: \S/, name);
@@ -1536,6 +1537,7 @@ describe('dashboard: failed and waiting emails', () => {
     // Before the first answer nothing claims a number or an empty list.
     assert.match(html, /<h1 id="dash-title">Checking your mail<\/h1>/);
     assert.match(html, /<div id="dash-emails"><div role="status"><span class="sr">Loading</);
+    assert.match(html, /<div id="prov-body"><div role="status"><span class="sr">Loading</);
     assert.match(html, /id="dash-metrics" hidden>/);
     for (const id of ['staged', 'transit', 'sent', 'failed']) assert.match(html, new RegExp(`id="count-${id}">—<`));
     assert.match(html, /id="pag-info">Loading…</);
@@ -1556,11 +1558,11 @@ describe('dashboard: failed and waiting emails', () => {
       assert.deepEqual(labels, names, where);
     };
     const world = {
-      esc: attr, escWrap: attr, tbadge: attr, qbar: () => '', activeTag: () => '', fmtTimeCell: () => '', addrChipsCell: () => '',
+      esc: attr, escWrap: attr, activeTag: () => '', fmtTimeCell: () => '', addrChipsCell: () => '',
       whEventsCell: () => '', whScopeLabel: () => '', whLastCell: () => '', serverApiKey: '', webhooksCache: [],
     };
 
-    for (const id of ['prov-body', 'keys-body', 'wh-body']) {
+    for (const id of ['keys-body', 'wh-body']) {
       const table = pageTable(id);
       assert.match(table, /^<table class="[^"]*stack-table[^"]*" role="table">/, id);
       assert.match(table, /<thead role="rowgroup">\s*<tr role="row">/, id);
@@ -1570,9 +1572,6 @@ describe('dashboard: failed and waiting emails', () => {
 
     const body = { innerHTML: '' };
     const document = { getElementById: (id) => (id.endsWith('-body') ? body : null) };
-    pick(['renderProvs'], { ...world, document }).renderProvs([{ id: 'p1', name: 'One', type: 'smtp', priority: 1 }]);
-    checkRow(body.innerHTML, heads(pageTable('prov-body')).slice(0, -1), 'providers');
-
     pick(['renderApiKeys'], { ...world, document, apiKeysCache: [{ id: 'k1', label: 'App', key_prefix: 'uk_1' }] }).renderApiKeys(true);
     const keyRows = body.innerHTML.split(/(?=<tr )/);
     assert.equal(keyRows.length, 2);
@@ -1585,6 +1584,101 @@ describe('dashboard: failed and waiting emails', () => {
     const doc = docTable(['Field', 'Type', '', 'Notes'], [['to', 'string', 'required', 'One address']]);
     assert.deepEqual(heads(doc), ['Field', 'Type', '', 'Notes']);
     checkRow(doc.slice(doc.indexOf('<tr', doc.indexOf('<tbody')), doc.indexOf('</tbody>')), ['Field', 'Type', 'Notes'], 'docs');
+  });
+
+  const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const PROVIDER_LIST = ['renderProvs', 'provGroup', 'movable', 'providerType', 'routeOrder', 'hasRoom', 'usedToday', 'useText', 'useBar', 'num', 'blankHtml'];
+
+  test('the provider list groups by rule, names each provider and offers only what works', () => {
+    const body = { innerHTML: '' };
+    const { renderProvs } = pick(PROVIDER_LIST, {
+      esc: attr, escWrap: attr, icon: () => '', document: { getElementById: () => body },
+    });
+    const full = { daily_limit: 5, daily_sent_count: 5, last_reset_date: new Date().toISOString().slice(0, 10) };
+    renderProvs([
+      provider({ id: 'only', name: 'News', type: 'sendgrid', routing_policy: 'direct_only' }),
+      provider({ id: 'b', name: 'Second <b>', type: 'postmark', from_email: 'b"@example.com', priority: 20 }),
+      provider({ id: 'a', name: 'First', type: 'resend', priority: 50, is_default: true, ...full }),
+      provider({ id: 'c', name: 'Third', type: 'smtp', priority: 30 }),
+      provider({ id: 'off', name: 'Old', type: 'mailgun', priority: 40, is_active: false }),
+    ]);
+    const list = body.innerHTML;
+    assert.deepEqual([...list.matchAll(/<h2>([^<]*)</g)].map((m) => m[1]), ['In this order', 'Only when asked'], 'no empty group');
+    const rows = Object.fromEntries(list.split('<li ').slice(1).map((r) => [/data-prov="([^"]*)"/.exec(r)[1], r]));
+    assert.deepEqual(Object.keys(rows), ['a', 'b', 'c', 'off', 'only']);
+    const has = (id, words) => assert.deepEqual(
+      [...rows[id].matchAll(/<button [^>]*>([^<]*)</g)].map((m) => m[1]), words, id);
+    has('a', ['Send a test', 'Edit', 'Delete']);
+    has('b', ['Send a test', 'Edit', 'Move down', 'Make default', 'Delete']);
+    has('c', ['Send a test', 'Edit', 'Move up', 'Move down', 'Make default', 'Delete']);
+    has('off', ['Send a test', 'Edit', 'Move up', 'Delete']);
+    has('only', ['Send a test', 'Edit', 'Delete']);
+    assert.match(rows.a, /<small>Default<\/small>/);
+    assert.match(rows.a, /5 of 5/);
+    assert.doesNotMatch(rows.a, /In use now/, 'a full provider is passed over');
+    assert.match(rows.b, /In use now/);
+    assert.match(rows.b, /Second &lt;b>.*b&quot;@example.com, by Postmark/);
+    assert.match(rows.off, /<small>Off<\/small>/);
+    assert.deepEqual(['a', 'b', 'c', 'off', 'only'].map((id) => /class="n">([^<]*)</.exec(rows[id])[1]), ['1', '2', '3', '', '']);
+
+    renderProvs([]);
+    assert.match(body.innerHTML, /No providers yet/);
+  });
+
+  test('moving a provider changes places also when the numbers are equal', () => {
+    const { swapNumbers } = pick(['swapNumbers']);
+    const order = (list) => list.slice().sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : 1)).map((p) => p.id).join('');
+    const after = (list, i, j) => {
+      const saves = swapNumbers(list, i, j);
+      return [saves, order(list.map((p) => ({ ...p, ...saves.find((s) => s.id === p.id) })))];
+    };
+    const list = (...numbers) => numbers.map((priority, i) => ({ id: 'abcd'[i], priority }));
+    assert.deepEqual(after(list(10, 20, 30), 1, 2), [[{ id: 'c', priority: 20 }, { id: 'b', priority: 30 }], 'acb'], 'two saves, numbers swapped');
+    assert.equal(after(list(1, 1), 0, 1)[1], 'ba');
+    assert.equal(after(list(1, 1, 1, 1), 2, 1)[1], 'acbd');
+    assert.equal(after(list(1, 1, 2, 2), 1, 0)[1], 'bacd');
+    assert.equal(after(list(0, 0, 0), 1, 2)[1], 'acb');
+    // The server puts "-" before "_", a dictionary does not.
+    const signs = [{ id: 'a-1', priority: 5 }, { id: 'a_1', priority: 5 }];
+    assert.equal(after(signs, 0, 1)[1], 'a_1a-1');
+  });
+
+  test('a move whose second save fails says so and loads the real order', async () => {
+    const run = async (id, step, answers, provs = [provider({ id: 'a' }), provider({ id: 'b', priority: 20 })]) => {
+      const calls = [], toasts = [];
+      let loads = 0;
+      const net = makeApi(async (path, opts) => { calls.push([opts.method, path, JSON.parse(opts.body)]); return answers.shift()(); });
+      await pickWithHelpers(['moveProv', 'movable', 'provGroup', 'swapNumbers', 'errText'], {
+        provsCache: provs, provMoving: false, api: net.api, focusProv: () => {},
+        toast: (text, ok) => toasts.push([text, ok !== false]), providersChanged: async () => { loads++; },
+      }).moveProv(id, step);
+      return { calls, toasts, loads };
+    };
+    const ok = () => response(200, { success: true });
+    const good = await run('b', -1, [ok, ok]);
+    assert.deepEqual(good.calls, [
+      ['PUT', '/api/providers?id=b', { id: 'b', priority: 10 }],
+      ['PUT', '/api/providers?id=a', { id: 'a', priority: 20 }],
+    ]);
+    assert.deepEqual([good.toasts, good.loads], [[['Order changed', true]], 1]);
+
+    const half = await run('b', -1, [ok, () => response(500, { error: 'boom' })]);
+    assert.equal(half.toasts.length, 1);
+    assert.match(half.toasts[0][0], /only partly changed.*boom/);
+    assert.deepEqual([half.toasts[0][1], half.loads], [false, 1]);
+
+    const lost = await run('b', -1, [ok, () => response(502, '<html>502</html>', 'text/html')]);
+    assert.match(lost.toasts[0][0], /only partly changed.*not confirmed/i);
+    assert.equal(lost.loads, 1);
+
+    const none = await run('b', -1, [() => response(400, { error: 'refused' })]);
+    assert.match(none.toasts[0][0], /was not changed.*refused/);
+    assert.deepEqual([none.calls.length, none.loads], [1, 1], 'the second save is not tried');
+
+    const first = await run('a', -1, []);
+    assert.deepEqual([first.calls, first.toasts], [[], []], 'the first one has nowhere to go');
+    const fixed = await run('b', -1, [], [provider({ id: 'a', is_default: true }), provider({ id: 'b', priority: 20 })]);
+    assert.deepEqual(fixed.calls, [], 'nothing passes the default provider');
   });
 
   test('an opened mail shows its whole subject and addresses, escaped', () => {
