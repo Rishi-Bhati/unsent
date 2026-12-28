@@ -1409,7 +1409,7 @@ export function renderDashboard(receivedMail: boolean): string {
       display: flex;
       gap: 6px;
       margin-bottom: 14px;
-      overflow-x: auto;
+      flex-wrap: wrap;
       padding-bottom: 4px;
     }
 
@@ -2042,8 +2042,7 @@ export function renderDashboard(receivedMail: boolean): string {
       margin-top: 4px;
     }
     .meta-chip {
-      display: inline-flex;
-      align-items: center;
+      display: inline-block;
       max-width: min(220px, 100%);
       font-family: var(--font-mono);
       font-size: 11px;
@@ -2060,7 +2059,7 @@ export function renderDashboard(receivedMail: boolean): string {
     .meta-chip .mk { color: var(--text-muted); }
     button.meta-chip { cursor: pointer; }
     button.meta-chip:hover { border-color: var(--border-hover); }
-    .detail-row .meta-chip { background: var(--bg-surface); }
+    .detail-row .meta-chip { background: var(--bg-surface); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
     .meta-chip-more {
       font-size: 11px;
       color: var(--text-muted);
@@ -2270,6 +2269,12 @@ export function renderDashboard(receivedMail: boolean): string {
       font-weight: 500;
       overflow-wrap: anywhere;
       max-width: 340px;
+    }
+    /* Long names and addresses wrap before a table outgrows its card. */
+    .stack-table .may-wrap { overflow-wrap: anywhere; min-width: 130px; }
+    @media (min-width: 861px) and (max-width: 1160px) {
+      .stack-table:not(.mail-table) th, .stack-table:not(.mail-table) td { padding-left: 10px; padding-right: 10px; }
+      .stack-table:not(.mail-table) th { white-space: normal; }
     }
     .root-row td { background: var(--bg-subtle); }
     .root-row:hover td { background: var(--bg-subtle); }
@@ -2545,8 +2550,9 @@ export function renderDashboard(receivedMail: boolean): string {
       .stack-table td[data-label] > div { min-width: 0; overflow-wrap: anywhere; }
       .docs-table .stack-table tr { padding: 8px 14px; }
       .stack-table tr:not(.detail-row) { position: relative; }
-      .stack-table .row-no { position: absolute; top: 10px; right: 20px; display: block; }
-      .stack-table .row-no::before { content: '#'; }
+      .stack-table td.row-no { position: absolute; top: 10px; right: 20px; display: flex; gap: 0; }
+      .stack-table td.row-no + td { padding-right: 32px; }
+      .stack-table .root-row { background: var(--bg-subtle); }
       .mail-table .c-caret { position: absolute; top: 4px; right: 8px; padding: 0; }
       .mail-table .caret-btn { width: 44px; height: 44px; }
       .mail-table .c-to, .mail-table .c-subject { padding-right: 38px; }
@@ -4382,10 +4388,10 @@ function renderProvs(provs) {
     const setDefBtn = (!p.is_default && p.routing_policy !== 'direct_only') ? '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="setDefault(\\'' + esc(p.id) + '\\')">Set Default</button>' : '';
     return '<tr role="row">'
       + '<td role="cell" class="row-no" data-label="#" style="color:var(--text-muted);font-weight:500"><div>' + (i + 1) + '</div></td>'
-      + '<td role="cell" data-label="Provider ID &amp; Name"><div><b>' + esc(p.name) + '</b> ' + defBadge + '<br><span class="mono" style="font-size:11.5px;color:var(--text-muted)">' + esc(p.id) + '</span></div></td>'
+      + '<td role="cell" class="may-wrap" data-label="Provider ID &amp; Name"><div><b>' + esc(p.name) + '</b> ' + defBadge + '<br><span class="mono" style="font-size:11.5px;color:var(--text-muted)">' + esc(p.id) + '</span></div></td>'
       + '<td role="cell" data-label="Type"><div>' + tbadge(p.type) + '</div></td>'
       + '<td role="cell" data-label="Routing Policy"><div>' + policyBadge + '</div></td>'
-      + '<td role="cell" data-label="From Address" class="mono" style="font-size:13px"><div>' + esc(p.from_email || '—') + '</div></td>'
+      + '<td role="cell" data-label="From Address" class="mono may-wrap" style="font-size:13px"><div>' + esc(p.from_email || '—') + '</div></td>'
       + '<td role="cell" data-label="Daily Quota"><div>' + qbar(p.daily_sent_count || 0, p.daily_limit || 0) + '</div></td>'
       + '<td role="cell" data-label="Status"><div>' + ab + '</div></td>'
       + '<td role="cell"><div class="row-actions">'
