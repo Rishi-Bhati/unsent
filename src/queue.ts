@@ -123,6 +123,8 @@ interface Route {
 }
 
 const ENV_SMTP = '__env__';
+/** Value stored in emails.provider_used when the server's SMTP_* settings deliver a mail. */
+export const ENV_SMTP_PROVIDER_USED = 'Default Env SMTP';
 const MAX_PER_BATCH = 25;
 /** One of this many picks takes a repeat before the mails that were never tried. */
 const REPEATS_EVERY = 5;
@@ -731,7 +733,7 @@ async function markSent(
     WHERE ${mail.sql}
   `).bind(
     email.id,
-    provider ? `${provider.name} (${provider.type})` : 'Default Env SMTP',
+    provider ? `${provider.name} (${provider.type})` : ENV_SMTP_PROVIDER_USED,
     provider?.id ?? null,
     messageId,
     route.fromEmail,

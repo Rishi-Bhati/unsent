@@ -1,3 +1,5 @@
+import { ENV_SMTP_PROVIDER_USED } from './queue';
+
 /** Line icons (lucide outlines). dash, logs, prov, int and docs belong to the five views. */
 const ICONS = {
   dash: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -1571,7 +1573,7 @@ async function fetchDash(btn) {
 function homeAnswer(d, now) {
   const on = d.providers.filter(p => p.is_active);
   // The SMTP settings of the server itself are not in the list of providers.
-  const serverSmtp = d.latest.some(e => e.status === 'sent' && e.provider_used === 'Env SMTP');
+  const serverSmtp = d.latest.some(e => e.status === 'sent' && e.provider_used === ${JSON.stringify(ENV_SMTP_PROVIDER_USED)});
   if (!on.length && !serverSmtp) return { kind: 'first', waiting: d.status.queued, sent: d.status.sent };
 
   // Newest first, so a full page that reaches back more than a day still holds every failure of the day.

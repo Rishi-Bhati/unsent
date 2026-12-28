@@ -1957,7 +1957,8 @@ describe('dashboard: failed and waiting emails', () => {
     // The very first email failed: its error is more use than the first steps.
     assert.equal((await shown({ status: status({ sent: 0, failed: 1 }), failed: { emails: [failure('One', 'x')] } })).title, "1 email didn't go out");
     // Mail that goes out through the SMTP settings of the server itself.
-    assert.equal((await shown({ providers: { providers: [] }, latest: { emails: [mail({ provider_used: 'Env SMTP' })] } })).title, 'Your mail is going out');
+    assert.equal((await shown({ providers: { providers: [] }, latest: { emails: [mail({ provider_used: 'Default Env SMTP' })] } })).title, 'Your mail is going out');
+    assert.equal((await shown({ providers: { providers: [] }, latest: { emails: [mail({ provider_used: 'Env SMTP' })] } })).title, 'No provider is switched on');
     assert.equal((await shown({ failed: { emails: [failure('One', 'x', { delivery_uncertain: true })] } })).title, '1 email may not have arrived');
   });
 
