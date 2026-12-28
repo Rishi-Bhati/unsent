@@ -243,7 +243,7 @@ $('facts').innerHTML=[['Safe to repeat',"Repeat a request with the same idempote
 /* code */
 const L=[['JavaScript','npm install unsent-sdk',"import { Unsent } from 'unsent-sdk';\n\nconst unsent = new Unsent();\nawait unsent.send({\n  to: 'sam@example.com',\n  subject: 'Welcome',\n  html: '<p>Hello!</p>',\n});"],
 ['Python','pip install unsent-sdk','from unsent import Unsent\n\nunsent = Unsent()\nunsent.send(\n    to="sam@example.com",\n    subject="Welcome",\n    html="<p>Hello!</p>",\n)'],
-['Go','go get github.com/Rishi-Bhati/unsent/sdk-go@main','client, _ := unsent.NewFromEnv()\nclient.Send(ctx, unsent.SendParams{\n    To:      []string{"sam@example.com"},\n    Subject: "Welcome",\n    HTML:    "<p>Hello!</p>",\n})'],
+['Go','go get github.com/Rishi-Bhati/unsent/sdk-go@main','client, _ := unsent.NewFromEnv()\nclient.Send(context.Background(), unsent.SendParams{\n    To:      []string{"sam@example.com"},\n    Subject: "Welcome",\n    HTML:    "<p>Hello!</p>",\n})'],
 ['Ruby','From GitHub, in your Gemfile',"client = Unsent::Client.new\nclient.send_email(\n  to: 'sam@example.com',\n  subject: 'Welcome',\n  html: '<p>Hello!</p>'\n)"],
 ['Rust','cargo add unsent-sdk --git https://github.com/Rishi-Bhati/unsent','let client = unsent::Unsent::from_env()?;\nclient.emails().send(\n    unsent::SendEmail::builder()\n        .to("sam@example.com")\n        .subject("Welcome")\n        .html("<p>Hello!</p>"),\n).await?;']];
 $('tabs').innerHTML=L.map((l,i)=>`<button type="button" role="tab" id="tab-${i}" aria-controls="panel">${l[0]}</button>`).join('');
