@@ -211,6 +211,8 @@ section+section{margin-top:56px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:8px;background:var(--raised);font:400 13px var(--mono);overflow-wrap:anywhere}
 .chip svg{width:14px;height:14px}
+.chip>button{display:grid;place-items:center;width:32px;height:44px;margin:-6px -10px -6px -4px}
+.item .hook{display:block;font-size:15px;font-weight:500}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;color:var(--ink-2)}
 
 /* ---------- fields ---------- */
@@ -2526,110 +2528,26 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
     </div>
 
     <!-- ── VIEW: KEYS & WEBHOOKS ────────────────────────────────── -->
-    <div id="v-int" class="old view">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">API Keys</h2>
-            <p class="card-sub">One key per app or instance. A key can be limited to some sender addresses and only sees the emails it sent.</p>
-          </div>
-          <div class="card-header-actions">
-            <button class="btn-subtle" onclick="fetchApiKeys(this)">Refresh</button>
-            <button class="btn-subtle btn-primary-sm" id="btn-new-key" onclick="openKeyModal()">+ New Key</button>
-          </div>
-        </div>
-        <div class="table-container">
-          <table class="int-table stack-table" role="table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader">Label</th>
-                <th role="columnheader">Key</th>
-                <th role="columnheader">Allowed Senders</th>
-                <th role="columnheader">Status</th>
-                <th role="columnheader">Created</th>
-                <th role="columnheader">Last Used</th>
-                <th role="columnheader">Actions</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" id="keys-body">
-              <tr role="row"><td role="cell" colspan="7"><div class="empty-state load-note">Loading…</div></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Status Webhooks</h2>
-            <p class="card-sub">Unsent POSTs signed events to these URLs when an email is sent, fails, bounces, gets a complaint or is delivered.</p>
-          </div>
-          <div class="card-header-actions">
-            <button class="btn-subtle" onclick="fetchWebhooks(this)">Refresh</button>
-            <button class="btn-subtle btn-primary-sm" id="btn-new-wh" onclick="openWebhookModal()">+ Add Endpoint</button>
-          </div>
-        </div>
-        <div id="wh-unsupported" class="notice-box" style="display:none">
-          <span style="font-size:18px;line-height:1;">⚠</span>
-          <div><b>Webhooks need a newer server.</b> This Unsent deployment does not offer <code class="mono">/api/webhooks</code> yet. Deploy the latest version and run its database migrations, then refresh.</div>
-        </div>
-        <div class="table-container" id="wh-table-wrap">
-          <table class="int-table stack-table" role="table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader">Endpoint</th>
-                <th role="columnheader">Events</th>
-                <th role="columnheader">Scope</th>
-                <th role="columnheader">Status</th>
-                <th role="columnheader">Last Delivery</th>
-                <th role="columnheader">Actions</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" id="wh-body">
-              <tr role="row"><td role="cell" colspan="6"><div class="empty-state load-note">Loading…</div></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <details class="docs-details webhook-sig" id="wh-sig-help">
-          <summary>How to verify a delivery (Unsent-Signature)</summary>
-          <p class="docs-sub">Every delivery carries <code class="mono">Unsent-Webhook-Id</code>, <code class="mono">Unsent-Webhook-Timestamp</code> (Unix seconds) and <code class="mono">Unsent-Signature: v1=&lt;hex&gt;</code>. The signature is HMAC-SHA256 over <code class="mono">id.timestamp.rawBody</code>, keyed with the whole secret (including <code class="mono">whsec_</code>). During a secret rotation the header holds two signatures separated by a space; accept the request if any of them matches. Reject timestamps more than 5 minutes off and ignore ids you have already processed.</p>
-          <div class="code-panel">
-            <div class="code-panel-header"><span>verify.js (Node.js)</span><div class="code-panel-actions"><button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div></div>
-            <pre><code id="wh-verify-snippet"></code></pre>
-          </div>
-        </details>
-      </div>
-
-${receivedMail ? `      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Received Mail</h2>
-            <p class="card-sub">Unsent sends a signed notice to a webhook when Resend receives mail for an address listed here.</p>
-          </div>
-          <div class="card-header-actions">
-            <button class="btn-subtle" onclick="fetchInbound(this)">Refresh</button>
-            <button class="btn-subtle btn-primary-sm" id="btn-new-inbound" onclick="openInboundModal()" disabled>+ Add Address</button>
-          </div>
-        </div>
-        <div class="inbound-note">Only listed addresses raise a notice, and it never contains the sender or the text of the mail. In Resend, <code class="mono">email.received</code> must also be switched on for the webhook that points to Unsent.</div>
-        <div id="inbound-missing" class="notice-box" style="display:none"></div>
-        <div class="table-container">
-          <table class="int-table stack-table" role="table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader">Address</th>
-                <th role="columnheader">Provider</th>
-                <th role="columnheader">Webhook</th>
-                <th role="columnheader">Status</th>
-                <th role="columnheader">Actions</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" id="inbound-body">
-              <tr role="row"><td role="cell" colspan="5"><div class="empty-state load-note">Loading…</div></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+    <div id="v-int" class="view">
+      <div class="head"><div><h1>Keys and webhooks</h1></div><button type="button" class="icon" onclick="fetchIntegrations(this)" aria-label="Refresh">${icon('again')}</button></div>
+      <section>
+        <div class="sec"><div><h2>API keys</h2><p>One per app. A key sees only the mail it sent.</p></div><button type="button" class="btn main" id="btn-new-key" onclick="openKeyModal()">New key</button></div>
+        <div id="keys-body">${GHOST}</div>
+      </section>
+      <section>
+        <div class="sec"><div><h2>Webhooks</h2><p>Unsent calls your app when an email is sent, fails, bounces, is delivered or is marked as spam.</p></div><button type="button" class="btn" id="btn-new-wh" onclick="openWebhookModal()">Add webhook</button></div>
+        <div id="wh-body">${GHOST}</div>
+        <details class="fold" id="wh-sig-help" style="margin-top:24px"><summary>Check that a call really came from Unsent</summary><div>
+          <p class="soft">Every call carries <code>Unsent-Webhook-Id</code>, <code>Unsent-Webhook-Timestamp</code> (Unix seconds) and <code>Unsent-Signature: v1=&lt;hex&gt;</code>. The signature is HMAC-SHA256 over <code>id.timestamp.rawBody</code>, keyed with the whole secret (including <code>whsec_</code>). For 24 hours after you replace the secret, the header holds two signatures separated by a space. Accept the call if any of them matches. Reject timestamps more than 5 minutes off and ignore ids you have already processed.</p>
+          <div class="code"><div class="cap"><span>verify.js (Node.js)</span><button type="button" onclick="copySnippet(this)">Copy</button></div><pre tabindex="0"><code id="wh-verify-snippet"></code></pre></div>
+        </div></details>
+      </section>
+${receivedMail ? `      <section>
+        <div class="sec"><div><h2>Received mail</h2><p>Unsent tells your app when Resend receives mail for one of these addresses.</p></div><button type="button" class="btn" id="btn-new-inbound" onclick="openInboundModal()" disabled>Add address</button></div>
+        <p class="soft small" id="inbound-missing" style="display:none"></p>
+        <div id="inbound-body">${GHOST}</div>
+        <p class="hint" style="margin-top:12px;max-width:70ch">The notice never contains the sender or the text of the mail. In Resend, <code>email.received</code> must also be switched on for the webhook that points to Unsent.</p>
+      </section>
 ` : ''}    </div>
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
@@ -2779,154 +2697,77 @@ ${receivedMail ? `      <div class="card">
 </dialog>
 
 <!-- ── MODAL: CREATE / EDIT API KEY ───────────────────────────── -->
-<div class="modal-overlay" id="key-modal">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 class="modal-title" id="key-modal-title">New API Key</h3>
-      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('key-modal')">✕</button>
+<dialog id="key-modal" aria-labelledby="key-modal-title">
+  <div class="dh"><h2 id="key-modal-title">New API key</h2><button type="button" class="icon" onclick="closeModal('key-modal')" aria-label="Close">${icon('x')}</button></div>
+  <form onsubmit="saveApiKey(event)">
+    <input type="hidden" id="kf-id">
+    <div class="db">
+      <label class="f"><span>Which app is it for</span><input type="text" id="kf-label" maxlength="100" placeholder="Example shop website" required autocomplete="off"></label>
+      <fieldset><legend>Addresses it may send from</legend>
+        <label class="pick"><input type="radio" name="kf-scope" value="any" checked onchange="onKeyScopeChange()"><span>Any sender<small>Every address of a provider that is on</small></span></label>
+        <label class="pick"><input type="radio" name="kf-scope" value="list" onchange="onKeyScopeChange()"><span>Only these<small>Anything else is refused</small></span></label>
+      </fieldset>
+      <div class="f" id="kf-addr-wrap" style="display:none">
+        <label for="kf-addr-input">Allowed addresses</label>
+        <div class="chips" id="kf-addr-chips"></div>
+        <input type="text" id="kf-addr-input" class="mono" list="kf-addr-datalist" placeholder="news@example.com" autocomplete="off" spellcheck="false" onkeydown="onAddrKey(event)" onblur="setTimeout(addAddrFromInput, 200, true)">
+        <datalist id="kf-addr-datalist"></datalist>
+        <small>Press Enter or comma to add. The first address is used when a send omits <code>from</code>.</small>
+        <div class="chips" id="kf-addr-suggest"></div>
+      </div>
+      <p class="hint wrap" id="kf-meta" style="display:none"></p>
     </div>
-    <div class="modal-body">
-      <form onsubmit="saveApiKey(event)">
-        <input type="hidden" id="kf-id">
-        <div class="form-control">
-          <label>Label *</label>
-          <input type="text" id="kf-label" maxlength="100" placeholder="e.g. Shop production" required autocomplete="off">
-        </div>
-        <div class="form-control">
-          <label>Allowed sender addresses</label>
-          <div class="radio-row">
-            <label class="radio-opt"><input type="radio" name="kf-scope" value="any" checked onchange="onKeyScopeChange()"><span>Any sender<small>Every active provider address</small></span></label>
-            <label class="radio-opt"><input type="radio" name="kf-scope" value="list" onchange="onKeyScopeChange()"><span>Only these addresses<small>Sends from other addresses get 403</small></span></label>
-          </div>
-          <div id="kf-addr-wrap" style="display:none">
-            <div class="addr-chips" id="kf-addr-chips" onclick="document.getElementById('kf-addr-input').focus()">
-              <input type="text" id="kf-addr-input" list="kf-addr-datalist" placeholder="news@example.com" autocomplete="off" spellcheck="false" onkeydown="onAddrKey(event)" onblur="addAddrFromInput(true)">
-            </div>
-            <datalist id="kf-addr-datalist"></datalist>
-            <div class="addr-suggest" id="kf-addr-suggest"></div>
-            <div class="field-hint">Press Enter or comma to add. The first address is used when a send omits <code class="mono">from</code>.</div>
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn-subtle" onclick="closeModal('key-modal')">Cancel</button>
-          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="kf-save-btn">Create Key</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
+    <div class="df"><button type="button" class="btn" onclick="closeModal('key-modal')">Cancel</button><button type="submit" class="btn main" id="kf-save-btn">Create key</button></div>
+  </form>
+</dialog>
 
 <!-- ── MODAL: CREATE / EDIT WEBHOOK ───────────────────────────── -->
-<div class="modal-overlay" id="wh-modal">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 class="modal-title" id="wh-modal-title">Add Webhook Endpoint</h3>
-      <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('wh-modal')">✕</button>
+<dialog id="wh-modal" aria-labelledby="wh-modal-title">
+  <div class="dh"><h2 id="wh-modal-title">Add a webhook</h2><button type="button" class="icon" onclick="closeModal('wh-modal')" aria-label="Close">${icon('x')}</button></div>
+  <form onsubmit="saveWebhook(event)">
+    <input type="hidden" id="wf-id">
+    <div class="db">
+      <label class="f"><span>Address to call</span><input class="mono" type="url" id="wf-url" placeholder="https://app.example.com/hooks/unsent" required autocomplete="off" spellcheck="false"><small>Must start with https and be reachable from the internet</small></label>
+      <fieldset><legend>Call it when an email is</legend><div id="wf-events"></div></fieldset>
+      <div class="f"><span id="wf-scope-label">For emails from</span><select id="wf-scope" aria-label="For emails from" aria-labelledby="wf-scope-label"></select></div>
+      <label class="f"><span>Note to yourself</span><input type="text" id="wf-desc" maxlength="500" placeholder="Orders and receipts" autocomplete="off"></label>
+      <p class="hint wrap" id="wf-meta" style="display:none"></p>
     </div>
-    <div class="modal-body">
-      <form onsubmit="saveWebhook(event)">
-        <input type="hidden" id="wf-id">
-        <div class="form-control">
-          <label>Endpoint URL *</label>
-          <input class="mono" type="url" id="wf-url" placeholder="https://app.example.com/webhooks/unsent" required autocomplete="off" spellcheck="false">
-          <div class="field-hint">Must be <code class="mono">https://</code> on a public host.</div>
-        </div>
-        <div class="form-control">
-          <label>Events</label>
-          <div class="check-grid" id="wf-events"></div>
-          <div class="field-hint">Leave all checked to receive every event type.</div>
-        </div>
-        <div class="form-control">
-          <label>Scope</label>
-          <select id="wf-scope"></select>
-          <div class="field-hint">Limit events to emails sent with one API key.</div>
-        </div>
-        <div class="form-control">
-          <label>Description</label>
-          <input type="text" id="wf-desc" maxlength="500" placeholder="Optional note" autocomplete="off">
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn-subtle" onclick="closeModal('wh-modal')">Cancel</button>
-          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="wf-save-btn">Add Endpoint</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
+    <div class="df"><button type="button" class="btn" onclick="closeModal('wh-modal')">Cancel</button><button type="submit" class="btn main" id="wf-save-btn">Add webhook</button></div>
+  </form>
+</dialog>
 
 ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ────────────────── -->
-<div class="modal-overlay" id="inbound-modal" role="dialog" aria-modal="true" aria-labelledby="inbound-modal-title">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 class="modal-title" id="inbound-modal-title">Add Address</h3>
-      <button type="button" class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('inbound-modal')" aria-label="Close">✕</button>
+<dialog id="inbound-modal" aria-labelledby="inbound-modal-title">
+  <div class="dh"><h2 id="inbound-modal-title">Add an address</h2><button type="button" class="icon" onclick="closeModal('inbound-modal')" aria-label="Close">${icon('x')}</button></div>
+  <form onsubmit="saveInbound(event)">
+    <div class="db">
+      <label class="f"><span>Address</span><input class="mono" type="email" id="if-address" placeholder="support@example.com" required maxlength="254" autocomplete="off" spellcheck="false"><small>One full address. Wildcards are not supported.</small></label>
+      <div class="f"><span id="if-provider-label">Provider</span><select id="if-provider" aria-label="Provider" aria-labelledby="if-provider-label"></select><small>The Resend provider whose own webhook is set up in Resend. Providers that accept events from another one are not listed.</small></div>
+      <div class="f"><span id="if-webhook-label">Webhook to call</span><select id="if-webhook" aria-label="Webhook to call" aria-labelledby="if-webhook-label"></select><small>It gets the notice whatever emails it is set up for</small></div>
+      <label class="pick"><input type="checkbox" id="if-subject"><span>Include the subject<small>Subjects can be personal. If included, they are stored until the notice is delivered, or up to 7 days if it is not.</small></span></label>
     </div>
-    <div class="modal-body">
-      <form onsubmit="saveInbound(event)">
-        <div class="form-control">
-          <label for="if-address">Address *</label>
-          <input class="mono" type="email" id="if-address" placeholder="support@example.com" required maxlength="254" autocomplete="off" spellcheck="false" aria-describedby="if-address-hint">
-          <div class="field-hint" id="if-address-hint">One full address. Wildcards are not supported.</div>
-        </div>
-        <div class="form-control">
-          <label>Provider *</label>
-          <select id="if-provider" tabindex="-1"></select>
-          <div class="field-hint">The Resend provider whose own webhook is set up in Resend. Providers that accept events from another one are not listed.</div>
-        </div>
-        <div class="form-control">
-          <label>Webhook *</label>
-          <select id="if-webhook" tabindex="-1"></select>
-          <div class="field-hint">The notice goes to this endpoint, whatever events and scope are set for it.</div>
-        </div>
-        <div class="form-control">
-          <label class="check-opt check-text"><input type="checkbox" id="if-subject" aria-describedby="if-subject-hint">Include the subject</label>
-          <div class="field-hint" id="if-subject-hint">Subjects can be personal. If included, they are stored until the notice is delivered, or up to 7 days if it is not.</div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn-subtle" onclick="closeModal('inbound-modal')">Cancel</button>
-          <button type="submit" class="btn-action-primary" style="width:auto;padding:0 18px;" id="if-save-btn">Add Address</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
+    <div class="df"><button type="button" class="btn" onclick="closeModal('inbound-modal')">Cancel</button><button type="submit" class="btn main" id="if-save-btn">Add address</button></div>
+  </form>
+</dialog>
 
-` : ''}<!-- ── MODAL: WEBHOOK DELIVERIES ──────────────────────────────── -->
-<div class="modal-overlay" id="whd-modal">
-  <div class="modal-card wide" style="max-width:960px">
-    <div class="modal-header">
-      <div style="min-width:0;">
-        <h3 class="modal-title">Recent Deliveries</h3>
-        <div class="cell-sub mono" id="whd-url" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere;"></div>
-      </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button class="btn-subtle btn-xs" id="whd-refresh" onclick="loadDeliveries()">Refresh</button>
-        <button class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="closeModal('whd-modal')">✕</button>
-      </div>
-    </div>
-    <div class="modal-body">
-      <div id="whd-result"></div>
-      <div id="whd-body"></div>
-    </div>
+` : ''}<!-- ── MODAL: RECENT CALLS OF A WEBHOOK ───────────────────────── -->
+<dialog id="whd-modal" aria-labelledby="whd-title">
+  <div class="dh"><h2 id="whd-title">Recent calls</h2><div class="row-btns"><button type="button" class="icon" id="whd-refresh" onclick="loadDeliveries()" aria-label="Refresh">${icon('again')}</button><button type="button" class="icon" onclick="closeModal('whd-modal')" aria-label="Close">${icon('x')}</button></div></div>
+  <div class="db">
+    <p class="mono soft small wrap" id="whd-url"></p>
+    <div id="whd-result" role="status"></div>
+    <div id="whd-body"></div>
   </div>
-</div>
+  <div class="df"><button type="button" class="btn" id="whd-test" onclick="testWebhook(deliveriesWebhookId)">Send a test call</button></div>
+</dialog>
 
 <!-- ── MODAL: SHOW-ONCE SECRET REVEAL ─────────────────────────── -->
-<div class="modal-overlay" id="reveal-modal">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 class="modal-title" id="reveal-title">Copy your secret</h3>
-    </div>
-    <div class="modal-body">
-      <div class="reveal-warning"><span class="rw-icon">!</span><div id="reveal-warning-text">This is the only time the secret is shown. Store it now; Unsent keeps only an encrypted copy and cannot show it again.</div></div>
-      <div id="reveal-fields"></div>
-      <div class="modal-actions">
-        <button type="button" class="btn-subtle" id="reveal-copy-all">Copy all</button>
-        <button type="button" class="btn-action-primary" style="width:auto;padding:0 18px;" onclick="closeReveal()">I have saved it</button>
-      </div>
-    </div>
-  </div>
-</div>
+<dialog id="reveal-modal" data-close="" aria-labelledby="reveal-title" aria-describedby="reveal-warning-text">
+  <div class="dh"><h2 id="reveal-title" class="wrap"></h2></div>
+  <div class="db"><p id="reveal-warning-text"></p><div id="reveal-fields" class="stack"></div></div>
+  <div class="df"><button type="button" class="btn" id="reveal-copy-all">Copy both</button><button type="button" class="btn main" onclick="closeReveal()">I've saved it</button></div>
+</dialog>
 
 <!-- ── MODAL: CONFIRM ACTION ──────────────────────────────────── -->
 </div>
@@ -3343,13 +3184,8 @@ document.addEventListener('keydown', function(ev) {
 
 
 function copySnippet(btn) {
-  const panel = btn.closest('.code-panel');
-  const code = panel ? panel.querySelector('pre code').innerText : '';
-  navigator.clipboard.writeText(code).then(() => {
-    const orig = btn.textContent;
-    btn.textContent = 'Copied! ✓';
-    setTimeout(() => { btn.textContent = orig; }, 2000);
-  });
+  const panel = btn.closest('.code, .code-panel');
+  if (panel) copyText(panel.querySelector('pre code').textContent, btn);
 }
 
 function copyFullSnippet(btn) {
@@ -5007,13 +4843,18 @@ function toggleMask(inputId, btnId) {
   }
 }
 
+function copyText(text, btn) {
+  if (btn.dataset.busy) return;
+  const orig = btn.textContent;
+  Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => {
+    btn.dataset.busy = '1';
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = orig; delete btn.dataset.busy; }, 2000);
+  }, () => toast('Not copied. Select the text and copy it yourself.', false));
+}
+
 function copyCredValue(val, btn) {
-  if (!val) return;
-  navigator.clipboard.writeText(val).then(() => {
-    const orig = btn.textContent;
-    btn.textContent = 'Copied! ✓';
-    setTimeout(() => { btn.textContent = orig; }, 2000);
-  });
+  if (val) copyText(val, btn);
 }
 
 function toggleKeyInjection(checked) {
@@ -6830,12 +6671,12 @@ function errText(r) {
 
 const UNCONFIRMED_TEXT = {
   change: 'Not confirmed: no clear answer from Unsent. The change may have been made. Refresh and check.',
-  create_key: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, revoke it.',
+  create_key: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, delete it.',
   create_webhook: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, delete it.',
-  rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated without the new one being shown; the old one then works for 24 more hours. To get a secret, rotate again and enter the new one at the receiver at once.',
+  rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been replaced without the new one being shown. The old one then works for 24 more hours. To get a secret, replace it again and enter the new one in your app at once.',
   send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Emails before pressing again.',
   provider_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test email was sent. Check the inbox of the test address before pressing again.',
-  webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test was sent. Check Deliveries before pressing again.',
+  webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test call was made. Check Recent calls before pressing again.',
 };
 
 function failureText(r, kind, prefix) {
@@ -6850,12 +6691,13 @@ function showReveal(title, warning, fields) {
   document.getElementById('reveal-title').textContent = title;
   document.getElementById('reveal-warning-text').textContent = warning;
   document.getElementById('reveal-fields').innerHTML = fields.map((f, i) =>
-    '<div class="reveal-field"><span class="creds-label">' + esc(f.label) + '</span>'
-    + '<div class="reveal-value"><code>' + esc(f.value) + '</code>'
-    + '<button type="button" class="creds-btn" onclick="copyCredValue(revealValues[' + i + '], this)">Copy</button></div>'
-    + (f.hint ? '<div class="field-hint">' + f.hint + '</div>' : '') + '</div>'
+    '<div class="f"><label for="reveal-' + i + '">' + esc(f.label) + '</label>'
+    + '<div class="with-btn"><input type="text" class="mono" id="reveal-' + i + '" readonly onfocus="this.select()" value="' + esc(f.value) + '">'
+    + '<button type="button" class="btn" onclick="copyCredValue(revealValues[' + i + '], this)">Copy</button></div>'
+    + (f.hint ? '<small>' + f.hint + '</small>' : '') + '</div>'
   ).join('');
   const all = document.getElementById('reveal-copy-all');
+  all.textContent = fields.length > 1 ? 'Copy both' : 'Copy as ' + fields[0].env;
   all.onclick = function() {
     const nl = String.fromCharCode(10);
     copyCredValue(fields.map(f => (f.env || f.label) + '=' + f.value).join(nl), this);
@@ -6868,37 +6710,48 @@ function closeReveal() {
   closeModal('reveal-modal');
 }
 
-function fmtTimeCell(ms, empty) {
-  return ms ? '<span class="cell-time">' + fmt(ms) + '</span>' : '<span class="cell-time">' + (empty || '—') + '</span>';
+
+// For the middle or the end of a sentence: "just now", "3 min ago", "yesterday", "on Dec 3".
+function agoText(t) {
+  const s = ago(t);
+  if (s === 'Now' || s === 'Yesterday') return s === 'Now' ? 'just now' : 'yesterday';
+  return /(min|h)$/.test(s) ? s + ' ago' : 'on ' + s;
 }
 
-function activeTag(on) {
-  return on
-    ? '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Active</span>'
-    : '<span class="status-tag" style="color:var(--text-muted)"><span class="tag-dot">○</span>Disabled</span>';
+function rowMenu(name, id, items, risky) {
+  const button = (x, cls) => '<button type="button"' + cls + ' data-id="' + esc(id) + '" onclick="' + x[1] + '(this.dataset.id)">' + x[0] + '</button>';
+  return '<details class="menu"><summary class="icon" aria-label="Options for ' + esc(name) + '">' + icon('more') + '</summary><div>'
+    + items.map(x => button(x, '')).join('') + '<hr>' + button(risky, ' class="risky"') + '</div></details>';
 }
 
-// ── Keys & Webhooks view ──────────────────────────────────
+// ── Keys and webhooks view ──────────────────────────────────
 let apiKeysCache = [];
+let apiKeysFetchSeq = 0;
 let apiKeysLoaded = false;
 let webhooksCache = [];
+let webhooksFetchSeq = 0;
 let webhooksLoaded = false;
 const RECEIVED_MAIL = ${receivedMail};
+let inboundFetchSeq = 0;
 let inboundCache = null; // null until the first successful load
 let inboundEditing = null; // the row as it was when the form was opened
 let sendersCache = null;
 const WEBHOOK_EVENTS = ['email.sent', 'email.failed', 'email.bounced', 'email.complained', 'email.delivered'];
 
-function fetchIntegrations() {
-  fetchApiKeys();
+function fetchIntegrations(btn) {
+  fetchApiKeys(btn);
   fetchWebhooks();
   fetchInbound();
+  // The addresses for received mail name their provider.
+  if (btn && RECEIVED_MAIL) fetchProviders();
 }
 
 async function fetchApiKeys(btn, quiet) {
-  setBtnBusy(btn, true);
+  const seq = ++apiKeysFetchSeq;
+  if (btn) btn.disabled = true;
   try {
     const r = await api('/api/api-keys');
+    if (seq !== apiKeysFetchSeq) return;
     if (r._status === 404) {
       apiKeysCache = [];
       renderApiKeys(false);
@@ -6909,61 +6762,40 @@ async function fetchApiKeys(btn, quiet) {
     apiKeysLoaded = true;
     renderApiKeys(true);
   } catch (e) {
-    apiKeysLoadFailed(e.message, quiet);
+    if (seq === apiKeysFetchSeq) apiKeysLoadFailed(e.message, quiet);
   } finally {
-    setBtnBusy(btn, false);
+    if (btn) btn.disabled = false;
   }
 }
 
 function apiKeysLoadFailed(message, quiet) {
-  if (!quiet) loadErrorToast('Error loading API keys: ' + message);
-  if (apiKeysLoaded) return;
-  const tb = document.getElementById('keys-body');
-  if (tb) tb.innerHTML = '<tr role="row"><td role="cell" colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the API keys: ' + escWrap(message) + '</div></div></td></tr>';
+  if (apiKeysLoaded) { if (!quiet) loadErrorToast('Error loading API keys: ' + message); return; }
+  const el = document.getElementById('keys-body');
+  if (el) el.innerHTML = failedHtml('Your keys', message, 'fetchApiKeys(this)');
 }
 
-function addrChipsCell(list) {
-  if (!list) return '<span class="muted-note">Any sender</span>';
-  const shown = list.slice(0, 3).map(a => '<span class="meta-chip" title="' + esc(a) + '">' + esc(a) + '</span>').join('');
-  const more = list.length > 3 ? '<span class="meta-chip-more" title="' + esc(list.slice(3).join(', ')) + '">+' + (list.length - 3) + '</span>' : '';
-  return '<div class="meta-chips sender-list" style="margin-top:0">' + shown + more + '</div>';
+function sendersText(list) {
+  if (!list) return 'Any sender';
+  return 'Only from ' + list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 }
 
 function renderApiKeys(supported) {
-  const tb = document.getElementById('keys-body');
-  if (!tb) return;
+  const el = document.getElementById('keys-body');
+  if (!el) return;
   const newBtn = document.getElementById('btn-new-key');
   if (newBtn) newBtn.disabled = !supported;
-  const rootPrefix = serverApiKey ? esc(serverApiKey.slice(0, 8)) + '…' : 'API_KEY';
-  let html = '<tr role="row" class="root-row">'
-    + '<td role="cell" data-label="Label"><div><b>Environment key (root)</b><div class="cell-sub">root · API_KEY / API_SECRET</div></div></td>'
-    + '<td role="cell" data-label="Key" class="mono" style="font-size:12.5px"><div>' + rootPrefix + '</div></td>'
-    + '<td role="cell" data-label="Allowed Senders"><div>' + addrChipsCell(null) + '</div></td>'
-    + '<td role="cell" data-label="Status"><div>' + activeTag(true) + '</div></td>'
-    + '<td role="cell" data-label="Created"><div><span class="cell-time">—</span></div></td>'
-    + '<td role="cell" data-label="Last Used"><div><span class="cell-time">—</span></div></td>'
-    + '<td role="cell"><span class="muted-note">Read-only (set in the environment)</span></td>'
-  + '</tr>';
-  if (!supported) {
-    html += '<tr role="row"><td role="cell" colspan="7"><div class="muted-note" style="padding:6px 0">Managed API keys need a newer server.</div></td></tr>';
-  } else if (!apiKeysCache.length) {
-    html += '<tr role="row"><td role="cell" colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No managed keys yet</div><div style="font-size:12.5px;">Create one key per app or instance, optionally limited to its sender addresses.</div></div></td></tr>';
-  } else {
-    html += apiKeysCache.map(k => '<tr role="row">'
-      + '<td role="cell" class="may-wrap" data-label="Label"><div><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></div></td>'
-      + '<td role="cell" data-label="Key" class="mono" style="font-size:12.5px"><div>' + esc(k.key_prefix) + '…</div></td>'
-      + '<td role="cell" data-label="Allowed Senders"><div>' + addrChipsCell(k.allowed_from) + '</div></td>'
-      + '<td role="cell" data-label="Status"><div>' + activeTag(k.is_active) + '</div></td>'
-      + '<td role="cell" data-label="Created"><div>' + fmtTimeCell(k.created_at) + '</div></td>'
-      + '<td role="cell" data-label="Last Used"><div>' + fmtTimeCell(k.last_used_at, 'Never') + '</div></td>'
-      + '<td role="cell"><div class="row-actions">'
-        + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="openKeyModal(this.dataset.id)">Edit</button>'
-        + '<button class="btn-subtle btn-xs" data-id="' + esc(k.id) + '" onclick="toggleApiKey(this.dataset.id, this)">' + (k.is_active ? 'Disable' : 'Enable') + '</button>'
-        + '<button class="btn-subtle btn-subtle-danger btn-xs" data-id="' + esc(k.id) + '" onclick="revokeApiKey(this.dataset.id)">Revoke</button>'
-      + '</div></td>'
-    + '</tr>').join('');
-  }
-  tb.innerHTML = html;
+  let html = '<li class="item"><div><h3>Main key<small>set on your Worker</small>'
+    + (serverApiKey ? '<small class="mono">' + esc(serverApiKey.slice(0, 8)) + '…</small>' : '')
+    + '</h3><p class="soft small">Any sender. Change it in your Cloudflare settings.</p></div></li>';
+  html += apiKeysCache.map(k => '<li class="item"><div><h3><span class="wrap">' + esc(k.label) + '</span><small class="mono">' + esc(k.key_prefix) + '…</small>'
+    + (k.is_active ? '' : '<small>Off</small>') + '</h3>'
+    + '<p class="soft small wrap">' + esc(sendersText(k.allowed_from)) + '. ' + (k.last_used_at ? 'Last used ' + agoText(k.last_used_at) : 'Never used') + '</p></div>'
+    + rowMenu(k.label, k.id, [['Edit', 'openKeyModal'], [k.is_active ? 'Turn off' : 'Turn on', 'toggleApiKey']], ['Delete for good', 'revokeApiKey'])
+  + '</li>').join('');
+  html = '<ul class="list">' + html + '</ul>';
+  if (!supported) html += '<p class="soft" style="margin-top:12px">More API keys need a newer server. Deploy the latest version of Unsent, then refresh.</p>';
+  else if (!apiKeysCache.length) html += '<p class="soft" style="margin-top:12px">No other keys yet. Give each app its own key, so you can turn off one without the others.</p>';
+  el.innerHTML = html;
   if (webhooksCache.length) renderWebhooks();
 }
 
@@ -6977,13 +6809,21 @@ async function loadSenders() {
   renderAddrSuggestions();
 }
 
+// The id and the date are rarely needed, so they are only in the edit dialog.
+function metaLine(elId, row) {
+  const el = document.getElementById(elId);
+  el.style.display = row ? '' : 'none';
+  el.textContent = row ? 'ID ' + row.id + (row.created_at ? ', created ' + fmt(row.created_at) : '') : '';
+}
+
 function openKeyModal(id) {
   const k = id ? apiKeysCache.find(x => x.id === id) : null;
   if (id && !k) return;
   document.getElementById('kf-id').value = k ? k.id : '';
   document.getElementById('kf-label').value = k ? k.label : '';
-  document.getElementById('key-modal-title').textContent = k ? 'Edit API Key' : 'New API Key';
-  document.getElementById('kf-save-btn').textContent = k ? 'Save Changes' : 'Create Key';
+  document.getElementById('key-modal-title').textContent = k ? 'Edit ' + k.label : 'New API key';
+  document.getElementById('kf-save-btn').textContent = k ? 'Save' : 'Create key';
+  metaLine('kf-meta', k);
   kfAddrs = k && k.allowed_from ? k.allowed_from.slice() : [];
   document.querySelectorAll('input[name="kf-scope"]').forEach(r => { r.checked = r.value === (kfAddrs.length ? 'list' : 'any'); });
   document.getElementById('kf-addr-input').value = '';
@@ -7020,7 +6860,7 @@ function addAddrFromInput(fromBlur) {
   if (!parts.length) return true;
   const bad = parts.filter(a => !/^[^@ <>",]+@[^@ <>",]+[.][^@ <>",]+$/.test(a));
   if (bad.length) {
-    if (!fromBlur) toast('Not a valid address: ' + bad[0], false);
+    if (!fromBlur) toast('This is not a full address: ' + bad[0], false);
     return false;
   }
   parts.forEach(a => { if (kfAddrs.indexOf(a) === -1) kfAddrs.push(a); });
@@ -7037,19 +6877,14 @@ function addAddr(a) {
 function removeAddr(i) {
   kfAddrs.splice(i, 1);
   renderAddrChips();
+  document.getElementById('kf-addr-input').focus();
 }
 
 function renderAddrChips() {
   const box = document.getElementById('kf-addr-chips');
-  const inp = document.getElementById('kf-addr-input');
-  box.querySelectorAll('.filter-chip').forEach(c => c.remove());
-  kfAddrs.forEach(function(a, i) {
-    const chip = document.createElement('span');
-    chip.className = 'filter-chip';
-    chip.innerHTML = '<span>' + esc(a) + '</span><button type="button" aria-label="Remove" onclick="event.stopPropagation();removeAddr(' + i + ')">✕</button>';
-    box.insertBefore(chip, inp);
-  });
-  inp.placeholder = kfAddrs.length ? 'Add another…' : 'news@example.com';
+  box.style.display = kfAddrs.length ? '' : 'none';
+  box.innerHTML = kfAddrs.map((a, i) => '<span class="chip">' + esc(a) + '<button type="button" aria-label="Remove ' + esc(a) + '" onclick="removeAddr(' + i + ')">' + icon('x') + '</button></span>').join('');
+  document.getElementById('kf-addr-input').placeholder = kfAddrs.length ? 'Add another' : 'news@example.com';
   renderAddrSuggestions();
 }
 
@@ -7061,10 +6896,10 @@ function renderAddrSuggestions() {
   dl.innerHTML = list.map(a => '<option value="' + esc(a) + '"></option>').join('');
   const rest = list.filter(a => kfAddrs.indexOf(a) === -1);
   if (!sendersCache) { box.innerHTML = ''; return; }
-  if (!list.length) { box.innerHTML = '<span class="muted-note">No active sender addresses yet. Add a provider first, or type an address.</span>'; return; }
+  if (!list.length) { box.innerHTML = '<p class="hint">Your providers have no addresses yet. Add a provider first, or type an address.</p>'; return; }
   box.innerHTML = rest.length
-    ? '<span class="muted-note">Active senders:</span>' + rest.map(a => '<button type="button" class="addr-suggest-btn" data-a="' + esc(a) + '" onclick="addAddr(this.dataset.a)">+ ' + esc(a) + '</button>').join('')
-    : '<span class="muted-note">All active senders added.</span>';
+    ? rest.map(a => '<button type="button" class="chip" data-a="' + esc(a) + '" onclick="addAddr(this.dataset.a)">Add ' + esc(a) + '</button>').join('')
+    : '<p class="hint">All addresses of your providers are added.</p>';
 }
 
 async function saveApiKey(ev) {
@@ -7072,10 +6907,10 @@ async function saveApiKey(ev) {
   const id = document.getElementById('kf-id').value;
   const label = document.getElementById('kf-label').value.trim();
   const scope = keyScope();
-  if (!label) { toast('Label is required', false); return; }
+  if (!label) { toast('Say which app the key is for', false); return; }
   if (scope === 'list') {
     if (!addAddrFromInput(false)) return;
-    if (!kfAddrs.length) { toast('Add at least one sender address, or choose Any sender', false); return; }
+    if (!kfAddrs.length) { toast('Add at least one address, or choose Any sender', false); return; }
   }
   const body = { label: label, allowed_from: scope === 'list' ? kfAddrs.slice() : null };
   const btn = document.getElementById('kf-save-btn');
@@ -7093,13 +6928,13 @@ async function saveApiKey(ev) {
     closeModal('key-modal');
     await fetchApiKeys();
     if (id) {
-      toast('API key updated');
+      toast('Saved');
     } else {
-      showReveal('API key created: ' + (r.api_key ? r.api_key.label : label),
-        'This is the only time the key and secret are shown. Store them now: Unsent keeps a hash of the key and an encrypted copy of the secret, and cannot show either again.',
+      showReveal('Copy your new key',
+        'This is the only time the key and the secret are shown. Copy both now.',
         [
-          { label: 'API key (X-API-Key)', env: 'UNSENT_API_KEY', value: r.key },
-          { label: 'Signing secret', env: 'UNSENT_API_SECRET', value: r.secret, hint: 'Signs requests in signed/full mode, the same way as the environment secret.' }
+          { label: 'API key', env: 'UNSENT_API_KEY', value: r.key, hint: 'Your app sends it as <code>X-API-Key</code>' },
+          { label: 'Secret', env: 'UNSENT_API_SECRET', value: r.secret, hint: 'Your app signs its requests with it' }
         ]);
     }
   } catch (e) {
@@ -7109,19 +6944,21 @@ async function saveApiKey(ev) {
   }
 }
 
-async function toggleApiKey(id, btn) {
+async function toggleApiKey(id) {
   const k = apiKeysCache.find(x => x.id === id);
   if (!k) return;
-  if (k.is_active && !confirm('Disable "' + k.label + '"? Requests with this key get 401 until you enable it again.')) return;
-  setBtnBusy(btn, true, '…');
+  if (k.is_active && !await showConfirmModal({
+    title: 'Turn off the key for ' + k.label + '?',
+    message: 'That app cannot send mail through Unsent until you turn the key on again.',
+    confirmLabel: 'Turn off',
+    danger: true
+  })) return;
   try {
     const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !k.is_active } });
     if (r.error) toast(failureText(r, 'change'), false);
-    else { toast(k.is_active ? 'Key disabled' : 'Key enabled'); fetchApiKeys(); }
+    else { toast(k.label + (k.is_active ? ' is off' : ' is on')); fetchApiKeys(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
-  } finally {
-    setBtnBusy(btn, false);
   }
 }
 
@@ -7129,16 +6966,16 @@ async function revokeApiKey(id) {
   const k = apiKeysCache.find(x => x.id === id);
   if (!k) return;
   const ok = await showConfirmModal({
-    title: 'Revoke API Key',
-    message: 'Revoke "' + k.label + '" (' + k.key_prefix + '…)? Apps using it get 401 immediately. This cannot be undone; its emails stay in the logs.',
-    confirmLabel: 'Revoke Key',
+    title: 'Delete the key for ' + k.label + '?',
+    message: 'That app can no longer send mail through Unsent. This cannot be undone. Its emails stay in your list.',
+    confirmLabel: 'Delete key',
     danger: true
   });
   if (!ok) return;
   try {
     const r = await api('/api/api-keys/' + encodeURIComponent(id), { method: 'DELETE' });
     if (r.error) toast(failureText(r, 'change'), false);
-    else { toast('API key revoked'); fetchApiKeys(); }
+    else { toast('Key deleted'); fetchApiKeys(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
   }
@@ -7146,74 +6983,64 @@ async function revokeApiKey(id) {
 
 // ── Webhooks ──────────────────────────────────────────────
 function setWebhooksSupported(ok) {
-  document.getElementById('wh-unsupported').style.display = ok ? 'none' : '';
-  document.getElementById('wh-table-wrap').style.display = ok ? '' : 'none';
   document.getElementById('btn-new-wh').disabled = !ok;
+  if (!ok) document.getElementById('wh-body').innerHTML = blankHtml('Webhooks need a newer server', 'This Unsent deployment does not offer <code>/api/webhooks</code> yet. Deploy the latest version and run its database migrations, then refresh.');
 }
 
 async function fetchWebhooks(btn) {
-  setBtnBusy(btn, true);
+  const seq = ++webhooksFetchSeq;
+  if (btn) btn.disabled = true;
   try {
     const r = await api('/api/webhooks');
+    if (seq !== webhooksFetchSeq) return;
     if (r._status === 404) { setWebhooksSupported(false); return; }
     setWebhooksSupported(true);
     if (!Array.isArray(r.webhooks)) { webhooksLoadFailed(errText(r)); return; }
-    webhooksCache = r.webhooks || [];
+    webhooksCache = r.webhooks;
     webhooksLoaded = true;
     renderWebhooks();
     renderInbound();
   } catch (e) {
-    webhooksLoadFailed(e.message);
+    if (seq === webhooksFetchSeq) webhooksLoadFailed(e.message);
   } finally {
-    setBtnBusy(btn, false);
+    if (btn) btn.disabled = false;
   }
 }
 
 function webhooksLoadFailed(message) {
-  loadErrorToast('Error loading webhooks: ' + message);
-  if (webhooksLoaded) return;
-  document.getElementById('wh-body').innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the webhooks: ' + escWrap(message) + '</div></div></td></tr>';
+  if (webhooksLoaded) loadErrorToast('Error loading webhooks: ' + message);
+  else document.getElementById('wh-body').innerHTML = failedHtml('Your webhooks', message, 'fetchWebhooks(this)');
 }
 
-function whScopeLabel(id) {
-  if (!id) return '<span class="muted-note">All emails</span>';
-  return esc(keyLabel(id)) + (id !== 'root' ? '<div class="cell-sub">' + esc(id) + '</div>' : '');
+function eventWord(type) {
+  return { 'email.sent': 'Sent', 'email.failed': 'Failed', 'email.bounced': 'Bounced', 'email.complained': 'Marked as spam', 'email.delivered': 'Delivered' }[type] || String(type);
 }
 
-function whEventsCell(events) {
+function whEventsText(events) {
   const list = Array.isArray(events) ? events : [];
-  if (!list.length || WEBHOOK_EVENTS.every(e => list.indexOf(e) !== -1)) return '<span class="muted-note">All events</span>';
-  return '<div class="meta-chips" style="margin-top:0">' + list.map(e => '<span class="meta-chip">' + esc(String(e).replace(/^email[.]/, '')) + '</span>').join('') + '</div>';
+  if (!list.length || WEBHOOK_EVENTS.every(e => list.indexOf(e) !== -1)) return 'All events';
+  const s = list.map(e => eventWord(e).toLowerCase()).join(', ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function whLastCell(w) {
+function whLastHtml(w) {
   const s = w.last_success_at || 0, f = w.last_failure_at || 0;
-  if (!s && !f) return '<span class="cell-time">Never</span>';
-  if (s >= f) return '<span class="status-tag tag-dispatched" style="font-size:12px"><span class="tag-dot">●</span>' + fmt(s) + '</span>';
-  return '<span class="status-tag tag-failed" style="font-size:12px" title="Last attempt failed"><span class="tag-dot">✕</span>' + fmt(f) + '</span>';
+  if (!s && !f) return 'Not called yet';
+  if (s >= f) return 'Last call worked ' + agoText(s);
+  return '<span class="bad">Last call failed ' + agoText(f) + '</span>';
 }
 
 function renderWebhooks() {
-  const tb = document.getElementById('wh-body');
+  const el = document.getElementById('wh-body');
   if (!webhooksCache.length) {
-    tb.innerHTML = '<tr role="row"><td role="cell" colspan="6"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No webhook endpoints</div><div style="font-size:12.5px;">Add an endpoint to receive email.sent, email.failed, bounces and complaints.</div></div></td></tr>';
+    el.innerHTML = '<div class="blank" style="padding:16px 0"><p>No webhooks yet. Add one if your app needs to know what happened to an email.</p></div>';
     return;
   }
-  tb.innerHTML = webhooksCache.map(w => '<tr role="row">'
-    + '<td role="cell" class="may-wrap" data-label="Endpoint"><div><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></div></td>'
-    + '<td role="cell" data-label="Events"><div>' + whEventsCell(w.events) + '</div></td>'
-    + '<td role="cell" class="may-wrap" data-label="Scope"><div>' + whScopeLabel(w.api_key_id) + '</div></td>'
-    + '<td role="cell" data-label="Status"><div>' + activeTag(w.is_active) + '</div></td>'
-    + '<td role="cell" data-label="Last Delivery"><div>' + whLastCell(w) + '</div></td>'
-    + '<td role="cell"><div class="row-actions">'
-      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="testWebhook(this.dataset.id)">Send test</button>'
-      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openDeliveries(this.dataset.id)">Deliveries</button>'
-      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="openWebhookModal(this.dataset.id)">Edit</button>'
-      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="toggleWebhook(this.dataset.id, this)">' + (w.is_active ? 'Disable' : 'Enable') + '</button>'
-      + '<button class="btn-subtle btn-xs" data-id="' + esc(w.id) + '" onclick="rotateWebhookSecret(this.dataset.id)">Rotate secret</button>'
-      + '<button class="btn-subtle btn-subtle-danger btn-xs" data-id="' + esc(w.id) + '" onclick="deleteWebhook(this.dataset.id)">Delete</button>'
-    + '</div></td>'
-  + '</tr>').join('');
+  el.innerHTML = '<ul class="list">' + webhooksCache.map(w => '<li class="item"><div><h3 class="mono wrap hook">' + escWrap(w.url) + '</h3>'
+    + '<p class="soft small wrap">' + esc(whEventsText(w.events)) + '. ' + (w.api_key_id ? 'Only ' + esc(keyLabel(w.api_key_id)) : 'All emails') + '. ' + whLastHtml(w) + (w.is_active ? '' : '. Off') + '</p>'
+    + (w.description ? '<p class="dim small wrap">' + escWrap(w.description) + '</p>' : '') + '</div>'
+    + rowMenu(w.url, w.id, [['Recent calls', 'openDeliveries'], ['Send a test call', 'testWebhook'], ['Edit', 'openWebhookModal'], [w.is_active ? 'Turn off' : 'Turn on', 'toggleWebhook'], ['Replace the secret', 'rotateWebhookSecret']], ['Delete', 'deleteWebhook'])
+  + '</li>').join('') + '</ul>';
 }
 
 function openWebhookModal(id) {
@@ -7222,16 +7049,17 @@ function openWebhookModal(id) {
   document.getElementById('wf-id').value = w ? w.id : '';
   document.getElementById('wf-url').value = w ? w.url : '';
   document.getElementById('wf-desc').value = w && w.description ? w.description : '';
-  document.getElementById('wh-modal-title').textContent = w ? 'Edit Webhook Endpoint' : 'Add Webhook Endpoint';
-  document.getElementById('wf-save-btn').textContent = w ? 'Save Changes' : 'Add Endpoint';
+  document.getElementById('wh-modal-title').textContent = w ? 'Edit webhook' : 'Add a webhook';
+  document.getElementById('wf-save-btn').textContent = w ? 'Save' : 'Add webhook';
+  metaLine('wf-meta', w);
   const evs = w && Array.isArray(w.events) && w.events.length ? w.events : WEBHOOK_EVENTS;
   document.getElementById('wf-events').innerHTML = WEBHOOK_EVENTS.map(e =>
-    '<label class="check-opt"><input type="checkbox" value="' + esc(e) + '"' + (evs.indexOf(e) !== -1 ? ' checked' : '') + '>' + esc(e) + '</label>'
+    '<label class="pick"><input type="checkbox" value="' + esc(e) + '"' + (evs.indexOf(e) !== -1 ? ' checked' : '') + '><span>' + esc(eventWord(e)) + '</span></label>'
   ).join('');
   const sel = document.getElementById('wf-scope');
   const cur = w && w.api_key_id ? w.api_key_id : '';
-  const opts = [['', 'All emails'], ['root', 'Environment key (root)']].concat(apiKeysCache.map(k => [k.id, k.label + ' (' + k.key_prefix + '…)']));
-  if (cur && !opts.some(o => o[0] === cur)) opts.push([cur, cur + ' (revoked)']);
+  const opts = [['', 'Every app'], ['root', 'Main key']].concat(apiKeysCache.map(k => [k.id, k.label + ' (' + k.key_prefix + '…)']));
+  if (cur && !opts.some(o => o[0] === cur)) opts.push([cur, cur + ' (deleted)']);
   sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
   sel.value = cur;
   initCustomSelect('wf-scope');
@@ -7245,7 +7073,7 @@ async function saveWebhook(ev) {
   const id = document.getElementById('wf-id').value;
   const url = document.getElementById('wf-url').value.trim();
   const events = Array.from(document.querySelectorAll('#wf-events input:checked')).map(x => x.value);
-  if (!events.length) { toast('Pick at least one event', false); return; }
+  if (!events.length) { toast('Tick at least one thing to call it for', false); return; }
   const desc = document.getElementById('wf-desc').value.trim();
   const scopeVal = document.getElementById('wf-scope').value;
   const existing = id ? webhooksCache.find(x => x.id === id) : null;
@@ -7268,8 +7096,8 @@ async function saveWebhook(ev) {
     }
     closeModal('wh-modal');
     await fetchWebhooks();
-    if (id) toast('Webhook updated');
-    else revealWebhookSecret('Webhook endpoint added', r.secret);
+    if (id) toast('Saved');
+    else revealWebhookSecret('Copy the secret', r.secret);
   } catch (e) {
     toast(UNCONFIRMED_TEXT[kind], false);
   } finally {
@@ -7279,29 +7107,31 @@ async function saveWebhook(ev) {
 
 function revealWebhookSecret(title, secret) {
   showReveal(title,
-    'This is the only time the signing secret is shown. Store it in your receiver now; Unsent keeps only an encrypted copy.',
-    [{ label: 'Signing secret', env: 'UNSENT_WEBHOOK_SECRET', value: secret, hint: 'Verify the <code class="mono">Unsent-Signature</code> header with it. See "How to verify a delivery" below the webhooks table.' }]);
+    'This is the only time the secret is shown. Copy it now.',
+    [{ label: 'Secret', env: 'UNSENT_WEBHOOK_SECRET', value: secret, hint: 'Your app uses it to check the <code>Unsent-Signature</code> header. The steps are under your webhooks.' }]);
 }
 
-async function toggleWebhook(id, btn) {
+async function toggleWebhook(id) {
   const w = webhooksCache.find(x => x.id === id);
   if (!w) return;
-  setBtnBusy(btn, true, '…');
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !w.is_active } });
     if (r.error) toast(failureText(r, 'change'), false);
-    else { toast(w.is_active ? 'Webhook disabled' : 'Webhook enabled'); fetchWebhooks(); }
+    else { toast(w.is_active ? 'Webhook off' : 'Webhook on'); fetchWebhooks(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
-  } finally {
-    setBtnBusy(btn, false);
   }
 }
 
 async function rotateWebhookSecret(id) {
   const w = webhooksCache.find(x => x.id === id);
   if (!w) return;
-  if (!confirm('Rotate the signing secret for ' + w.url + '? For 24 hours deliveries are signed with both the new and the old secret.')) return;
+  if (!await showConfirmModal({
+    title: 'Replace the secret?',
+    message: 'You get a new secret for ' + w.url + '. The old one keeps working for 24 hours, so you have time to change it in your app.',
+    confirmLabel: 'Replace it',
+    danger: false
+  })) return;
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/rotate-secret', { method: 'POST', body: {} });
     if (r.error) { toast(failureText(r, 'rotate_secret'), false); return; }
@@ -7310,7 +7140,7 @@ async function rotateWebhookSecret(id) {
       return;
     }
     fetchWebhooks();
-    revealWebhookSecret('New signing secret', r.secret);
+    revealWebhookSecret('Copy the new secret', r.secret);
   } catch (e) {
     toast(UNCONFIRMED_TEXT.rotate_secret, false);
   }
@@ -7320,9 +7150,9 @@ async function deleteWebhook(id) {
   const w = webhooksCache.find(x => x.id === id);
   if (!w) return;
   const ok = await showConfirmModal({
-    title: 'Delete Webhook Endpoint',
-    message: 'Delete the webhook endpoint ' + w.url + '? Pending deliveries to it are dropped' + (RECEIVED_MAIL ? ', and its addresses under Received Mail are removed.' : '.'),
-    confirmLabel: 'Delete Webhook',
+    title: 'Delete this webhook?',
+    message: 'Unsent stops calling ' + w.url + '. Calls that are still waiting are dropped' + (RECEIVED_MAIL ? ', and its addresses for received mail are removed' : '') + '. This cannot be undone.',
+    confirmLabel: 'Delete webhook',
     danger: true
   });
   if (!ok) return;
@@ -7338,25 +7168,26 @@ async function deleteWebhook(id) {
 // ── Received mail ─────────────────────────────────────────
 async function fetchInbound(btn) {
   if (!RECEIVED_MAIL) return;
-  setBtnBusy(btn, true);
-  // The Refresh button also reloads what the section needs from the other lists.
+  const seq = ++inboundFetchSeq;
+  if (btn) btn.disabled = true;
+  // The button also reloads what the section needs from the other lists.
   if (btn) { fetchProviders(); fetchWebhooks(); }
   try {
     const r = await api('/api/inbound-addresses');
+    if (seq !== inboundFetchSeq) return;
     if (!Array.isArray(r.inbound_addresses)) { inboundLoadFailed(errText(r)); return; }
     inboundCache = r.inbound_addresses;
     renderInbound();
   } catch (e) {
-    inboundLoadFailed(e.message);
+    if (seq === inboundFetchSeq) inboundLoadFailed(e.message);
   } finally {
-    setBtnBusy(btn, false);
+    if (btn) btn.disabled = false;
   }
 }
 
 function inboundLoadFailed(message) {
-  loadErrorToast('Error loading received-mail addresses: ' + message);
-  if (inboundCache) return;
-  document.getElementById('inbound-body').innerHTML = '<tr role="row"><td role="cell" colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-size:12.5px;overflow-wrap:anywhere;">Could not load the addresses: ' + escWrap(message) + '</div></div></td></tr>';
+  if (inboundCache) loadErrorToast('Error loading received-mail addresses: ' + message);
+  else document.getElementById('inbound-body').innerHTML = failedHtml('Your addresses', message, 'fetchInbound(this)');
 }
 
 // A linked provider gets its events through the main one, so an address listed under it would never raise a notice.
@@ -7371,33 +7202,28 @@ function renderInbound() {
   document.getElementById('btn-new-inbound').disabled = !inboundCache || !resendProviders().length || !webhooksCache.length;
   const missing = document.getElementById('inbound-missing');
   const first = [];
-  if (noProvider) first.push('a Resend provider under <a href="javascript:void(0)" style="color:var(--text-primary)" data-view="v-prov" onclick="switchView(this.dataset.view)">Providers</a>');
-  if (noWebhook) first.push('a webhook endpoint under Status Webhooks above');
-  missing.innerHTML = first.length ? '<div><b>Add this first:</b> ' + first.join(' and ') + '.</div>' : '';
+  if (noProvider) first.push('a Resend <a class="link" href="#providers" data-view="v-prov" onclick="return navTo(event,this.dataset.view)">provider</a>');
+  if (noWebhook) first.push('a webhook');
+  missing.innerHTML = first.length ? 'Add ' + first.join(' and ') + ' first.' : '';
   missing.style.display = first.length ? '' : 'none';
   if (!inboundCache) return;
 
-  const tb = document.getElementById('inbound-body');
+  const el = document.getElementById('inbound-body');
   if (!inboundCache.length) {
-    tb.innerHTML = '<tr role="row"><td role="cell" colspan="5"><div class="empty-state" style="padding:40px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No addresses listed</div><div style="font-size:12.5px;">Mail that Resend receives raises no notice until you add its address here.</div></div></td></tr>';
+    el.innerHTML = '<div class="blank" style="padding:16px 0"><p>No addresses yet. Mail that Resend receives raises no notice until you add its address here.</p></div>';
     return;
   }
-  tb.innerHTML = inboundCache.map(a => {
+  el.innerHTML = '<ul class="list">' + inboundCache.map(a => {
     const p = provsCache.find(x => x.id === a.provider_id);
     const w = webhooksCache.find(x => x.id === a.webhook_id);
-    const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
-    return '<tr role="row">'
-      + '<td role="cell" class="may-wrap" data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
-      + '<td role="cell" class="may-wrap" data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td role="cell" class="may-wrap" data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td role="cell" data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
-      + '<td role="cell"><div class="row-actions">'
-        + button('Edit', 'openInboundModal(this.dataset.id)')
-        + button(a.is_active ? 'Disable' : 'Enable', 'toggleInbound(this.dataset.id, this)')
-        + button('Delete', 'deleteInbound(this.dataset.id)', ' btn-subtle-danger')
-      + '</div></td>'
-    + '</tr>';
-  }).join('');
+    const off = (p && !p.is_active ? ' The provider is off, so there are no notices.' : '') + (w && !w.is_active ? ' The webhook is off, so there are no notices.' : '');
+    return '<li class="item"><div><h3 class="mono wrap hook">' + escWrap(a.address) + '</h3>'
+      + '<p class="soft small wrap">Through ' + escWrap(p ? p.name : a.provider_id) + ', to ' + escWrap(w ? w.url : a.webhook_id)
+      + (a.forward_subject ? '. With the subject' : '') + (a.is_active ? '' : '. Off') + '</p>'
+      + (off ? '<p class="small bad">' + off.trim() + '</p>' : '') + '</div>'
+      + rowMenu(a.address, a.id, [['Edit', 'openInboundModal'], [a.is_active ? 'Turn off' : 'Turn on', 'toggleInbound']], ['Delete', 'deleteInbound'])
+    + '</li>';
+  }).join('') + '</ul>';
 }
 
 function findInbound(id) { return (inboundCache || []).find(x => String(x.id) === String(id)); }
@@ -7415,12 +7241,12 @@ function openInboundModal(id) {
   const a = id ? findInbound(id) : null;
   if (id && !a) return;
   inboundEditing = a;
-  document.getElementById('inbound-modal-title').textContent = a ? 'Edit Address' : 'Add Address';
-  document.getElementById('if-save-btn').textContent = a ? 'Save Changes' : 'Add Address';
+  document.getElementById('inbound-modal-title').textContent = a ? 'Edit address' : 'Add an address';
+  document.getElementById('if-save-btn').textContent = a ? 'Save' : 'Add address';
   document.getElementById('if-address').value = a ? a.address : '';
   document.getElementById('if-subject').checked = Boolean(a && a.forward_subject);
-  const off = x => x.is_active ? '' : ' [Disabled]';
-  // Entries that can work come first, so the preselected one is not a disabled entry.
+  const off = x => x.is_active ? '' : ' (off)';
+  // Entries that can work come first, so the preselected one is not switched off.
   const activeFirst = list => list.filter(x => x.is_active).concat(list.filter(x => !x.is_active));
   fillInboundSelect('if-provider', activeFirst(resendProviders(a && a.provider_id)).map(p => [p.id, p.name + ' (' + p.id + ')' + off(p)]), a && a.provider_id);
   fillInboundSelect('if-webhook', activeFirst(webhooksCache).map(w => [w.id, w.url + (w.description ? ' (' + w.description + ')' : '') + off(w)]), a && a.webhook_id);
@@ -7449,7 +7275,7 @@ async function saveInbound(ev) {
       : await api('/api/inbound-addresses', { method: 'POST', body: body });
     if (!r.inbound_address) { toast(failureText(r, 'change'), false); return; }
     closeModal('inbound-modal');
-    toast(old ? 'Address updated' : 'Address added');
+    toast(old ? 'Saved' : 'Address added');
     fetchInbound();
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
@@ -7458,18 +7284,15 @@ async function saveInbound(ev) {
   }
 }
 
-async function toggleInbound(id, btn) {
+async function toggleInbound(id) {
   const a = findInbound(id);
   if (!a) return;
-  setBtnBusy(btn, true, '…');
   try {
     const r = await api('/api/inbound-addresses/' + encodeURIComponent(id), { method: 'PATCH', body: { is_active: !a.is_active } });
     if (!r.inbound_address) toast(failureText(r, 'change'), false);
-    else { toast(a.is_active ? 'Address disabled' : 'Address enabled'); fetchInbound(); }
+    else { toast(a.address + (a.is_active ? ' is off' : ' is on')); fetchInbound(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
-  } finally {
-    setBtnBusy(btn, false);
   }
 }
 
@@ -7477,9 +7300,9 @@ async function deleteInbound(id) {
   const a = findInbound(id);
   if (!a) return;
   const ok = await showConfirmModal({
-    title: 'Delete Address',
-    message: 'Delete ' + a.address + ' from the list? Mail to it no longer raises a notice.',
-    confirmLabel: 'Delete Address',
+    title: 'Delete this address?',
+    message: 'Your app no longer hears about mail to ' + a.address + '.',
+    confirmLabel: 'Delete address',
     danger: true
   });
   if (!ok) return;
@@ -7493,75 +7316,87 @@ async function deleteInbound(id) {
 }
 
 let deliveriesWebhookId = '';
+let deliveriesShown = ''; // the webhook whose calls are on screen
+let deliveriesFetchSeq = 0;
 
 function openDeliveries(id, keepResult) {
   const w = webhooksCache.find(x => x.id === id);
   deliveriesWebhookId = id;
   document.getElementById('whd-url').innerHTML = escWrap(w ? w.url : id);
   if (!keepResult) document.getElementById('whd-result').innerHTML = '';
-  document.getElementById('whd-body').innerHTML = '<div class="muted-note">Loading…</div>';
+  if (deliveriesShown !== id || !document.getElementById('whd-modal').open) {
+    deliveriesShown = '';
+    document.getElementById('whd-body').innerHTML = '<p class="dim">Loading…</p>';
+  }
   openModal('whd-modal');
   loadDeliveries();
 }
 
 async function testWebhook(id) {
   openDeliveries(id, true);
-  const res = document.getElementById('whd-result');
-  res.innerHTML = '<div class="result-banner"><span class="muted-note">Sending a webhook.test event…</span></div>';
+  const btn = document.getElementById('whd-test');
+  // The answer belongs to this webhook. Someone may have opened another one meanwhile.
+  const say = html => { if (deliveriesWebhookId === id) document.getElementById('whd-result').innerHTML = html; };
+  btn.disabled = true;
+  say('<p class="soft">Calling your app…</p>');
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/test', { method: 'POST', body: {} });
     if (r.error && r.delivered === undefined) {
-      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(failureText(r, 'webhook_test', '')) + '</div></div>';
+      say('<p class="bad wrap">' + escWrap(failureText(r, 'webhook_test', '')) + '</p>');
     } else if (r.delivered) {
-      res.innerHTML = '<div class="result-banner ok"><span class="rb-mark">✓</span><div><b>Test event delivered.</b> The endpoint answered HTTP ' + esc(r.status) + '.</div></div>';
+      say('<p class="good">The test call worked. Your app answered ' + esc(r.status) + '.</p>');
     } else {
-      res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div><b>Test event not delivered.</b> '
-        + (r.status ? 'The endpoint answered HTTP ' + esc(r.status) + '. ' : '')
-        + (r.error ? '<span class="mono" style="font-size:12px">' + escWrap(r.error) + '</span>' : '') + '</div></div>';
+      say('<p class="bad wrap">The test call did not work. ' + (r.status ? 'Your app answered ' + esc(r.status) + '. ' : 'No answer. ')
+        + (r.error && r.error !== 'HTTP ' + r.status ? escWrap(r.error) : '') + '</p>');
     }
   } catch (e) {
-    res.innerHTML = '<div class="result-banner bad"><span class="rb-mark">✕</span><div>' + escWrap(UNCONFIRMED_TEXT.webhook_test) + '</div></div>';
+    say('<p class="bad wrap">' + escWrap(UNCONFIRMED_TEXT.webhook_test) + '</p>');
+  } finally {
+    btn.disabled = false;
   }
-  loadDeliveries();
+  if (deliveriesWebhookId === id) loadDeliveries();
   fetchWebhooks();
 }
 
-function deliveryStatusTag(d) {
-  const st = String(d.status || (d.delivered === true ? 'delivered' : d.delivered === false ? 'failed' : 'pending'));
-  if (st === 'delivered' || st === 'success' || st === 'sent') return '<span class="status-tag tag-dispatched" style="font-size:12px"><span class="tag-dot">●</span>Delivered</span>';
-  if (st === 'failed') return '<span class="status-tag tag-failed" style="font-size:12px"><span class="tag-dot">✕</span>Failed</span>';
-  return '<span class="status-tag tag-staged" style="font-size:12px"><span class="tag-dot">○</span>' + esc(st.charAt(0).toUpperCase() + st.slice(1)) + '</span>';
+function callHtml(d) {
+  const type = String(d.event_type || '');
+  const what = { 'email.complained': 'Marked as spam', 'email.received': 'Email received', 'webhook.test': 'Test call' }[type]
+    || (/^email[.](sent|failed|bounced|delivered)$/.test(type) ? 'Email ' + eventWord(type).toLowerCase() : type);
+  const tries = d.attempts > 1 ? ', tried ' + d.attempts + ' times' : '';
+  const own = d.last_error && d.last_error !== 'HTTP ' + d.last_status ? ' ' + d.last_error : '';
+  let text;
+  if (d.status === 'pending' && !d.attempts) text = 'Not called yet.';
+  else text = (d.last_status ? 'Answered ' + d.last_status : 'No answer') + tries + '.';
+  if (d.status !== 'delivered') text += own;
+  if (d.status === 'pending' && d.next_attempt_at) {
+    const min = Math.ceil((d.next_attempt_at - Date.now()) / 60000);
+    text += (/[.]$/.test(text) ? '' : '.') + ' Next try ' + (min < 1 ? 'any moment' : min < 60 ? 'in ' + min + ' min' : 'at ' + fmt(d.next_attempt_at)) + '.';
+  }
+  if (d.status === 'failed') text += (/[.]$/.test(text) ? '' : '.') + ' No more tries.';
+  const t = d.updated_at || d.created_at;
+  return '<li class="item"><div><h3>' + esc(what) + '</h3><p class="small wrap ' + (d.status === 'failed' ? 'bad' : 'soft') + '">' + escWrap(text) + '</p>'
+    + (d.event_id ? '<p class="mono dim small wrap">' + esc(d.event_id) + '</p>' : '') + '</div>'
+    + (t ? '<time class="dim small" title="' + esc(fmt(t)) + '">' + ago(t) + '</time>' : '') + '</li>';
 }
 
 async function loadDeliveries() {
   const id = deliveriesWebhookId;
   const box = document.getElementById('whd-body');
   if (!id || !box) return;
+  const seq = ++deliveriesFetchSeq;
+  const failed = function(message) {
+    if (deliveriesShown === id) loadErrorToast('Error loading the calls: ' + message);
+    else box.innerHTML = failedHtml('The calls', message, 'loadDeliveries()');
+  };
   try {
     const r = await api('/api/webhooks/' + encodeURIComponent(id) + '/deliveries?limit=50');
-    if (r.error) { box.innerHTML = '<div class="muted-note" style="overflow-wrap:anywhere">' + escWrap(errText(r)) + '</div>'; return; }
-    const list = r.deliveries || [];
-    if (!list.length) { box.innerHTML = '<div class="empty-state" style="padding:32px 12px"><div style="font-size:12.5px;">No deliveries yet. Send a test event or an email to see attempts here.</div></div>'; return; }
-    box.innerHTML = '<div class="table-container docs-table"><table class="int-table stack-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th><th role="columnheader">Event</th><th role="columnheader">Result</th><th role="columnheader">HTTP</th><th role="columnheader">Attempts</th><th role="columnheader">Error / next retry</th></tr></thead><tbody role="rowgroup">'
-      + list.map(function(d) {
-          const t = d.attempted_at || d.last_attempt_at || d.updated_at || d.created_at;
-          const evType = d.event_type || d.type || (d.event && d.event.type) || '—';
-          const http = d.last_status !== undefined ? d.last_status : d.response_status !== undefined ? d.response_status : d.http_status !== undefined ? d.http_status : d.status_code;
-          const attempts = d.attempts !== undefined ? d.attempts : d.attempt;
-          const err = d.error || d.last_error || '';
-          const next = (d.status === 'pending' && d.next_attempt_at) ? 'retry ' + fmt(d.next_attempt_at) : '';
-          return '<tr role="row">'
-            + '<td role="cell" data-label="Time"><div>' + fmtTimeCell(t) + '</div></td>'
-            + '<td role="cell" data-label="Event" class="mono" style="font-size:12px"><div>' + esc(evType) + (d.event_id ? '<div class="cell-sub">' + esc(d.event_id) + '</div>' : '') + '</div></td>'
-            + '<td role="cell" data-label="Result"><div>' + deliveryStatusTag(d) + '</div></td>'
-            + '<td role="cell" data-label="HTTP" class="mono" style="font-size:12px"><div>' + (http === null || http === undefined ? '—' : esc(String(http))) + '</div></td>'
-            + '<td role="cell" data-label="Attempts" class="mono" style="font-size:12px"><div>' + (attempts === undefined || attempts === null ? '—' : esc(String(attempts))) + '</div></td>'
-            + '<td role="cell" data-label="Error / next retry" class="mono" style="font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere"><div>' + escWrap([err, next].filter(Boolean).join(' · ') || '—') + '</div></td>'
-          + '</tr>';
-        }).join('')
-      + '</tbody></table></div>';
+    if (seq !== deliveriesFetchSeq) return;
+    if (!Array.isArray(r.deliveries)) { failed(errText(r)); return; }
+    deliveriesShown = id;
+    box.innerHTML = r.deliveries.length ? '<ul class="list">' + r.deliveries.map(callHtml).join('') + '</ul>'
+      : '<p class="soft">No calls yet. Send a test call or an email to see one here.</p>';
   } catch (e) {
-    box.innerHTML = '<div class="muted-note" style="overflow-wrap:anywhere">Could not load deliveries: ' + escWrap(e.message) + '</div>';
+    if (seq === deliveriesFetchSeq) failed(e.message);
   }
 }
 
@@ -7578,7 +7413,7 @@ const WEBHOOK_VERIFY_SNIPPET = [
   "  const expected = crypto.createHmac('sha256', secret) // full secret, incl. whsec_",
   "    .update(id + '.' + ts + '.' + rawBody)",
   "    .digest('hex');",
-  "  // During a rotation the header holds two signatures: 'v1=<new> v1=<old>'",
+  "  // For 24 hours after the secret was replaced there are two signatures: 'v1=<new> v1=<old>'",
   "  return sigHeader.split(' ').some((part) => {",
   "    const sig = part.startsWith('v1=') ? part.slice(3) : '';",
   "    return sig.length === expected.length &&",
