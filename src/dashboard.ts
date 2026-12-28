@@ -507,6 +507,15 @@ export function renderDashboard(receivedMail: boolean): string {
         .mail-table .c-status, .mail-table .c-circuit { width: 102px; }
         .mail-table .c-time { width: 78px; }
       }
+      /* The logs have one column more. */
+      @container (max-width: 960px) {
+        .logs-table th, .logs-table td { padding-left: 8px; padding-right: 8px; }
+        .logs-table .c-caret { width: 32px; }
+        .logs-table .c-to { width: 21%; }
+        .logs-table .c-status, .logs-table .c-circuit { width: 110px; }
+        .logs-table .c-attempts { width: 86px; }
+        .logs-table .c-time { width: 78px; }
+      }
       .mail-table .c-to .clamp-2 { font-size: 13px; }
     }
 
@@ -521,6 +530,9 @@ export function renderDashboard(receivedMail: boolean): string {
       overflow: hidden;
       overflow-wrap: anywhere;
     }
+
+    /* Not a box of its own, so a subject without spaces can start right after it. */
+    .clamp-2 .prio-badge { display: inline; }
 
     .subject-line { display: flex; align-items: center; gap: 6px; }
     .subject-line .clamp-2 { min-width: 0; }
@@ -2052,6 +2064,7 @@ export function renderDashboard(receivedMail: boolean): string {
       background: var(--bg-subtle);
       border: 1px solid var(--border-subtle);
       color: var(--text-primary);
+      text-align: left;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -2272,9 +2285,21 @@ export function renderDashboard(receivedMail: boolean): string {
     }
     /* Long names and addresses wrap before a table outgrows its card. */
     .stack-table .may-wrap { overflow-wrap: anywhere; min-width: 130px; }
+    /* A width in px, because a percentage does not count while the table works out its columns. */
+    .addr-chips .meta-chip { max-width: 220px; }
     @media (min-width: 861px) and (max-width: 1160px) {
       .stack-table:not(.mail-table) th, .stack-table:not(.mail-table) td { padding-left: 10px; padding-right: 10px; }
       .stack-table:not(.mail-table) th { white-space: normal; }
+      .addr-chips .meta-chip { max-width: 150px; }
+    }
+    @media (min-width: 861px) and (max-width: 960px) {
+      .stack-table .may-wrap { min-width: 110px; }
+      .stack-table:not(.mail-table) .status-tag { white-space: normal; }
+      .addr-chips .meta-chip { max-width: 110px; }
+    }
+    /* Room for all buttons on one line; long names may still take it back. */
+    @media (min-width: 1240px) {
+      .prov-table .c-actions { width: 306px; }
     }
     .root-row td { background: var(--bg-subtle); }
     .root-row:hover td { background: var(--bg-subtle); }
@@ -2556,10 +2581,15 @@ export function renderDashboard(receivedMail: boolean): string {
       .mail-table .c-caret { position: absolute; top: 4px; right: 8px; padding: 0; }
       .mail-table .caret-btn { width: 44px; height: 44px; }
       .mail-table .c-to, .mail-table .c-subject { padding-right: 38px; }
-      .mail-table .c-to .clamp-2 { display: block; }
+      /* A 60-character address in full, but many recipients in a few lines; the opened mail has them all. */
+      .mail-table .c-to .clamp-2 { -webkit-line-clamp: 3; }
+      .stack-table .status-tag { white-space: normal; }
+      .addr-chips .meta-chip { max-width: 100%; }
       .mail-table .detail-row { padding: 0; }
       .stack-table .url-cell { max-width: none; }
     }
+    @media (max-width: 520px) { .mail-table .c-to .clamp-2 { -webkit-line-clamp: 5; } }
+    @media (max-width: 360px) { .mail-table .c-to .clamp-2 { -webkit-line-clamp: 7; } }
     @media (max-width: 768px) {
       .drawer-body {
         padding: 14px 12px;
@@ -2788,7 +2818,7 @@ export function renderDashboard(receivedMail: boolean): string {
           </div>
         </div>
         <div class="table-container">
-          <table class="stack-table" role="table">
+          <table class="stack-table prov-table" role="table">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" style="width:36px">#</th>
@@ -2851,7 +2881,7 @@ export function renderDashboard(receivedMail: boolean): string {
         </div>
         <div class="logs-filter-chips" id="lf-meta-chips"></div>
         <div class="table-container">
-          <table class="mail-table stack-table" role="table">
+          <table class="mail-table logs-table stack-table" role="table">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" class="c-caret"></th>
@@ -4394,7 +4424,7 @@ function renderProvs(provs) {
       + '<td role="cell" data-label="From Address" class="mono may-wrap" style="font-size:13px"><div>' + esc(p.from_email || '—') + '</div></td>'
       + '<td role="cell" data-label="Daily Quota"><div>' + qbar(p.daily_sent_count || 0, p.daily_limit || 0) + '</div></td>'
       + '<td role="cell" data-label="Status"><div>' + ab + '</div></td>'
-      + '<td role="cell"><div class="row-actions">'
+      + '<td role="cell" class="c-actions"><div class="row-actions">'
         + setDefBtn
         + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openTestProv(\\'' + esc(p.id) + '\\')">Test</button>'
         + '<button class="btn-subtle" style="height:28px;font-size:12px;" onclick="openEditProv(\\'' + esc(p.id) + '\\')">Edit</button>'
@@ -4867,7 +4897,7 @@ function renderLogRow(e, pfx, cols) {
   return '<tr role="row" onclick="toggleDetail(\\'' + esc(e.id) + '\\',\\'' + pfx + '\\')">'
     + '<td role="cell" class="c-caret"><button type="button" class="caret-btn" id="caret-' + bid + '" aria-expanded="false" aria-controls="detail-' + bid + '" aria-label="' + esc(subject) + '">▶</button></td>'
     + cell('to', 'Recipient', '<span class="mono clamp-2" style="font-weight:500">' + esc(to) + '</span>')
-    + cell('subject', 'Subject', '<div class="subject-line"><span class="clamp-2">' + (pbadge(e.priority) ? pbadge(e.priority) + ' ' : '') + esc(subject) + '</span>' + attBadge + '</div>' + metaChips(e.metadata, 3, true))
+    + cell('subject', 'Subject', '<div class="subject-line"><span class="clamp-2">' + (pbadge(e.priority) ? pbadge(e.priority) + '&nbsp;' : '') + esc(subject) + '</span>' + attBadge + '</div>' + metaChips(e.metadata, 3, true))
     + cell('status', 'Status', sbadge(e))
     + cell('circuit', 'Circuit', tbadge(e.provider_used || 'auto'))
     + (cols === 7 ? cell('attempts', 'Failed attempts', '<span class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</span>') : '')
@@ -7248,7 +7278,7 @@ function addrChipsCell(list) {
   if (!list) return '<span class="muted-note">Any sender</span>';
   const shown = list.slice(0, 3).map(a => '<span class="meta-chip" title="' + esc(a) + '">' + esc(a) + '</span>').join('');
   const more = list.length > 3 ? '<span class="meta-chip-more" title="' + esc(list.slice(3).join(', ')) + '">+' + (list.length - 3) + '</span>' : '';
-  return '<div class="meta-chips" style="margin-top:0">' + shown + more + '</div>';
+  return '<div class="meta-chips addr-chips" style="margin-top:0">' + shown + more + '</div>';
 }
 
 function renderApiKeys(supported) {
@@ -7272,7 +7302,7 @@ function renderApiKeys(supported) {
     html += '<tr role="row"><td role="cell" colspan="7"><div class="empty-state" style="padding:32px 20px"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No managed keys yet</div><div style="font-size:12.5px;">Create one key per app or instance, optionally limited to its sender addresses.</div></div></td></tr>';
   } else {
     html += apiKeysCache.map(k => '<tr role="row">'
-      + '<td role="cell" data-label="Label"><div><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></div></td>'
+      + '<td role="cell" class="may-wrap" data-label="Label"><div><b>' + esc(k.label) + '</b><div class="cell-sub">' + esc(k.id) + '</div></div></td>'
       + '<td role="cell" data-label="Key" class="mono" style="font-size:12.5px"><div>' + esc(k.key_prefix) + '…</div></td>'
       + '<td role="cell" data-label="Allowed Senders"><div>' + addrChipsCell(k.allowed_from) + '</div></td>'
       + '<td role="cell" data-label="Status"><div>' + activeTag(k.is_active) + '</div></td>'
@@ -7522,9 +7552,9 @@ function renderWebhooks() {
     return;
   }
   tb.innerHTML = webhooksCache.map(w => '<tr role="row">'
-    + '<td role="cell" data-label="Endpoint"><div><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></div></td>'
+    + '<td role="cell" class="may-wrap" data-label="Endpoint"><div><div class="url-cell">' + escWrap(w.url) + '</div><div class="cell-sub">' + (w.description ? '<span style="overflow-wrap:anywhere">' + escWrap(w.description) + '</span> · ' : '') + esc(w.id) + '</div></div></td>'
     + '<td role="cell" data-label="Events"><div>' + whEventsCell(w.events) + '</div></td>'
-    + '<td role="cell" data-label="Scope"><div>' + whScopeLabel(w.api_key_id) + '</div></td>'
+    + '<td role="cell" class="may-wrap" data-label="Scope"><div>' + whScopeLabel(w.api_key_id) + '</div></td>'
     + '<td role="cell" data-label="Status"><div>' + activeTag(w.is_active) + '</div></td>'
     + '<td role="cell" data-label="Last Delivery"><div>' + whLastCell(w) + '</div></td>'
     + '<td role="cell"><div class="row-actions">'
@@ -7709,9 +7739,9 @@ function renderInbound() {
     const w = webhooksCache.find(x => x.id === a.webhook_id);
     const button = (label, call, cls) => '<button class="btn-subtle btn-xs' + (cls || '') + '" data-id="' + esc(a.id) + '" aria-label="' + esc(label + ' ' + a.address) + '" onclick="' + call + '">' + label + '</button>';
     return '<tr role="row">'
-      + '<td role="cell" data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
-      + '<td role="cell" data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
-      + '<td role="cell" data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td role="cell" class="may-wrap" data-label="Address"><div><div class="url-cell">' + escWrap(a.address) + '</div>' + (a.forward_subject ? '<div class="muted-note">Subject included</div>' : '') + '</div></td>'
+      + '<td role="cell" class="may-wrap" data-label="Provider"><div>' + esc(p ? p.name : a.provider_id) + '<div class="cell-sub" style="overflow-wrap:anywhere">' + escWrap(a.provider_id) + '</div>' + (p && !p.is_active ? '<div class="muted-note">Provider is disabled: no notices</div>' : '') + '</div></td>'
+      + '<td role="cell" class="may-wrap" data-label="Webhook"><div><div class="url-cell">' + escWrap(w ? w.url : a.webhook_id) + '</div>' + (w && !w.is_active ? '<div class="muted-note">Webhook is disabled: no notices</div>' : '') + '</div></td>'
       + '<td role="cell" data-label="Status"><div>' + activeTag(a.is_active) + '</div></td>'
       + '<td role="cell"><div class="row-actions">'
         + button('Edit', 'openInboundModal(this.dataset.id)')
