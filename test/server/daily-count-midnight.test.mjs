@@ -485,3 +485,99 @@ describe('daily count midnight reset (cases and edge conditions)', () => {
     });
   });
 });
+
+describe('releaseProviderDailyQuota across midnight UTC', () => {
+  test('a send reserved before 00:00 UTC that fails after rollover does not lower the new day count', async () => {
+    await withFakeClock('2026-06-01T23:59:59.000Z', async (setTime) => {
+      const db = createDb();
+      db.seed({ id: 'p1', daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-01' });
+
+      // Pre-midnight send reserves slot 2/2 on 2026-06-01.
+      const resA = await providersMod.reserveProviderDailyQuotaWithDate(db.d1, 'p1');
+      assert.deepEqual(resA, { reserved: true, resetDate: '2026-06-01' });
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 2, last_reset_date: '2026-06-01' });
+
+      // Midnight passes; new-day request resets and fills 2026-06-02 (2/2).
+      setTime('2026-06-02T00:00:01.000Z');
+      await providersMod.getActiveProviders(db.d1);
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), true);
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), true);
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 2, last_reset_date: '2026-06-02' });
+
+      // Pre-midnight send fails now and releases with its reserved date.
+      await providersMod.releaseProviderDailyQuota(db.d1, 'p1', resA.resetDate);
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 2, last_reset_date: '2026-06-02' });
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), false);
+    });
+  });
+
+  test('same-day release still returns the reserved slot', async () => {
+    await withFakeClock('2026-06-01T12:00:00.000Z', async () => {
+      const db = createDb();
+      db.seed({ id: 'p1', daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-01' });
+
+      const res = await providersMod.reserveProviderDailyQuotaWithDate(db.d1, 'p1');
+      assert.deepEqual(res, { reserved: true, resetDate: '2026-06-01' });
+      assert.equal(db.row('p1').daily_sent_count, 2);
+
+      await providersMod.releaseProviderDailyQuota(db.d1, 'p1', res.resetDate);
+      assert.equal(db.row('p1').daily_sent_count, 1);
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), true);
+    });
+  });
+
+  test('reserve returns the actual row date when rollover happened between read and reserve', async () => {
+    await withFakeClock('2026-06-01T23:59:59.000Z', async (setTime) => {
+      const db = createDb();
+      db.seed({ id: 'p1', daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-01' });
+
+      // Send A read provider on 2026-06-01; before it reserves, midnight rolls over and Send B uses 1 slot.
+      await providersMod.getActiveProviders(db.d1);
+      setTime('2026-06-02T00:00:01.000Z');
+      await providersMod.getActiveProviders(db.d1);
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), true);
+
+      const resA = await providersMod.reserveProviderDailyQuotaWithDate(db.d1, 'p1');
+      assert.deepEqual(resA, { reserved: true, resetDate: '2026-06-02' });
+      assert.equal(db.row('p1').daily_sent_count, 2);
+
+      // Releasing Send A releases its actual 2026-06-02 slot, leaving Send B's 1 counted.
+      await providersMod.releaseProviderDailyQuota(db.d1, 'p1', resA.resetDate);
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-02' });
+    });
+  });
+
+  test('release with NULL reserved date does not lower a rolled-over day count', async () => {
+    await withFakeClock('2026-06-01T23:59:59.000Z', async (setTime) => {
+      const db = createDb();
+      db.seed({ id: 'p1', daily_limit: 2, daily_sent_count: 0, last_reset_date: '2026-06-01' });
+      db.forceNullResetDate('p1');
+
+      const resA = await providersMod.reserveProviderDailyQuotaWithDate(db.d1, 'p1');
+      assert.deepEqual(resA, { reserved: true, resetDate: null });
+
+      setTime('2026-06-02T00:00:01.000Z');
+      await providersMod.getActiveProviders(db.d1);
+      assert.equal(await providersMod.reserveProviderDailyQuota(db.d1, 'p1'), true);
+
+      await providersMod.releaseProviderDailyQuota(db.d1, 'p1', resA.resetDate);
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-02' });
+    });
+  });
+
+  test('release after midnight before rollover lowers yesterday and next read still resets to 0', async () => {
+    await withFakeClock('2026-06-01T23:59:59.000Z', async (setTime) => {
+      const db = createDb();
+      db.seed({ id: 'p1', daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-01' });
+
+      const resA = await providersMod.reserveProviderDailyQuotaWithDate(db.d1, 'p1');
+      setTime('2026-06-02T00:00:01.000Z');
+      await providersMod.releaseProviderDailyQuota(db.d1, 'p1', resA.resetDate);
+      assert.deepEqual(db.row('p1'), { daily_limit: 2, daily_sent_count: 1, last_reset_date: '2026-06-01' });
+
+      const active = await providersMod.getActiveProviders(db.d1);
+      assert.equal(active[0].last_reset_date, '2026-06-02');
+      assert.equal(active[0].daily_sent_count, 0);
+    });
+  });
+});

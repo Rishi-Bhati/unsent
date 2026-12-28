@@ -287,26 +287,46 @@ export async function getActiveProviderByEmail(db: D1Database, fromEmail: string
 
 /**
  * Atomically reserve 1 unit of daily send quota before dispatching an email.
+ * Returns the provider's `last_reset_date` when reserved so a failed attempt can
+ * only release quota for the same UTC day.
+ */
+export async function reserveProviderDailyQuotaWithDate(
+  db: D1Database,
+  providerId: string
+): Promise<{ reserved: true; resetDate: string | null } | { reserved: false }> {
+  const row = await db.prepare(
+    `UPDATE providers
+     SET daily_sent_count = daily_sent_count + 1, updated_at = ?1
+     WHERE id = ?2 AND (daily_limit <= 0 OR daily_sent_count < daily_limit)
+     RETURNING last_reset_date`
+  ).bind(Date.now(), providerId).first<{ last_reset_date: string | null }>();
+  if (!row) return { reserved: false };
+  return { reserved: true, resetDate: row.last_reset_date };
+}
+
+/**
+ * Atomically reserve 1 unit of daily send quota before dispatching an email.
  * Returns true if quota was reserved (unlimited or under daily_limit), false if exhausted.
  */
 export async function reserveProviderDailyQuota(db: D1Database, providerId: string): Promise<boolean> {
-  const res = await db.prepare(
-    `UPDATE providers
-     SET daily_sent_count = daily_sent_count + 1, updated_at = ?1
-     WHERE id = ?2 AND (daily_limit <= 0 OR daily_sent_count < daily_limit)`
-  ).bind(Date.now(), providerId).run();
-  return (res.meta?.changes ?? 0) === 1;
+  return (await reserveProviderDailyQuotaWithDate(db, providerId)).reserved;
 }
 
 /**
  * Release 1 unit of previously reserved daily send quota after a failed send attempt.
+ * Matches `reservedDate` (`last_reset_date`) so a send started before 00:00 UTC never
+ * lowers the next day's count.
  */
-export async function releaseProviderDailyQuota(db: D1Database, providerId: string): Promise<void> {
+export async function releaseProviderDailyQuota(
+  db: D1Database,
+  providerId: string,
+  reservedDate: string | null
+): Promise<void> {
   await db.prepare(
     `UPDATE providers
      SET daily_sent_count = MAX(0, daily_sent_count - 1), updated_at = ?1
-     WHERE id = ?2`
-  ).bind(Date.now(), providerId).run();
+     WHERE id = ?2 AND last_reset_date IS ?3`
+  ).bind(Date.now(), providerId, reservedDate).run();
 }
 
 /**

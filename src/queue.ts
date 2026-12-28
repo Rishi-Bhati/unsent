@@ -30,7 +30,7 @@ import {
   getActiveProviders,
   getProviderById,
   sendEmailViaProvider,
-  reserveProviderDailyQuota,
+  reserveProviderDailyQuotaWithDate,
   releaseProviderDailyQuota,
   type ProviderRecord,
   type ProviderSendResult,
@@ -365,14 +365,16 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
     };
     tries.push(entry);
 
+    let reservedDate: string | null = null;
     // The place in the daily limit is taken before sending, so that parallel workers can't exceed it.
     if (provider) {
-      const problem = await reserveQuota(env, provider);
-      if (problem) {
-        console.log(`Provider "${provider.name}" skipped: ${problem}`);
-        Object.assign(entry, { outcome: 'temporary', error: problem });
+      const quota = await reserveQuota(env, provider);
+      if (quota.error !== null) {
+        console.log(`Provider "${provider.name}" skipped: ${quota.error}`);
+        Object.assign(entry, { outcome: 'temporary', error: quota.error });
         continue;
       }
+      reservedDate = quota.resetDate;
     }
 
     entry.outcome = 'trying';
@@ -387,14 +389,14 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
       stillOurs = await saveHistory(env, email, [...history, ...tries]);
     } catch (err) {
       console.error(`Could not record the try for email ${email.id}; not sending:`, err);
-      if (provider) await releaseQuota(env, provider);
+      if (provider) await releaseQuota(env, provider, reservedDate);
       Object.assign(entry, { outcome: 'temporary', error: 'The try could not be recorded in the database, so nothing was sent' });
       delete entry.key;
       break;
     }
     if (!stillOurs) {
       console.error(`Email ${email.id} was taken over by another run; not sending.`);
-      if (provider) await releaseQuota(env, provider);
+      if (provider) await releaseQuota(env, provider, reservedDate);
       return;
     }
 
@@ -409,7 +411,7 @@ async function processEmail(run: QueueRun, email: EmailRow, isFirst: boolean): P
       console.error(`"${route.name}" failed for email ${email.id}:`, err.message);
       Object.assign(entry, { outcome: err.kind, error: clipError(err.message) });
       if (err.kind !== 'unknown') {
-        if (provider) await releaseQuota(env, provider);
+        if (provider) await releaseQuota(env, provider, reservedDate);
         continue;
       }
       // The mail may have been accepted: no other provider, and its place in the daily limit stays taken.
@@ -583,19 +585,20 @@ async function findRoutes(env: Env, email: EmailRow): Promise<{ routes: Route[];
   };
 }
 
-/** Take one place in the provider's daily limit. Returns why that is not possible. */
-async function reserveQuota(env: Env, provider: ProviderRecord): Promise<string | null> {
+/** Take one place in the provider's daily limit. Returns why that is not possible, or the reserved UTC day. */
+async function reserveQuota(env: Env, provider: ProviderRecord): Promise<{ error: string } | { error: null; resetDate: string | null }> {
   try {
-    if (await reserveProviderDailyQuota(env.DB, provider.id)) return null;
-    return `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)`;
+    const res = await reserveProviderDailyQuotaWithDate(env.DB, provider.id);
+    if (res.reserved) return { error: null, resetDate: res.resetDate };
+    return { error: `Daily limit reached (${provider.daily_limit}/${provider.daily_limit} sent today)` };
   } catch (err) {
     console.error(`Failed to reserve daily quota for provider "${provider.id}":`, err);
-    return 'The daily limit could not be read from the database';
+    return { error: 'The daily limit could not be read from the database' };
   }
 }
 
-async function releaseQuota(env: Env, provider: ProviderRecord): Promise<void> {
-  await releaseProviderDailyQuota(env.DB, provider.id).catch((err) => {
+async function releaseQuota(env: Env, provider: ProviderRecord, reservedDate: string | null): Promise<void> {
+  await releaseProviderDailyQuota(env.DB, provider.id, reservedDate).catch((err) => {
     console.error(`Failed to release daily quota for provider "${provider.id}":`, err);
   });
 }
