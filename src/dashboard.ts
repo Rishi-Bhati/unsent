@@ -199,7 +199,7 @@ section+section{margin-top:56px}
 /* ---------- filters ---------- */
 .find{display:flex;gap:8px;margin-bottom:12px}
 .search{flex:1;position:relative} .search svg{position:absolute;inset-inline-start:14px;top:14px;color:var(--ink-3);pointer-events:none}
-.search input{padding-inline-start:42px}
+.search input[type=search]{padding-inline-start:44px}
 .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-inline:-4px;padding:4px}
 .tabs button{flex:none;min-height:44px;padding:0 14px;border-radius:10px;color:var(--ink-2);font-weight:500}
 .tabs button:hover{background:var(--raised)}
@@ -250,6 +250,21 @@ dialog.panel{margin:0 0 0 auto;width:min(640px,100vw);height:100dvh;max-height:n
 .paper h4{margin:0 0 12px;font-size:22px} .paper p{margin:0 0 12px} .paper span{display:inline-block;background:#1b1b1c;color:#fff;border-radius:6px;padding:10px 16px}
 .kv{display:grid;grid-template-columns:minmax(96px,150px) minmax(0,1fr);gap:12px 16px;font-size:15px} .kv dt{color:var(--ink-3)}
 .kv button{text-decoration:underline;margin-inline-start:8px}
+
+.steps code{font-size:14px}
+.steps:has(+.ev>.steps)>li:last-child{padding-bottom:22px}
+.steps:has(+.ev>.steps)>li:last-child::before{content:"";position:absolute;left:9px;top:24px;bottom:2px;width:2px;background:var(--line)}
+.ev{margin-top:-20px} .ev>p{margin-top:12px}
+.paper{padding:0;overflow:hidden} .paper iframe{display:block;width:100%;height:480px;border:0}
+.code.source pre{max-height:480px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.files{display:grid;gap:8px} .files li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+.kv dd{overflow-wrap:anywhere} .kv button{min-height:44px;margin-block:-12px}
+button.chip{min-height:44px} .on-now:not(:empty){margin:4px 0 12px}
+.with-btn{display:flex;gap:8px} .with-btn input{flex:1} .f>label{font-weight:500;font-size:15px}
+.tabs span:empty{display:none}
+.queue-split{padding:4px 0 12px;color:var(--ink-2)}
+#logs-body[aria-busy=true]>.list{opacity:.5}
+#logs-body:has(.blank,.ghost)+.pager{display:none}
 
 /* ---------- code ---------- */
 .code{position:relative;border-radius:14px;background:#1b1b1d;color:#ececed}
@@ -2498,72 +2513,37 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
     </div>
 
     <!-- ── VIEW: LOGS ───────────────────────────────────────────── -->
-    <div id="v-logs" class="old view">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Delivery Logs</h2>
-          <div style="display:flex;gap:8px;">
-            <button class="btn-subtle" onclick="exportCsv(currentLogsCache)">Export CSV</button>
-            <button class="btn-subtle" onclick="exportJsonl(currentLogsCache)">Export JSONL</button>
-          </div>
-        </div>
-        <div class="toolbar-bar">
-          <div class="logs-toolbar-group">
-            <div class="search-box-wrapper">
-              <span class="search-box-icon">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-              </span>
-              <input class="toolbar-search-input" type="text" id="lf-q" placeholder="Filter by recipient, subject, or ID…" onkeydown="if(event.key==='Enter') applyLogsFilter();" />
-            </div>
-            <div style="min-width:145px;">
-              <select id="lf-status" onchange="applyLogsFilter()">
-                <option value="">All Statuses</option>
-                <option value="queued">Queued</option>
-                <option value="sending">Sending</option>
-                <option value="sent">Delivered</option>
-                <option value="failed">Failed</option>
-              </select>
-            </div>
-            <div style="min-width:140px;">
-              <select id="lf-prio" onchange="applyLogsFilter()">
-                <option value="">All Priorities</option>
-                <option value="high">High</option>
-                <option value="normal">Normal</option>
-                <option value="bulk">Bulk</option>
-              </select>
-            </div>
-            <input class="toolbar-search-input meta-filter-input" type="text" id="lf-meta" placeholder="metadata key=value" title="Filter by metadata: type key=value and press Enter (up to 5, all must match)" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter'){event.preventDefault();addMetaFilterFromInput();}" />
-            <button class="btn-subtle" id="btn-lf-apply" onclick="applyLogsFilter(this)">Filter</button>
-            <button class="btn-subtle" id="btn-lf-reset" onclick="resetLogsFilter()" style="display:none;">Clear</button>
-          </div>
-        </div>
-        <div class="logs-filter-chips" id="lf-meta-chips"></div>
-        <div class="table-container">
-          <table class="mail-table logs-table stack-table" role="table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" class="c-caret"></th>
-                <th role="columnheader" class="c-to">Recipient</th>
-                <th role="columnheader" class="c-subject">Subject</th>
-                <th role="columnheader" class="c-status">Status</th>
-                <th role="columnheader" class="c-circuit">Circuit</th>
-                <th role="columnheader" class="c-attempts">Failed attempts</th>
-                <th role="columnheader" class="c-time">Time (local)</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" id="logs-body">
-              <tr role="row"><td role="cell" colspan="7"><div class="empty-state load-note">Loading…</div></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="pagination-bar">
-          <span id="pag-info">Loading…</span>
-          <div style="display:flex;gap:8px;">
-            <button class="btn-subtle" id="btn-prev" onclick="prevLogs()" disabled>Previous</button>
-            <button class="btn-subtle" id="btn-next" onclick="nextLogs()" disabled>Next</button>
-          </div>
-        </div>
+    <div id="v-logs" class="view">
+      <div class="head"><h1>Emails</h1><div class="row-btns">
+        <button type="button" class="icon" onclick="fetchLogs(this)" aria-label="Refresh">${icon('again')}</button>
+        <details class="menu"><summary class="btn">Export</summary><div>
+          <button type="button" onclick="exportCsv(currentLogsCache)">Export as CSV</button>
+          <button type="button" onclick="exportJsonl(currentLogsCache)">Export as JSON lines</button>
+        </div></details>
+      </div></div>
+      <div class="find">
+        <div class="search">${icon('search')}<input type="search" id="lf-q" placeholder="Address, subject or ID" aria-label="Search emails" autocomplete="off" oninput="searchSoon()" onkeydown="if(event.key==='Enter')applyLogsFilter()" /></div>
+        <button type="button" class="btn" id="btn-filters" aria-expanded="false" aria-controls="more-filters" onclick="toggleFilters()">Filters</button>
       </div>
+      <div class="more-filters" id="more-filters" hidden>
+        <div class="f"><span id="lf-prio-label">Priority</span><select id="lf-prio" aria-labelledby="lf-prio-label" onchange="applyLogsFilter()"><option value="">Any</option><option value="high">High</option><option value="normal">Normal</option><option value="bulk">Bulk</option></select></div>
+        <div class="f"><label for="lf-meta">Your own label</label><div class="with-btn"><input type="text" id="lf-meta" class="mono" placeholder="project=website" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter'){event.preventDefault();addMetaFilterFromInput();}" /><button type="button" class="btn" id="btn-lf-apply" onclick="addMetaFilterFromInput()">Add</button></div><small>Any metadata your app sent, up to 5 at once</small></div>
+      </div>
+      <input type="hidden" id="lf-status" value="" />
+      <div class="tabs" id="lf-tabs" role="group" aria-label="Status">
+        <button type="button" data-st="" aria-pressed="true" onclick="pickStatus(this)">All<span></span></button>
+        <button type="button" data-st="queued" aria-pressed="false" onclick="pickStatus(this)">Queued<span></span></button>
+        <button type="button" data-st="sending" aria-pressed="false" onclick="pickStatus(this)">Sending<span></span></button>
+        <button type="button" data-st="sent" aria-pressed="false" onclick="pickStatus(this)">Sent<span></span></button>
+        <button type="button" data-st="failed" aria-pressed="false" onclick="pickStatus(this)">Failed<span></span></button>
+      </div>
+      <div class="chips on-now" id="lf-meta-chips"></div>
+      <p class="queue-split" id="queue-split" hidden></p>
+      <div id="logs-body">${GHOST}</div>
+      <div class="pager"><span id="pag-info">Loading…</span><span class="row-btns">
+        <button type="button" class="btn" id="btn-prev" onclick="prevLogs()" disabled>Newer</button>
+        <button type="button" class="btn" id="btn-next" onclick="nextLogs()" disabled>Older</button>
+      </span></div>
     </div>
 
     <!-- ── VIEW: KEYS & WEBHOOKS ────────────────────────────────── -->
@@ -3075,23 +3055,16 @@ ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ───�
 </div>
 
 <!-- ── MODAL: CONFIRM ACTION ──────────────────────────────────── -->
-<div class="modal-overlay" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" onclick="if(event.target===this)resolveConfirm(false)">
-  <div class="modal-card" style="max-width:440px;">
-    <div class="modal-header">
-      <h3 class="modal-title" id="confirm-title">Confirm Action</h3>
-      <button type="button" class="btn-subtle" style="height:28px;width:28px;padding:0;" onclick="resolveConfirm(false)" aria-label="Close">✕</button>
-    </div>
-    <div class="modal-body">
-      <p id="confirm-message" style="font-size:13.5px;color:var(--text-primary);line-height:1.5;margin:0;overflow-wrap:anywhere;"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn-subtle" id="confirm-cancel-btn" onclick="resolveConfirm(false)">Cancel</button>
-        <button type="button" class="btn-subtle btn-danger-solid" id="confirm-ok-btn" onclick="resolveConfirm(true)">Confirm</button>
-      </div>
-    </div>
-  </div>
 </div>
-
-</div>
+<dialog id="confirm-modal" role="alertdialog" data-close="cancelConfirm" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+  <div class="dh"><h2 id="confirm-title"></h2><button type="button" class="icon" onclick="cancelConfirm()" aria-label="Close">${icon('x')}</button></div>
+  <div class="db"><p id="confirm-message" class="wrap"></p></div>
+  <div class="df"><button type="button" class="btn" id="confirm-cancel-btn" onclick="cancelConfirm()">Cancel</button><button type="button" class="btn risk" id="confirm-ok-btn" onclick="resolveConfirm(true)">Confirm</button></div>
+</dialog>
+<dialog id="mail-panel" class="panel" data-close="closeMail" aria-labelledby="mail-title">
+  <div class="dh"><h2 id="mail-title"></h2><button type="button" class="icon" onclick="closeMail()" aria-label="Close">${icon('x')}</button></div>
+  <div class="db" id="mail-body"></div>
+</dialog>
 <dialog id="test-modal" aria-labelledby="test-title">
   <div class="dh"><h2 id="test-title">Send a test email</h2><button type="button" class="icon" onclick="closeModal('test-modal')" aria-label="Close">${icon('x')}</button></div>
   <form onsubmit="sendTest(event)">
@@ -3524,27 +3497,10 @@ document.addEventListener('click', function(ev) {
 document.addEventListener('keydown', function(ev) {
   if (ev.key === 'Escape') {
     closeAllCustomSelects();
-    const cm = document.getElementById('confirm-modal');
-    if (cm && cm.classList.contains('show')) resolveConfirm(false);
   }
 });
 
 // ── Status Tags ───────────────────────────────────────────
-function sbadge(e) {
-  const s = e.status;
-  const tag = function(cls, dot, label, title) {
-    return '<span class="status-tag ' + cls + '"' + (title ? ' title="' + title + '"' : '') + '><span class="tag-dot">' + dot + '</span>' + label + '</span>';
-  };
-  const next = e.next_try_at ? '<div class="tag-sub">next try ' + fmt(e.next_try_at) + '</div>' : '';
-  if (s === 'queued' && e.attempts > 0) return tag('tag-staged', '↻', 'Waiting for next try', 'The last try failed. Unsent tries again by itself.') + next;
-  if (s === 'sending' && e.next_try_at) return tag('tag-staged', '◐', 'Waiting for confirmation', 'Resend did not answer. Unsent repeats the same request, which Resend does not send twice.') + next;
-  if (s === 'failed' && e.delivery_uncertain) return tag('tag-failed', '?', 'Delivery uncertain', 'The provider may have accepted this email.');
-  if (s === 'sent') return '<span class="status-tag tag-dispatched"><span class="tag-dot">●</span>Dispatched</span>';
-  if (s === 'queued') return '<span class="status-tag tag-staged"><span class="tag-dot">○</span>Staged</span>';
-  if (s === 'sending') return '<span class="status-tag tag-staged"><span class="tag-dot">◐</span>In Transit</span>';
-  if (s === 'failed') return '<span class="status-tag tag-failed"><span class="tag-dot">✕</span>Failed</span>';
-  return '<span class="status-tag"><span class="tag-dot">●</span>' + esc(s) + '</span>';
-}
 
 function tbadge(t) {
   return '<span class="circuit-pill">' + esc(t) + '</span>';
@@ -3641,7 +3597,7 @@ async function doAuth() {
     fetchKeys();
     if (document.getElementById('v-int').classList.contains('active')) fetchIntegrations();
     else fetchApiKeys(null, true);
-    fetchLogs();
+    if (document.getElementById('v-logs').classList.contains('active')) fetchLogs();
   } catch (e) {
     errEl.textContent = 'Connection error: ' + e.message;
     errEl.style.display = '';
@@ -3743,16 +3699,14 @@ function applyLogFiltersFromRoute(filters) {
   const nextMeta = Array.isArray(filters.metadata) ? filters.metadata : [];
 
   if (qEl && qEl.value !== nextQ) { qEl.value = nextQ; changed = true; }
-  if (stEl && stEl.value !== nextSt) { stEl.value = nextSt; syncCustomSelect('lf-status'); changed = true; }
+  if (stEl && stEl.value !== nextSt) { stEl.value = nextSt; changed = true; }
   if (prioEl && prioEl.value !== nextPrio) { prioEl.value = nextPrio; syncCustomSelect('lf-prio'); changed = true; }
 
   if (JSON.stringify(logsMetaFilters) !== JSON.stringify(nextMeta)) {
     logsMetaFilters = nextMeta.map(function(f) { return { key: f.key, value: f.value }; });
-    renderMetaFilterChips();
     changed = true;
   }
-  const resetBtn = document.getElementById('btn-lf-reset');
-  if (resetBtn) resetBtn.style.display = (nextQ || nextSt || nextPrio || logsMetaFilters.length) ? '' : 'none';
+  showFilters();
   return changed;
 }
 
@@ -3951,7 +3905,6 @@ async function fetchDash(btn) {
     document.getElementById('count-transit').textContent = num(st.sending);
     document.getElementById('count-sent').textContent = num(st.sent);
     document.getElementById('count-failed').textContent = num(st.failed);
-    renderQueuedByPriority(st.queued_by_priority);
   }
   if (routed) {
     provsCache = prov.providers;
@@ -4114,8 +4067,6 @@ function mailRow(e) {
 }
 
 function mailList(emails) { return '<ul class="list">' + emails.map(mailRow).join('') + '</ul>'; }
-
-function openMail(id) { location.hash = 'logs/' + encodeURIComponent(id); }
 
 function blankHtml(title, text, button) {
   return '<div class="blank"><h3>' + title + '</h3><p>' + text + '</p>' + (button || '') + '</div>';
@@ -4541,98 +4492,200 @@ async function doTestProv(ev) {
   }
 }
 
-// ── Logs ───────────────────────────────────────────────────
-let logsLoaded = false;
+// ── Emails ─────────────────────────────────────────────────
+let logsLoaded = false; // or the search and filters that the shown rows belong to
 
-function logsLoadFailed(message) {
-  loadErrorToast('Error loading logs: ' + message);
-  if (!logsLoaded) {
-    document.getElementById('logs-body').innerHTML = loadFailedRow(7, 'Could not load the logs: ' + message);
+/** After a failed load rows stay only if they are what was asked for, not those of another tab or search. */
+function logsLoadFailed(message, asked) {
+  if (logsLoaded === false || logsLoaded !== asked) {
+    logsLoaded = false;
+    currentLogsCache = [];
+    document.getElementById('logs-body').innerHTML = failedHtml('Your emails', message, 'fetchLogs(this)');
     document.getElementById('pag-info').textContent = 'Could not load';
   }
+  // Without rows the page itself says it.
+  if (logsLoaded !== false) loadErrorToast('Error loading emails: ' + message);
   if (logsPage !== logsShownPage) { logsPage = logsShownPage; syncLogsUrl(true); }
 }
 
 async function fetchLogs(btn) {
   const seq = ++logsFetchSeq;
-  if (btn) { btn.textContent = 'Filtering…'; btn.disabled = true; }
+  if (btn) btn.disabled = true;
+  const body = document.getElementById('logs-body');
+  body.ariaBusy = 'true';
   const rawQ = document.getElementById('lf-q').value.trim();
   const rawSt = document.getElementById('lf-status').value;
   const rawPrio = document.getElementById('lf-prio').value;
-  const q = encodeURIComponent(rawQ);
-  const st = encodeURIComponent(rawSt);
-
-  const resetBtn = document.getElementById('btn-lf-reset');
-  if (resetBtn) resetBtn.style.display = (rawQ || rawSt || rawPrio || logsMetaFilters.length) ? '' : 'none';
-
-  const offset = logsPage * logsPerPage;
-  const url = '/api/logs?offset=' + offset + '&limit=' + logsPerPage + (q ? '&q=' + q : '') + (st ? '&status=' + st : '')
+  const asked = (rawQ ? '&q=' + encodeURIComponent(rawQ) : '') + (rawSt ? '&status=' + encodeURIComponent(rawSt) : '')
     + (rawPrio ? '&priority=' + encodeURIComponent(rawPrio) : '')
     + logsMetaFilters.map(f => '&' + encodeURIComponent('metadata.' + f.key) + '=' + encodeURIComponent(f.value)).join('');
+  const offset = logsPage * logsPerPage;
   try {
-    const r = await api(url);
+    const r = await api('/api/logs?offset=' + offset + '&limit=' + logsPerPage + asked);
     if (seq !== logsFetchSeq) return;
     if (r.error || !Array.isArray(r.emails)) {
-      if (r.error && !r._unconfirmed && logsLoaded) {
-        toast('Filter rejected: ' + errText(r), false);
+      if (r.code === 'validation_error') {
+        toast('Filter not accepted: ' + errText(r), false);
+        logsLoaded = asked;
         currentLogsCache = [];
         renderLogs([]);
-        document.getElementById('pag-info').textContent = 'No logs found';
+        document.getElementById('pag-info').textContent = 'No emails match';
         document.getElementById('btn-prev').disabled = true;
         document.getElementById('btn-next').disabled = true;
         return;
       }
-      logsLoadFailed(errText(r));
+      logsLoadFailed(errText(r), asked);
       return;
     }
     const emails = r.emails;
-    logsLoaded = true;
+    logsLoaded = asked;
     logsTotal = r.total || emails.length;
     currentLogsCache = emails;
     renderLogs(emails);
     logsShownPage = logsPage;
     const start = emails.length ? offset + 1 : 0;
     const end = Math.min(offset + emails.length, logsTotal);
-    document.getElementById('pag-info').textContent = emails.length ? 'Showing ' + start + '–' + end + ' of ' + logsTotal : 'No logs found';
+    document.getElementById('pag-info').textContent = emails.length ? start + ' to ' + end + ' of ' + logsTotal : 'No emails match';
     document.getElementById('btn-prev').disabled = logsPage === 0;
     document.getElementById('btn-next').disabled = end >= logsTotal;
     if (activeLogEmailId) {
       await ensureLogEmailExpanded(activeLogEmailId, seq);
     }
   } catch (e) {
-    if (seq === logsFetchSeq) logsLoadFailed(e.message);
+    if (seq === logsFetchSeq) logsLoadFailed(e.message, asked);
   } finally {
-    if (btn) { btn.textContent = 'Filter'; btn.disabled = false; }
+    if (seq === logsFetchSeq) body.ariaBusy = 'false';
+    if (btn) btn.disabled = false;
   }
 }
 
-function setCaret(cr, open) {
-  cr.classList.toggle('rotated', open);
-  cr.setAttribute('aria-expanded', String(open));
+function renderLogs(emails) {
+  const filtered = document.getElementById('lf-q').value.trim() || document.getElementById('lf-status').value || document.getElementById('lf-prio').value || logsMetaFilters.length;
+  document.getElementById('logs-body').innerHTML = emails.length ? mailList(emails)
+    : filtered ? blankHtml('No emails match', 'Try another word, or clear the search and filters.', '<button type="button" class="btn" onclick="resetLogsFilter()">Clear all</button>')
+    : blankHtml('No emails yet', 'Every email your apps send shows up here, with what happened to it.', '<button type="button" class="btn main" onclick="openModal(\\'test-modal\\')">Send a test email</button>');
+  fetchCounts();
+}
+
+// The numbers beside the tabs count all emails, so they are left out while a search or a filter is on.
+let mailCounts = null;
+let countsSeq = 0;
+async function fetchCounts() {
+  const seq = ++countsSeq;
+  const r = await api('/api/status').catch(e => ({ error: e.message }));
+  if (seq !== countsSeq) return;
+  mailCounts = !r.error && [r.queued, r.sending, r.sent, r.failed].every(Number.isFinite) ? r : null;
+  showFilters();
+}
+
+/** Tabs, numbers, chips and the line about the queue, as the search and filters now are. */
+function showFilters() {
+  const status = document.getElementById('lf-status').value, prio = document.getElementById('lf-prio').value;
+  const more = Boolean(prio || logsMetaFilters.length);
+  const c = more || document.getElementById('lf-q').value.trim() ? null : mailCounts;
+  document.querySelectorAll('#lf-tabs button').forEach(function(b) {
+    const st = b.dataset.st;
+    b.setAttribute('aria-pressed', String(st === status));
+    b.querySelector('span').textContent = !c ? '' : num(st ? c[st] : c.queued + c.sending + c.sent + c.failed);
+  });
+  document.getElementById('btn-filters').textContent = more ? 'Filters (on)' : 'Filters';
+  document.getElementById('lf-meta-chips').innerHTML = logsMetaFilters.map((f, i) =>
+    '<button type="button" class="chip" aria-label="Remove the filter ' + esc(f.key + '=' + f.value) + '" onclick="removeMetaFilter(' + i + ')">' + esc(f.key + '=' + f.value) + icon('x') + '</button>').join('')
+    + (prio ? '<button type="button" class="chip" aria-label="Remove the filter ' + esc(prio) + ' priority" onclick="clearPriority()">' + esc(prio) + ' priority' + icon('x') + '</button>' : '');
+  const split = status === 'queued' && c && queueText(c.queued_by_priority);
+  document.getElementById('queue-split').hidden = !split;
+  document.getElementById('queue-split').textContent = split || '';
+}
+
+function queueText(q) {
+  if (!q || typeof q !== 'object') return '';
+  const parts = [[q.high, 'high priority'], [q.normal, 'normal'], [q.bulk, 'bulk']].filter(p => Number(p[0]) > 0);
+  return parts.length ? 'Waiting: ' + parts.map(p => num(p[0]) + ' ' + p[1]).join(', ') + '. High priority goes first.' : '';
+}
+
+function toggleFilters() {
+  const box = document.getElementById('more-filters');
+  box.hidden = !box.hidden;
+  document.getElementById('btn-filters').setAttribute('aria-expanded', String(!box.hidden));
+}
+
+function pickStatus(btn) {
+  document.getElementById('lf-status').value = btn.dataset.st;
+  applyLogsFilter();
+}
+
+function clearPriority() {
+  document.getElementById('lf-prio').value = '';
+  syncCustomSelect('lf-prio');
+  applyLogsFilter();
+}
+
+let searchTimer = 0;
+function searchSoon() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(applyLogsFilter, 400);
+}
+
+function applyLogsFilter() {
+  clearTimeout(searchTimer);
+  if (!consumeMetaFilterInput()) return;
+  logsPage = 0;
+  logsShownPage = 0;
+  activeLogEmailId = null;
+  showFilters();
+  syncLogsUrl(true);
+  fetchLogs();
+}
+function resetLogsFilter() {
+  document.getElementById('lf-q').value = '';
+  document.getElementById('lf-status').value = '';
+  document.getElementById('lf-prio').value = '';
+  syncCustomSelect('lf-prio');
+  document.getElementById('lf-meta').value = '';
+  logsMetaFilters = [];
+  applyLogsFilter();
+}
+function prevLogs() { if (logsPage > 0) { logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); } }
+function nextLogs() { logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); }
+
+// ── One email, in the side panel ───────────────────────────
+// The address names the open email. "back" marks an entry made by a click in a list: closing goes back to that list.
+function openMail(id) {
+  const onEmails = document.getElementById('v-logs').classList.contains('active');
+  history.pushState({ viewId: 'v-logs', logEmailId: String(id), back: true }, '', onEmails ? buildLogsHash(id) : '#logs/' + encodeURIComponent(id));
+  applyRoute(resolveCurrentRoute(), false);
+}
+
+function closeMail() {
+  const back = history.state && history.state.back;
+  collapseAllLogRows();
+  activeLogEmailId = null;
+  if (back) history.back(); else syncLogsUrl(true);
 }
 
 function collapseAllLogRows() {
-  document.querySelectorAll('#logs-body tr.detail-row').forEach(function(dr) {
-    dr.style.display = 'none';
-    const bid = dr.id.replace(/^detail-/, '');
-    const cr = document.getElementById('caret-' + bid);
-    if (cr) setCaret(cr, false);
-  });
+  if (document.getElementById('mail-panel').open) closeModal('mail-panel');
 }
 
 function expandLogRowById(id) {
-  const bid = 'log-' + id;
-  const dr = document.getElementById('detail-' + bid);
-  const cr = document.getElementById('caret-' + bid);
-  if (!dr) return false;
-  dr.style.display = '';
-  if (cr) setCaret(cr, true);
-  loadDrawerEvents(id, bid);
-  const summaryRow = dr.previousElementSibling;
-  if (summaryRow && summaryRow.scrollIntoView) {
-    summaryRow.scrollIntoView({ block: 'nearest' });
+  const e = currentLogsCache.find(x => String(x.id) === String(id));
+  if (e) showMail(e);
+  return Boolean(e);
+}
+
+let mailShown = '';
+function showMail(e) {
+  logEmailCache[String(e.id)] = e;
+  const panel = document.getElementById('mail-panel');
+  const version = JSON.stringify([e.id, e.status, e.updated_at, e.attempts, e.next_try_at]);
+  // Unchanged after a refresh: leave the panel as the reader has it.
+  if (!panel.open || mailShown !== version) {
+    mailShown = version;
+    document.getElementById('mail-title').textContent = e.status === 'failed' && !e.delivery_uncertain ? 'Did not go out' : mailState(e).label;
+    document.getElementById('mail-body').innerHTML = mailHtml(e);
+    loadDrawerEvents(e.id, 'log-' + e.id);
   }
-  return true;
+  if (!panel.open) openModal('mail-panel');
 }
 
 async function ensureLogEmailExpanded(id, expectedSeq) {
@@ -4652,19 +4705,11 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
     if (!r || r.error || !r.email) {
       toast('Email #' + strId + ' not found', false);
       activeLogEmailId = null;
+      collapseAllLogRows();
       syncLogsUrl(true);
       return;
     }
-    const tb = document.getElementById('logs-body');
-    if (tb && !document.getElementById('detail-log-' + strId)) {
-      const emptyEl = tb.querySelector('.empty-state:not(.load-note)');
-      if (emptyEl) tb.innerHTML = '';
-      tb.insertAdjacentHTML('afterbegin', renderLogRow(r.email, 'log-', 7));
-      if (!currentLogsCache.some(function(x) { return String(x.id) === strId; })) {
-        currentLogsCache = [r.email].concat(currentLogsCache);
-      }
-    }
-    expandLogRowById(strId);
+    showMail(r.email);
   } catch (e) {
     if (!expectedSeq || expectedSeq === logsFetchSeq) {
       loadErrorToast('Error loading email #' + strId + ': ' + e.message);
@@ -4672,47 +4717,8 @@ async function ensureLogEmailExpanded(id, expectedSeq) {
   }
 }
 
-function renderLogs(emails) {
-  const tb = document.getElementById('logs-body');
-  if (!emails.length) {
-    tb.innerHTML = '<tr role="row"><td role="cell" colspan="7"><div class="empty-state"><div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:4px;">No Logs Found</div><div style="font-size:12.5px;color:var(--text-muted);">No records matched your search query.</div></div></td></tr>';
-    return;
-  }
-  tb.innerHTML = emails.map(e => renderLogRow(e, 'log-', 7)).join('');
-}
-
-function applyLogsFilter(btn) {
-  if (!consumeMetaFilterInput()) return;
-  logsPage = 0;
-  logsShownPage = 0;
-  activeLogEmailId = null;
-  syncLogsUrl(true);
-  fetchLogs(btn);
-}
-function resetLogsFilter() {
-  document.getElementById('lf-q').value = '';
-  document.getElementById('lf-status').value = '';
-  syncCustomSelect('lf-status');
-  document.getElementById('lf-prio').value = '';
-  syncCustomSelect('lf-prio');
-  document.getElementById('lf-meta').value = '';
-  logsMetaFilters = [];
-  renderMetaFilterChips();
-  const resetBtn = document.getElementById('btn-lf-reset');
-  if (resetBtn) resetBtn.style.display = 'none';
-  logsPage = 0;
-  logsShownPage = 0;
-  activeLogEmailId = null;
-  syncLogsUrl(true);
-  fetchLogs();
-}
-function prevLogs() { if (logsPage > 0) { logsPage--; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); } }
-function nextLogs() { logsPage++; activeLogEmailId = null; syncLogsUrl(true); fetchLogs(); }
-
-// ── Accordion Inspection Drawer ────────────────────────────
 const EMAIL_PREVIEW_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
 const EMAIL_PREVIEW_CSP = "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'";
-const drawerRawHtml = Object.create(null);
 
 // Rely on the opaque-origin iframe sandbox (no allow-same-origin, no allow-scripts,
 // no allow-forms, no allow-top-navigation) plus a strict meta CSP rather than a
@@ -4731,131 +4737,111 @@ function buildEmailPreviewSrcdoc(rawPayload, isHtml) {
     + '</body></html>';
 }
 
-function renderLogRow(e, pfx, cols) {
-  const to = Array.isArray(e.to) ? e.to.join(', ') : (e.to || '—');
-  const bid = pfx + esc(e.id);
-  const jsonString = esc(JSON.stringify(e, null, 2));
-  const latency = (e.updated_at && e.created_at) ? Math.max(14, e.updated_at - e.created_at) : 38;
-  const hasHtmlBody = Boolean(e.html_body);
-  const rawPayload = e.html_body || e.text_body || '(no payload available)';
-  drawerRawHtml[bid] = e.html_body || e.text_body || '';
-  const previewSrcdoc = buildEmailPreviewSrcdoc(rawPayload, hasHtmlBody);
-  const attachments = Array.isArray(e.attachments) ? e.attachments : [];
-  const attachCount = attachments.length;
-  logEmailCache[String(e.id)] = e;
+// A final failure is stored as 3 failed tries even if there were fewer, so 3 is never shown as an exact number.
+/** How many times Unsent tries an email at most (MAX_TRIES in src/retry.ts). */
+const MAX_TRIES = 10;
 
-  // Build attachments panel HTML
-  let attachHtml = '';
-  if (attachCount > 0) {
-    const attItems = attachments.map(function(a, i) {
-      const approxBytes = Number(a.size) || 0;
-      const sizeStr = approxBytes < 1024 ? approxBytes + ' B'
-                    : approxBytes < 1024 * 1024 ? (approxBytes / 1024).toFixed(1) + ' KB'
-                    : (approxBytes / (1024 * 1024)).toFixed(1) + ' MB';
-      const mime = esc(a.mimeType || 'application/octet-stream');
-      const fname = esc(a.filename || 'attachment-' + (i + 1));
-      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;margin-bottom:6px;">'
-           + '<span style="font-size:22px;line-height:1;">📎</span>'
-           + '<div style="flex:1;min-width:0;">'
-           + '<div style="font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + fname + '</div>'
-           + '<div style="font-size:11px;color:var(--text-muted);">' + mime + ' · ' + sizeStr + '</div>'
-           + '</div>'
-           + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;flex-shrink:0;" onclick="event.stopPropagation();downloadAttachment(\\'' + esc(e.id) + '\\',' + i + ',this)" title="Download">↓ Download</button>'
-           + '</div>';
-    }).join('');
-    attachHtml = '<div style="padding-top:4px;">' + attItems + '</div>';
-  } else {
-    attachHtml = '<div style="padding:16px;color:var(--text-muted);font-size:13px;">No attachments on this email.</div>';
-  }
-
-  const attBadge = attachCount > 0
-    ? ' <span style="display:inline-flex;align-items:center;gap:3px;background:var(--accent-muted,rgba(99,102,241,0.12));color:var(--accent,#6366f1);border-radius:10px;padding:1px 7px;font-size:10.5px;font-weight:600;vertical-align:middle;">📎 ' + attachCount + '</span>'
-    : '';
-
-  const subject = e.subject || '(no subject)';
-  const cell = (name, label, content) => '<td role="cell" class="c-' + name + '" data-label="' + label + '"><div>' + content + '</div></td>';
-
-  // The row shortens long texts; the opened mail has them in full. A click on the button reaches the row.
-  return '<tr role="row" onclick="toggleDetail(\\'' + esc(e.id) + '\\',\\'' + pfx + '\\')">'
-    + '<td role="cell" class="c-caret"><button type="button" class="caret-btn" id="caret-' + bid + '" aria-expanded="false" aria-controls="detail-' + bid + '" aria-label="' + esc(subject) + '">▶</button></td>'
-    + cell('to', 'Recipient', '<span class="mono clamp-2" style="font-weight:500">' + esc(to) + '</span>')
-    + cell('subject', 'Subject', '<div class="subject-line"><span class="clamp-2">' + (pbadge(e.priority) ? pbadge(e.priority) + '&nbsp;' : '') + esc(subject) + '</span>' + attBadge + '</div>' + metaChips(e.metadata, 3, true))
-    + cell('status', 'Status', sbadge(e))
-    + cell('circuit', 'Circuit', tbadge(e.provider_used || 'auto'))
-    + (cols === 7 ? cell('attempts', 'Failed attempts', '<span class="mono" style="font-size:12.5px">' + (e.attempts || 0) + '</span>') : '')
-    + cell('time', 'Time (local)', '<span class="mono" style="font-size:12px;color:var(--text-muted)">' + fmt(e.created_at) + '</span>')
-  + '</tr>'
-  + '<tr role="row" id="detail-' + bid + '" class="detail-row" style="display:none">'
-    + '<td role="cell" colspan="' + cols + '"><div class="drawer-body" onclick="event.stopPropagation()">'
-      + '<div class="drawer-meta-grid">'
-        + '<div class="meta-card wide">'
-          + '<div class="meta-k">Recipient</div>'
-          + '<div class="meta-v">' + escWrap(to) + '</div>'
-        + '</div>'
-        + '<div class="meta-card wide">'
-          + '<div class="meta-k">Subject</div>'
-          + '<div class="meta-v">' + escWrap(subject) + '</div>'
-        + '</div>'
-        + '<div class="meta-card">'
-          + '<div class="meta-k">Transmission ID</div>'
-          + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">'
-            + '<span>' + escWrap(e.id) + '</span>'
-            + '<button class="btn-subtle" style="height:22px;padding:0 6px;font-size:11px;" onclick="copyVal(\\'' + esc(e.id) + '\\', this)">Copy</button>'
-          + '</div>'
-        + '</div>'
-        + '<div class="meta-card">'
-          + '<div class="meta-k">Status</div>'
-          + '<div class="meta-v">' + sbadge(e) + '</div>'
-        + '</div>'
-        + '<div class="meta-card">'
-          + '<div class="meta-k">Execution Latency</div>'
-          + '<div class="meta-v">' + latency + 'ms</div>'
-        + '</div>'
-        + '<div class="meta-card">'
-          + '<div class="meta-k">Provider Routed</div>'
-          + '<div class="meta-v">' + escWrap(e.provider_used || 'auto') + '</div>'
-        + '</div>'
-        + '<div class="meta-card">'
-          + '<div class="meta-k">Failed attempts</div>'
-          + '<div class="meta-v">' + (e.attempts || 0) + '</div>'
-        + '</div>'
-        + drawerExtraCards(e)
-      + '</div>'
-      + drawerExtraSections(e, bid)
-      + errorBox(e)
-      + '<div>'
-        + '<div class="drawer-tabs">'
-          + '<button class="drawer-tab active" onclick="switchBodyTab(event,\\'' + bid + '\\',\\'preview\\')">HTML Preview</button>'
-          + '<button class="drawer-tab" onclick="switchBodyTab(event,\\'' + bid + '\\',\\'raw\\')">Raw Payload</button>'
-          + (attachCount > 0 ? '<button class="drawer-tab" onclick="switchBodyTab(event,\\'' + bid + '\\',\\'attachments\\')">📎 Attachments (' + attachCount + ')</button>' : '')
-          + '<button class="drawer-tab" onclick="switchBodyTab(event,\\'' + bid + '\\',\\'json\\')">JSON Inspector</button>'
-          + '<div style="margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
-            + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="toggleDrawerExpand(\\'' + bid + '\\', this)" title="Toggle expanded height">⤢ Expand</button>'
-            + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="openDrawerPreview(\\'' + bid + '\\')" title="Open HTML in new tab">↗ Pop-out</button>'
-            + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copyDrawerHtml(\\'' + bid + '\\', this)">Copy HTML</button>'
-            + '<button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copyDrawerJson(\\'' + bid + '\\', this)">Copy JSON</button>'
-          + '</div>'
-        + '</div>'
-        + '<div id="' + bid + '-preview" style="padding-top:4px;"><iframe id="iframe-' + bid + '" class="drawer-frame" sandbox="' + EMAIL_PREVIEW_SANDBOX + '" referrerpolicy="no-referrer" srcdoc="' + esc(previewSrcdoc) + '"></iframe></div>'
-        + '<div id="' + bid + '-raw" style="display:none;padding-top:4px;"><div class="drawer-code">' + esc(e.html_body || e.text_body || '(empty payload)') + '</div></div>'
-        + '<div id="' + bid + '-attachments" style="display:none;padding-top:4px;">' + attachHtml + '</div>'
-        + '<div id="' + bid + '-json" style="display:none;padding-top:4px;"><div class="drawer-code">' + jsonString + '</div></div>'
-      + '</div>'
-    + '</div></td>'
-  + '</tr>';
+function stepTime(t) {
+  const d = new Date(t), today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(today ? {} : { month: 'short', day: 'numeric' }) });
 }
 
-// What went wrong, and "Send again" once Unsent has given up. Below 3 attempts it has not (src/retry.ts).
-function errorBox(e) {
+function stepHtml(cls, title, t, note) {
+  return '<li><span class="g ' + cls + '">' + icon(cls) + '</span><b class="wrap">' + title + '</b>'
+    + (t ? '<time title="' + esc(fmt(t)) + '">' + stepTime(t) + '</time>' : '') + (note ? '<p class="wrap">' + note + '</p>' : '') + '</li>';
+}
+
+/** Only what is stored about the email. Providers that were skipped are not, so the list does not guess at them. */
+function mailSteps(e) {
   const text = e.error_message || e.error;
-  const givenUp = e.status === 'failed' && e.attempts >= 3;
-  const expired = e.expires_at && e.expires_at <= Date.now();
-  if (!text && !givenUp) return '';
-  const label = e.status === 'failed' ? 'Error:' : e.status === 'queued' ? 'Last try:' : 'Status:';
-  return '<div class="error-box' + (e.status === 'failed' ? ' failed' : '') + '">'
-    + '<div class="error-box-text"><b>' + label + '</b> ' + escWrap(text || 'No details stored') + '</div>'
-    + (givenUp && !expired ? '<button class="btn-subtle" onclick="event.stopPropagation();sendEmailAgain(\\'' + esc(e.id) + '\\',this)">Send again</button>' : '')
-    + '</div>';
+  const answer = text ? 'The answer: <code>' + esc(text) + '</code>' : '';
+  const state = mailState(e);
+  let out = stepHtml('sent', 'Received' + (e.api_key_id ? ' from <span data-key="' + esc(e.api_key_id) + '">' + esc(keyLabel(e.api_key_id)) + '</span>' : ''), e.created_at, '');
+  if (e.status === 'queued' && e.attempts > 0) {
+    out += stepHtml('failed', 'The last try failed', 0, answer)
+      + stepHtml('queued', state.label, e.next_try_at, 'Try ' + (e.attempts + 1) + ' of at most ' + MAX_TRIES + '. Unsent tries again by itself.');
+  } else if (e.status === 'queued') out += stepHtml('queued', 'Waiting for its turn', 0, 'Queued mail goes out within about a minute');
+  else if (e.status === 'sending') out += stepHtml('sending', e.next_try_at ? state.label : 'Handing it to a provider', e.next_try_at, state.note);
+  else if (e.status === 'sent') out += stepHtml('sent', esc(e.provider_used || 'The provider') + ' accepted it', e.updated_at, e.attempts > 0 ? 'Not on the first try' : '');
+  else if (e.status === 'failed') {
+    const title = e.delivery_uncertain ? 'Stopped without a clear answer'
+      : e.expires_at && e.updated_at >= e.expires_at ? 'Its time limit ran out'
+      : e.attempts > 3 ? 'Stopped after ' + e.attempts + ' tries' : e.attempts === 3 ? 'Stopped trying' : 'The last try failed';
+    out += stepHtml('failed', title, e.updated_at, (e.delivery_uncertain ? 'The provider may have accepted this email, so it may have arrived.<br>' : '') + answer);
+  } else out += stepHtml('queued', esc(state.label), e.updated_at, answer);
+  return '<ol class="steps">' + out + '</ol>';
+}
+
+function sizeText(bytes) {
+  return bytes < 1024 ? bytes + ' B' : bytes < 1024 * 1024 ? (bytes / 1024).toFixed(1) + ' KB' : (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function spanText(ms) {
+  return ms < 1000 ? ms + ' ms' : ms < 60000 ? (ms / 1000).toFixed(1) + ' s' : ms < 3600000 ? Math.round(ms / 60000) + ' min' : (ms / 3600000).toFixed(1) + ' h';
+}
+
+function mailHtml(e) {
+  const list = v => Array.isArray(v) ? v.join(', ') : v || '';
+  const id = esc(e.id), bid = 'log-' + id;
+  const people = [['To', list(e.to)], ['Cc', list(e.cc)], ['Bcc', list(e.bcc)], ['From', e.from_email ? (e.from_name ? e.from_name + ' <' + e.from_email + '>' : e.from_email) : '']]
+    .filter(p => p[1]).map(p => '<dt>' + p[0] + '</dt><dd class="mono">' + escWrap(p[1]) + '</dd>').join('');
+  // Provider events: servers without them have no provider_message_id field.
+  const events = Array.isArray(e.events) || 'provider_message_id' in e;
+  const show = [['preview', 'Show the email'], ...(e.html_body ? [['raw', 'Show the HTML']] : []), ['json', 'Show as JSON']];
+  const files = (Array.isArray(e.attachments) ? e.attachments : []).map((a, i) =>
+    '<li>' + icon('clip') + '<span class="wrap">' + esc(a.filename || 'attachment-' + (i + 1)) + ' <span class="dim small">' + sizeText(Number(a.size) || 0) + '</span></span>'
+    + '<button type="button" class="btn" onclick="downloadAttachment(\\'' + id + '\\',' + i + ',this)">Download</button></li>').join('');
+  return '<p class="subject wrap">' + escWrap(e.subject || '(no subject)') + '</p><dl class="people">' + people + '</dl>' + sendAgainHtml(e)
+    + '<h3>What happened</h3>' + mailSteps(e)
+    + (events ? '<div class="ev" id="ev-' + bid + '" data-status="' + esc(e.status) + '"></div>' : '')
+    + '<div class="sec" style="margin:8px 0 -8px"><h3>The email</h3><details class="menu"><summary class="icon" aria-label="Email options">' + icon('more') + '</summary><div>'
+    + '<button type="button" onclick="openDrawerPreview(\\'' + bid + '\\')">Open in a new tab</button>'
+    + show.map(s => '<button type="button" data-show="' + s[0] + '" onclick="showMailAs(this.dataset.show)"' + (s[0] === 'preview' ? ' hidden' : '') + '>' + s[1] + '</button>').join('')
+    + '<button type="button" onclick="copyMail(\\'' + id + '\\',\\'body\\')">' + (e.html_body ? 'Copy HTML' : 'Copy the text') + '</button>'
+    + '<button type="button" onclick="copyMail(\\'' + id + '\\',\\'json\\')">Copy as JSON</button></div></details></div>'
+    + '<div class="paper" data-part="preview"><iframe id="iframe-' + bid + '" title="The email" sandbox="' + EMAIL_PREVIEW_SANDBOX + '" referrerpolicy="no-referrer" srcdoc="' + esc(buildEmailPreviewSrcdoc(e.html_body || e.text_body, Boolean(e.html_body))) + '"></iframe></div>'
+    + (e.html_body ? '<div class="code source" data-part="raw" hidden><pre>' + esc(e.html_body) + '</pre></div>' : '')
+    + '<div class="code source" data-part="json" hidden><pre>' + esc(JSON.stringify(e, null, 2)) + '</pre></div>'
+    + (files ? '<ul class="files">' + files + '</ul>' : '') + mailDetails(e);
+}
+
+function mailDetails(e) {
+  const copy = v => ' <button type="button" data-v="' + esc(v) + '" onclick="copyVal(this.dataset.v, this)">Copy</button>';
+  const key = e.api_key_id, mono = v => '<span class="mono">' + escWrap(v) + '</span>';
+  const row = (name, value) => '<dt class="wrap">' + name + '</dt><dd>' + value + '</dd>';
+  const headers = e.headers && typeof e.headers === 'object' ? e.headers : {};
+  const labels = metaChips(e.metadata);
+  return '<details class="fold"><summary>Details for developers</summary><div><dl class="kv">'
+    + row('Email ID', mono(e.id) + copy(e.id))
+    + row('Priority', esc(e.priority || 'normal'))
+    + row('Failed tries', e.attempts === 3 && e.status !== 'queued' ? 'Up to 3' : num(e.attempts || 0))
+    + row('Time to send', e.status === 'sent' && e.updated_at && e.created_at ? spanText(Math.max(0, e.updated_at - e.created_at)) : 'Not sent')
+    + (e.provider_used ? row('Provider', escWrap(e.provider_used)) : '')
+    + (key === undefined ? '' : row('API key', !key ? 'None, sent from this dashboard' : esc(keyLabel(key)) + (key === 'root' ? '' : ' ' + mono(key))))
+    + (e.provider_message_id ? row("Provider's ID", mono(e.provider_message_id) + copy(e.provider_message_id)) : '')
+    + (e.reply_to ? row('Reply to', mono(e.reply_to)) : '')
+    + '</dl>'
+    + (Object.keys(headers).length ? '<div><p class="small dim" style="margin-bottom:8px">Headers your app added</p><dl class="kv">' + Object.keys(headers).map(k => row(mono(k), mono(headers[k]))).join('') + '</dl></div>' : '')
+    + (labels ? '<div><p class="small dim" style="margin-bottom:8px">Your labels. Tap one to see all emails with it.</p>' + labels + '</div>' : '')
+    + '</div></details>';
+}
+
+function showMailAs(part) {
+  document.querySelectorAll('#mail-body [data-part]').forEach(function(el) { el.hidden = el.dataset.part !== part; });
+  document.querySelectorAll('#mail-body [data-show]').forEach(function(b) { b.hidden = b.dataset.show === part; });
+}
+
+function copyMail(id, what) {
+  const e = logEmailCache[id];
+  navigator.clipboard.writeText(what === 'json' ? JSON.stringify(e, null, 2) : e.html_body || e.text_body || '')
+    .then(() => toast('Copied'), () => toast('Your browser did not allow copying', false));
+}
+
+// "Send again" once Unsent has given up. Below 3 failed tries it has not (src/retry.ts).
+function sendAgainHtml(e) {
+  if (e.status !== 'failed' || !(e.attempts >= 3)) return '';
+  if (e.expires_at && e.expires_at <= Date.now()) return '<p class="soft">The time limit your app gave this email is over, so it cannot be sent again.</p>';
+  return '<div class="row-btns"><button type="button" class="btn main" onclick="sendEmailAgain(\\'' + esc(e.id) + '\\',this)">Send again</button></div>';
 }
 
 const sendAgainRunning = Object.create(null);
@@ -4885,7 +4871,7 @@ async function sendEmailAgain(id, btn) {
       r = await ask(true);
     }
     if (r.error) toast(failureText(r, 'send', ''), false);
-    else toast('Email queued to be sent again');
+    else toast('Queued to be sent again');
     // Also after a refusal: then the email has changed since this list was loaded.
     if (document.getElementById('v-logs').classList.contains('active')) await fetchLogs();
     else await fetchDash();
@@ -4932,43 +4918,7 @@ async function downloadAttachment(emailId, idx, btn) {
   }
 }
 
-function switchBodyTab(ev, bid, tab) {
-  ev.target.closest('.drawer-body').querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
-  ev.target.classList.add('active');
-  document.getElementById(bid + '-preview').style.display = tab === 'preview' ? '' : 'none';
-  document.getElementById(bid + '-raw').style.display = tab === 'raw' ? '' : 'none';
-  const attEl = document.getElementById(bid + '-attachments');
-  if (attEl) attEl.style.display = tab === 'attachments' ? '' : 'none';
-  document.getElementById(bid + '-json').style.display = tab === 'json' ? '' : 'none';
-}
 
-function toggleDrawerExpand(bid, btn) {
-  const ifr = document.getElementById('iframe-' + bid);
-  const rawEl = document.querySelector('#' + bid + '-raw .drawer-code');
-  const jsonEl = document.querySelector('#' + bid + '-json .drawer-code');
-
-  const isExpanded = btn ? btn.getAttribute('data-expanded') === 'true' : (ifr && ifr.classList.contains('expanded'));
-  const nextExpanded = !isExpanded;
-
-  if (btn) {
-    btn.setAttribute('data-expanded', nextExpanded ? 'true' : 'false');
-    btn.textContent = nextExpanded ? '⤡ Compact' : '⤢ Expand';
-    btn.title = nextExpanded ? 'Collapse to standard height' : 'Toggle expanded height';
-  }
-
-  if (ifr) {
-    if (nextExpanded) {
-      ifr.classList.add('expanded');
-      ifr.style.height = '900px';
-    } else {
-      ifr.classList.remove('expanded');
-      ifr.style.height = '540px';
-    }
-  }
-
-  if (rawEl) rawEl.style.maxHeight = nextExpanded ? '900px' : '540px';
-  if (jsonEl) jsonEl.style.maxHeight = nextExpanded ? '900px' : '540px';
-}
 
 function openDrawerPreview(bid) {
   const ifr = document.getElementById('iframe-' + bid);
@@ -4993,48 +4943,8 @@ function openDrawerPreview(bid) {
   }
 }
 
-function copyDrawerJson(bid, btn) {
-  const container = document.getElementById(bid + '-json');
-  if (!container) return;
-  const codeEl = container.querySelector('.drawer-code');
-  const text = codeEl ? codeEl.textContent : '';
-  copyVal(text, btn);
-}
 
-function copyDrawerHtml(bid, btn) {
-  if (Object.prototype.hasOwnProperty.call(drawerRawHtml, bid)) {
-    copyCredValue(drawerRawHtml[bid], btn);
-    return;
-  }
-  const rawEl = document.querySelector('#' + bid + '-raw .drawer-code');
-  const html = rawEl ? (rawEl.textContent || '') : '';
-  copyCredValue(html, btn);
-}
 
-function toggleDetail(id, pfx = '') {
-  const bid = pfx + id;
-  const dr = document.getElementById('detail-' + bid);
-  const cr = document.getElementById('caret-' + bid);
-  if (!dr) return;
-  const opening = dr.style.display === 'none';
-  dr.style.display = opening ? '' : 'none';
-  if (cr) setCaret(cr, opening);
-  if (opening) loadDrawerEvents(id, bid);
-  if (pfx === 'log-') {
-    if (opening) {
-      activeLogEmailId = String(id);
-    } else if (String(activeLogEmailId) === String(id)) {
-      let nextOpen = null;
-      document.querySelectorAll('#logs-body tr.detail-row').forEach(function(row) {
-        if (row.style.display !== 'none') {
-          nextOpen = row.id.replace(/^detail-log-/, '');
-        }
-      });
-      activeLogEmailId = nextOpen;
-    }
-    syncLogsUrl(true);
-  }
-}
 
 // ── Export CSV & JSONL ─────────────────────────────────────
 function sanitizeCsvCell(val) {
@@ -5046,7 +4956,7 @@ function sanitizeCsvCell(val) {
 }
 
 function exportCsv(emails) {
-  if (!emails || !emails.length) { toast('No logs available to export', false); return; }
+  if (!emails || !emails.length) { toast('There are no emails here to export', false); return; }
   const headers = ['ID', 'Date', 'Status', 'Recipient', 'Subject', 'Provider', 'From', 'Attempts', 'Error', 'Priority', 'Metadata', 'API Key'];
   const headerRow = headers.map(sanitizeCsvCell).join(',');
   const rows = emails.map(e => {
@@ -5077,11 +4987,11 @@ function exportCsv(emails) {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Logs exported to CSV');
+  toast('Saved as CSV');
 }
 
 function exportJsonl(emails) {
-  if (!emails || !emails.length) { toast('No logs available to export', false); return; }
+  if (!emails || !emails.length) { toast('There are no emails here to export', false); return; }
   const nl = String.fromCharCode(10);
   const content = emails.map(e => JSON.stringify(e)).join(nl) + nl;
   const blob = new Blob([content], { type: 'application/x-ndjson;charset=utf-8;' });
@@ -5093,7 +5003,7 @@ function exportJsonl(emails) {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Logs exported to JSONL');
+  toast('Saved as JSON lines');
 }
 
 // ── Developer Hub & API Docs Logic ─────────────────────────
@@ -6771,7 +6681,7 @@ function renderApiReference() {
         '<li><b>Refused for now</b> (rate limit, server error, daily limit, no connection): up to 10 tries in about 23 hours, with gaps of 30 s, 1 min, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h and 12 h. Meanwhile the status is <code>queued</code>, and <code>next_try_at</code> has the time.</li>' +
         '<li><b>Refused for good</b> by every provider: 3 tries, then <code>failed</code>.</li>' +
         '<li><b>No answer</b>, so that the provider may have the email: it is not given to another provider. Resend is asked again with the same key, which does not send twice; the status stays <code>sending</code> for up to 23 hours. With other providers the email ends as <code>failed</code> with <code>"delivery_uncertain": true</code>.</li>' +
-        '<li>A failed email can be sent again from the logs or with <code>POST /api/emails/:id/send-again</code>.</li>' +
+        '<li>A failed email can be sent again from Emails or with <code>POST /api/emails/:id/send-again</code>.</li>' +
       '</ul>' +
     '</section>' +
 
@@ -6837,94 +6747,31 @@ let logsMetaFilters = [];
 const logEmailCache = Object.create(null);
 const META_KEY_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 
-function pbadge(p, showNormal) {
-  const v = p || 'normal';
-  if (v === 'normal' && !showNormal) return '';
-  const arrow = v === 'high' ? '▲ ' : v === 'bulk' ? '▼ ' : '';
-  return '<span class="prio-badge prio-' + esc(v) + '" title="Priority: ' + esc(v) + '">' + arrow + esc(v) + '</span>';
-}
 
-function metaChips(meta, max, clickable) {
-  if (!meta || typeof meta !== 'object') return '';
-  const entries = Object.keys(meta).map(k => [k, String(meta[k])]);
-  if (!entries.length) return '';
-  const shown = max ? entries.slice(0, max) : entries;
-  const chips = shown.map(function(kv) {
-    const inner = '<span class="mk">' + esc(kv[0]) + '=</span>' + esc(kv[1]);
-    if (!clickable) return '<span class="meta-chip" title="' + esc(kv[0] + '=' + kv[1]) + '">' + inner + '</span>';
-    return '<button type="button" class="meta-chip" title="Filter logs by ' + esc(kv[0] + '=' + kv[1]) + '" data-k="' + esc(kv[0]) + '" data-v="' + esc(kv[1]) + '" onclick="event.stopPropagation();addMetaFilter(this.dataset.k, this.dataset.v)">' + inner + '</button>';
-  }).join('');
-  const more = entries.length > shown.length ? '<span class="meta-chip-more">+' + (entries.length - shown.length) + '</span>' : '';
-  return '<div class="meta-chips">' + chips + more + '</div>';
+function metaChips(meta) {
+  if (!meta || typeof meta !== 'object' || !Object.keys(meta).length) return '';
+  return '<div class="chips">' + Object.keys(meta).map(k => '<button type="button" class="chip" data-k="' + esc(k) + '" data-v="' + esc(String(meta[k])) + '" onclick="addMetaFilter(this.dataset.k, this.dataset.v)">' + esc(k + '=' + meta[k]) + '</button>').join('') + '</div>';
 }
 
 function keyLabel(id) {
-  if (id === 'root') return 'Environment key (root)';
+  if (id === 'root') return 'Main key';
   const k = apiKeysCache.find(x => x.id === id);
   return k ? k.label : id;
 }
 
-function drawerExtraCards(e) {
-  let out = '<div class="meta-card"><div class="meta-k">Priority</div><div class="meta-v">' + pbadge(e.priority, true) + '</div></div>';
-  if (e.api_key_id !== undefined) {
-    const kid = e.api_key_id;
-    out += '<div class="meta-card"><div class="meta-k">API Key</div><div class="meta-v">'
-      + (kid ? escWrap(keyLabel(kid)) + (kid !== 'root' ? ' <span style="color:var(--text-muted)">' + escWrap(kid) + '</span>' : '') : '<span style="color:var(--text-muted)">Dashboard / legacy</span>')
-      + '</div></div>';
-  }
-  if (e.reply_to) {
-    out += '<div class="meta-card"><div class="meta-k">Reply-To</div><div class="meta-v">' + escWrap(e.reply_to) + '</div></div>';
-  }
-  if (e.provider_message_id) {
-    out += '<div class="meta-card"><div class="meta-k">Provider Message ID</div>'
-      + '<div class="meta-v" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>' + escWrap(e.provider_message_id) + '</span>'
-      + '<button class="btn-subtle" style="height:22px;padding:0 6px;font-size:11px;flex-shrink:0;" data-v="' + esc(e.provider_message_id) + '" onclick="copyVal(this.dataset.v, this)">Copy</button></div></div>';
-  }
-  return out;
-}
 
-function drawerExtraSections(e, bid) {
-  let out = '';
-  const meta = e.metadata && typeof e.metadata === 'object' ? e.metadata : {};
-  const headers = e.headers && typeof e.headers === 'object' ? e.headers : {};
-  const hasMeta = Object.keys(meta).length > 0;
-  const hasHeaders = Object.keys(headers).length > 0;
-  if (hasMeta || hasHeaders) {
-    out += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">';
-    if (hasMeta) {
-      out += '<div><div class="drawer-section-title">Metadata</div>' + metaChips(meta, 0, true).replace('class="meta-chips"', 'class="meta-chips" style="margin-top:0"') + '</div>';
-    }
-    if (hasHeaders) {
-      out += '<div><div class="drawer-section-title">Custom headers</div><div class="kv-list">'
-        + Object.keys(headers).map(k => '<div class="kv-row"><span class="k">' + escWrap(k) + '</span><span class="v">' + escWrap(headers[k]) + '</span></div>').join('')
-        + '</div></div>';
-    }
-    out += '</div>';
-  }
-  // Provider events: shown when the server reports them (U4). Older servers have no provider_message_id field.
-  if (Array.isArray(e.events) || Object.prototype.hasOwnProperty.call(e, 'provider_message_id')) {
-    out += '<div><div class="drawer-section-title">Provider events</div><div id="ev-' + bid + '"'
-      + (Array.isArray(e.events) ? ' data-loaded="1">' + renderEventTimeline(e.events) : '><div class="muted-note">Loading events…</div>')
-      + '</div></div>';
-  }
-  return out;
-}
 
-function renderEventTimeline(events) {
+function renderEventTimeline(events, status) {
   if (!events || !events.length) {
-    return '<div class="muted-note">No provider events yet. Bounces, complaints and deliveries show up here once the provider reports them.</div>';
+    return status === 'sent' ? '<p class="small dim">No news from the provider yet. Deliveries, bounces and complaints show up here once it reports them.</p>' : '';
   }
   const sorted = events.slice().sort((a, b) => (a.occurred_at || a.received_at || 0) - (b.occurred_at || b.received_at || 0));
-  return '<ul class="event-timeline">' + sorted.map(function(ev) {
+  return '<ol class="steps">' + sorted.map(function(ev) {
     const type = String(ev.type || 'event').replace(/^email[.]/, '');
-    const cls = type === 'delivered' ? 'ev-delivered' : type === 'bounced' ? 'ev-bounced' : type === 'complained' ? 'ev-complained' : 'ev-other';
-    const kind = ev.kind ? ' · ' + esc(ev.kind) : '';
-    const sub = [ev.recipient, ev.reason, ev.provider_event ? 'provider: ' + ev.provider_event : ''].filter(Boolean).map(escWrap).join(' · ');
-    return '<li class="event-item"><span class="event-dot ' + cls + '">●</span>'
-      + '<div class="event-main"><span class="event-type ' + cls + '">' + esc(type.charAt(0).toUpperCase() + type.slice(1)) + '</span>' + kind
-      + (sub ? '<div class="event-sub">' + sub + '</div>' : '') + '</div>'
-      + '<span class="event-time" title="Received ' + esc(fmt(ev.received_at)) + '">' + fmt(ev.occurred_at || ev.received_at) + '</span></li>';
-  }).join('') + '</ul>';
+    const known = { delivered: ['sent', 'Delivered'], bounced: ['failed', 'Bounced back'], complained: ['failed', 'Marked as spam'] }[type] || ['queued', type.charAt(0).toUpperCase() + type.slice(1)];
+    const note = [ev.kind, ev.recipient, ev.reason, ev.provider_event ? 'reported as ' + ev.provider_event : ''].filter(Boolean).map(escWrap).join(', ');
+    return stepHtml(known[0], esc(known[1]), ev.occurred_at || ev.received_at, note);
+  }).join('') + '</ol>';
 }
 
 async function loadDrawerEvents(id, bid) {
@@ -6935,42 +6782,28 @@ async function loadDrawerEvents(id, bid) {
     const r = await api('/api/emails/' + encodeURIComponent(id));
     if (!r || r.error || !r.email) {
       el.dataset.loaded = '';
-      el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
+      el.innerHTML = '<p class="small dim">Could not load provider events.</p>';
       return;
     }
     const events = Array.isArray(r.email.events) ? r.email.events : [];
-    el.innerHTML = renderEventTimeline(events);
+    el.innerHTML = renderEventTimeline(events, el.dataset.status);
   } catch (err) {
     el.dataset.loaded = '';
-    el.innerHTML = '<div class="muted-note">Could not load provider events.</div>';
+    el.innerHTML = '<p class="small dim">Could not load provider events.</p>';
   }
 }
 
-function renderQueuedByPriority(q) {
-  const box = document.getElementById('staged-prio');
-  const cap = document.getElementById('staged-caption');
-  if (!box || !cap) return;
-  if (!q || typeof q !== 'object') { box.style.display = 'none'; cap.style.display = ''; return; }
-  const h = Number(q.high) || 0, n = Number(q.normal) || 0, b = Number(q.bulk) || 0, tot = h + n + b;
-  const seg = (cls, v) => v ? '<span class="' + cls + '" style="width:' + (v / tot * 100).toFixed(2) + '%"></span>' : '';
-  const item = (color, label, v) => '<span><i style="background:' + color + '"></i>' + label + ' <b>' + v + '</b></span>';
-  box.innerHTML = '<div class="prio-split-bar">' + seg('s-high', h) + seg('s-normal', n) + seg('s-bulk', b) + '</div>'
-    + '<div class="prio-split-legend">' + item('var(--status-failed)', 'high', h) + item('var(--text-muted)', 'normal', n) + item('var(--status-staged)', 'bulk', b) + '</div>';
-  box.style.display = '';
-  cap.style.display = 'none';
-}
 
-// ── Logs: metadata filters ────────────────────────────────
+// ── Emails: filters by metadata ────────────────────────────────
 function pushMetaFilter(key, value) {
-  if (!META_KEY_RE.test(key)) { toast('Metadata keys are 1-40 letters, digits, _ . or -', false); return false; }
+  if (!META_KEY_RE.test(key)) { toast('The name of a label has 1 to 40 letters, digits, _ . or -', false); return false; }
   const idx = logsMetaFilters.findIndex(f => f.key === key);
   if (idx !== -1) {
     logsMetaFilters[idx].value = value;
   } else {
-    if (logsMetaFilters.length >= 5) { toast('Up to 5 metadata filters', false); return false; }
+    if (logsMetaFilters.length >= 5) { toast('Up to 5 labels at once', false); return false; }
     logsMetaFilters.push({ key: key, value: value });
   }
-  renderMetaFilterChips();
   return true;
 }
 
@@ -6980,45 +6813,26 @@ function consumeMetaFilterInput() {
   const raw = inp.value.trim();
   if (!raw) return true;
   const i = raw.indexOf('=');
-  if (i < 1) { toast('Use key=value, e.g. project=acme', false); return false; }
+  if (i < 1) { toast('Write a label as name=value, for example project=website', false); return false; }
   if (!pushMetaFilter(raw.slice(0, i).trim(), raw.slice(i + 1).trim())) return false;
   inp.value = '';
   return true;
 }
 
-function addMetaFilterFromInput() {
-  if (!consumeMetaFilterInput()) return;
-  applyLogsFilter();
-}
+function addMetaFilterFromInput() { applyLogsFilter(); }
 
+/** From a label in the open email: closes it and shows all emails with that label. */
 function addMetaFilter(key, value) {
-  if (!pushMetaFilter(key, value)) return false;
-  logsPage = 0;
-  logsShownPage = 0;
-  activeLogEmailId = null;
-  if (document.getElementById('v-logs').classList.contains('active')) {
-    syncLogsUrl(true);
-    fetchLogs();
-  } else {
-    switchView('v-logs');
-  }
-  return true;
+  if (!pushMetaFilter(key, value)) return;
+  collapseAllLogRows();
+  applyLogsFilter();
 }
 
 function removeMetaFilter(i) {
   logsMetaFilters.splice(i, 1);
-  renderMetaFilterChips();
   applyLogsFilter();
 }
 
-function renderMetaFilterChips() {
-  const el = document.getElementById('lf-meta-chips');
-  if (!el) return;
-  el.innerHTML = logsMetaFilters.map((f, i) =>
-    '<span class="filter-chip" title="metadata.' + esc(f.key) + ' = ' + esc(f.value) + '"><span><span style="color:var(--text-muted)">' + esc(f.key) + '=</span>' + esc(f.value) + '</span>'
-    + '<button type="button" aria-label="Remove filter" onclick="removeMetaFilter(' + i + ')">✕</button></span>'
-  ).join('');
-}
 
 // ── Generic modal helpers ─────────────────────────────────
 function openModal(id) {
@@ -7096,12 +6910,11 @@ function showConfirmModal(opts) {
   return new Promise(function(resolve) {
     if (confirmResolver) confirmResolver(false);
     confirmResolver = resolve;
-    document.getElementById('confirm-title').textContent = (opts && opts.title) || 'Confirm Action';
+    document.getElementById('confirm-title').textContent = (opts && opts.title) || 'Are you sure?';
     document.getElementById('confirm-message').innerHTML = escWrap(opts && opts.message);
     const okBtn = document.getElementById('confirm-ok-btn');
     okBtn.textContent = (opts && opts.confirmLabel) || 'Confirm';
-    okBtn.className = (opts && opts.danger !== false) ? 'btn-subtle btn-danger-solid' : 'btn-action-primary';
-    okBtn.style.width = (opts && opts.danger === false) ? 'auto' : '';
+    okBtn.className = opts && opts.danger === false ? 'btn main' : 'btn risk';
     openModal('confirm-modal');
     setTimeout(function() {
       const cancelBtn = document.getElementById('confirm-cancel-btn');
@@ -7109,6 +6922,7 @@ function showConfirmModal(opts) {
     }, 30);
   });
 }
+function cancelConfirm() { resolveConfirm(false); }
 function resolveConfirm(result) {
   closeModal('confirm-modal');
   if (confirmResolver) {
@@ -7134,7 +6948,7 @@ const UNCONFIRMED_TEXT = {
   create_key: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, revoke it.',
   create_webhook: 'Not confirmed: no clear answer from Unsent. It may have been created without its secret being shown. Refresh and look before pressing again. If it is there, delete it.',
   rotate_secret: 'Not confirmed: no clear answer from Unsent. The secret may have been rotated without the new one being shown; the old one then works for 24 more hours. To get a secret, rotate again and enter the new one at the receiver at once.',
-  send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Logs before pressing again.',
+  send: 'Not confirmed: no clear answer from Unsent. It is unclear whether it was sent or queued. Check Emails before pressing again.',
   provider_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test email was sent. Check the inbox of the test address before pressing again.',
   webhook_test: 'Not confirmed: no clear answer from Unsent. It is unclear whether the test was sent. Check Deliveries before pressing again.',
 };
@@ -7963,7 +7777,7 @@ function collectProviderEventFields(type, creds) {
   return creds;
 }
 
-['pf-type', 'pf-routing-policy', 'te-prov', 'lf-status', 'lf-prio'].forEach(id => {
+['pf-type', 'pf-routing-policy', 'te-prov', 'lf-prio'].forEach(id => {
   initCustomSelect(id);
 });
 
@@ -7975,9 +7789,9 @@ function applyRoute(route, isInitial) {
     const filtersChanged = applyLogFiltersFromRoute(route.logFilters);
     const prevId = activeLogEmailId;
     activeLogEmailId = route.logEmailId || null;
+    if (activeLogEmailId !== prevId) collapseAllLogRows();
     const alreadyOnLogs = !isInitial && document.getElementById('v-logs').classList.contains('active');
     if (alreadyOnLogs && !filtersChanged) {
-      if (activeLogEmailId !== prevId) collapseAllLogRows();
       if (activeLogEmailId) {
         ensureLogEmailExpanded(activeLogEmailId);
       }
@@ -7985,6 +7799,9 @@ function applyRoute(route, isInitial) {
       return;
     }
     if (filtersChanged) { logsPage = 0; logsShownPage = 0; }
+  } else {
+    activeLogEmailId = null;
+    collapseAllLogRows();
   }
   switchView(route.viewId, false);
 }
@@ -8010,8 +7827,10 @@ if (savedSession) {
   if (initialRoute.viewId !== 'v-dash') fetchDash();
   if (initialRoute.viewId !== 'v-prov') fetchProviders();
   fetchKeys();
-  fetchApiKeys(null, true);
-  if (initialRoute.viewId !== 'v-logs') fetchLogs();
+  // An email opened from its address may be there before the names of the keys.
+  fetchApiKeys(null, true).then(function() {
+    document.querySelectorAll('[data-key]').forEach(function(el) { el.textContent = keyLabel(el.dataset.key); });
+  });
 } else {
   if (initialRoute.viewId === 'v-docs') {
     renderCredentialsCard();

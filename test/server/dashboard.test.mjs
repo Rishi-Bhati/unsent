@@ -2,6 +2,7 @@
 // Runs the functions of the served page with stand-ins for the page around them.
 import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { getEnv } from './helpers.mjs';
 
 describe('dashboard: failed and waiting emails', () => {
@@ -30,35 +31,71 @@ describe('dashboard: failed and waiting emails', () => {
     assert.doesNotMatch(html, /up to 3 times|\/ 3</);
   });
 
+  /** Everything the opened mail is made of. */
+  const PANEL_FUNCTIONS = ['num', 'mailState', 'keyLabel', 'stepTime', 'stepHtml', 'mailSteps', 'sizeText', 'spanText', 'sendAgainHtml', 'metaChips', 'mailHtml', 'mailDetails'];
+  const maxTries = () => Number(/^const MAX_TRIES = (\d+);/m.exec(js)[1]);
+  const panel = (world = {}) => pick(PANEL_FUNCTIONS, {
+    ICONS: { queued: '', sending: '', sent: '', failed: '' }, icon: () => '', MAX_TRIES: maxTries(), apiKeysCache: [], EMAIL_PREVIEW_SANDBOX: '',
+    buildEmailPreviewSrcdoc: () => '', ...world,
+  });
+  const plain = (markup) => markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
   test('labels', () => {
-    const { sbadge } = pick(['sbadge']);
+    const { mailState, mailSteps } = panel();
     const cases = [
-      [{ status: 'queued', attempts: 0 }, 'Staged'],
+      [{ status: 'queued', attempts: 0 }, 'Queued'],
       [{ status: 'queued', attempts: 4, next_try_at: 77 }, 'Waiting for next try', '<77>'],
-      [{ status: 'sending', attempts: 0 }, 'In Transit'],
+      [{ status: 'sending', attempts: 0 }, 'Sending'],
       [{ status: 'sending', attempts: 3, next_try_at: 78 }, 'Waiting for confirmation', '<78>'],
-      [{ status: 'sent', attempts: 1 }, 'Dispatched'],
+      [{ status: 'sent', attempts: 1 }, 'Sent'],
       [{ status: 'failed', attempts: 3, delivery_uncertain: false }, 'Failed'],
       [{ status: 'failed', attempts: 3, delivery_uncertain: true }, 'Delivery uncertain'],
     ];
     for (const [email, label, time] of cases) {
-      const shown = sbadge(email);
-      assert.ok(shown.includes(`</span>${label}</span>`), `${label}: ${shown}`);
-      assert.equal(shown.includes('next try'), !!time, shown);
-      if (time) assert.ok(shown.includes(time), shown);
+      assert.equal(mailState(email).label, label);
+      const steps = mailSteps(email);
+      assert.equal(/Waiting for (next try|confirmation)/.test(steps), !!time, steps);
+      if (time) assert.ok(steps.includes(`<b class="wrap">${label}</b><time title="${time}">`), steps);
     }
   });
 
+  test('the steps of a mail say only what is known about it', async () => {
+    const retry = await readFile(new URL('../../src/retry.ts', import.meta.url), 'utf8');
+    assert.equal(maxTries(), Number(/const MAX_TRIES = (\d+)/.exec(retry)[1]), 'the page and the server agree on the number of tries');
+
+    const { mailSteps } = panel({ apiKeysCache: [{ id: 'k1', label: 'Website' }] });
+    const steps = (email) => plain(mailSteps({ created_at: 1, ...email }));
+    assert.match(steps({ status: 'queued', attempts: 0, api_key_id: 'k1' }), /^Received from Website .*Waiting for its turn/);
+    assert.match(steps({ status: 'queued', attempts: 0, api_key_id: 'root' }), /^Received from Main key/);
+    assert.match(steps({ status: 'queued', attempts: 4, error: 'busy', next_try_at: 9 }), /The last try failed The answer: busy Waiting for next try .*Try 5 of at most 10/);
+    assert.match(steps({ status: 'sent', attempts: 0, provider_used: 'One' }), /One accepted it/);
+    assert.doesNotMatch(steps({ status: 'sent', attempts: 0, provider_used: 'One' }), /Delivered|first try/);
+    assert.match(steps({ status: 'failed', attempts: 10, error: 'refused' }), /Stopped after 10 tries .*refused/);
+    // The server stores at least 3 for every final failure.
+    assert.match(steps({ status: 'failed', attempts: 3, error: 'refused' }), /Stopped trying .*refused/);
+    assert.match(steps({ status: 'failed', attempts: 3, delivery_uncertain: true }), /it may have arrived/);
+    assert.match(steps({ status: 'failed', attempts: 4, expires_at: 5, updated_at: 6 }), /Its time limit ran out/);
+
+    const { renderEventTimeline } = pick(['stepTime', 'stepHtml', 'renderEventTimeline'], { icon: () => '' });
+    const events = plain(renderEventTimeline([
+      { type: 'email.bounced', kind: 'permanent', reason: 'no such user', occurred_at: 9 },
+      { type: 'email.delivered', recipient: 'a@example.com', occurred_at: 5 },
+    ], 'sent'));
+    assert.match(events, /^Delivered .*a@example\.com.*Bounced back .*permanent, no such user/);
+    assert.match(renderEventTimeline([], 'sent'), /No news from the provider yet/);
+    assert.equal(renderEventTimeline([], 'failed'), '');
+  });
+
   test('"Send again" is offered for finally failed emails only', () => {
-    const { errorBox } = pick(['errorBox']);
-    const has = (email) => errorBox({ id: 5, error: 'x', ...email }).includes("sendEmailAgain('5',this)");
+    const { mailHtml } = panel();
+    const has = (email) => mailHtml({ id: 5, error: 'x', ...email }).includes("sendEmailAgain('5',this)");
     assert.equal(has({ status: 'failed', attempts: 3 }), true);
     assert.equal(has({ status: 'failed', attempts: 3, error: null }), true);
     assert.equal(has({ status: 'failed', attempts: 2 }), false);
     assert.equal(has({ status: 'failed', attempts: 3, expires_at: Date.now() - 1 }), false, 'past its time limit');
     assert.equal(has({ status: 'failed', attempts: 3, expires_at: Date.now() + 60000 }), true);
     for (const status of ['queued', 'sending', 'sent']) assert.equal(has({ status, attempts: 5 }), false, status);
-    assert.equal(errorBox({ id: 5, status: 'sent', attempts: 0 }), '');
+    assert.doesNotMatch(mailHtml({ id: 5, status: 'sent', attempts: 0 }), /The answer|Stopped/);
   });
 
   /** Pick functions and optional const objects from the page. Missing optional items are omitted so tests also run on older commits. */
@@ -172,6 +209,7 @@ describe('dashboard: failed and waiting emails', () => {
         'qr-base': { innerHTML: '' },
         'qr-auth': { textContent: '' },
         'v-int': { classList: { contains: (c) => c === 'active' && activeView === 'v-int' } },
+        'v-logs': { classList: { contains: (c) => c === 'active' && activeView === 'v-logs' } },
       };
       const { doAuth } = pick(['doAuth', 'fetchIntegrations'], {
         document: { getElementById: (id) => els[id] },
@@ -191,16 +229,18 @@ describe('dashboard: failed and waiting emails', () => {
     };
 
     const onInt = await signIn('v-int');
-    for (const name of ['dash', 'providers', 'keys', 'apiKeys', 'webhooks', 'inbound', 'logs']) {
+    for (const name of ['dash', 'providers', 'keys', 'apiKeys', 'webhooks', 'inbound']) {
       assert.ok(onInt.includes(name), `expected ${name} to be called, got ${onInt.join(', ')}`);
     }
 
     const onDash = await signIn('v-dash');
-    for (const name of ['dash', 'providers', 'keys', 'apiKeys:quiet', 'logs']) {
+    for (const name of ['dash', 'providers', 'keys', 'apiKeys:quiet']) {
       assert.ok(onDash.includes(name), `expected ${name} to be called, got ${onDash.join(', ')}`);
     }
     assert.ok(!onDash.includes('webhooks'), onDash.join(', '));
     assert.ok(!onDash.includes('inbound'), onDash.join(', '));
+    assert.ok(!onDash.includes('logs'), 'Emails load when that view opens');
+    assert.ok((await signIn('v-logs')).includes('logs'));
   });
 
   test('a failed webhook load replaces Loading…', async () => {
@@ -676,7 +716,7 @@ describe('dashboard: failed and waiting emails', () => {
     }).sendEmailAgain('5');
     assert.equal(toasts[0][1], false);
     assert.doesNotMatch(toasts[0][0], /queued to be sent again/i);
-    assert.match(toasts[0][0], /unclear.*Logs/i);
+    assert.match(toasts[0][0], /unclear.*Emails/i);
 
     const secondToasts = [];
     let step = 0;
@@ -695,7 +735,7 @@ describe('dashboard: failed and waiting emails', () => {
     }).sendEmailAgain('5');
     assert.equal(secondToasts[0][1], false);
     assert.doesNotMatch(secondToasts[0][0], /queued to be sent again/i);
-    assert.match(secondToasts[0][0], /unclear.*Logs/i);
+    assert.match(secondToasts[0][0], /unclear.*Emails/i);
   });
 
   test('test sends (quick send, provider test, webhook test) report unclear state when unconfirmed', async () => {
@@ -720,7 +760,7 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(sendEls['te-files'].value, 'keep.txt');
     assert.equal(sendToasts[0][1], false);
     assert.doesNotMatch(sendToasts[0][0], /queued successfully/i);
-    assert.match(sendToasts[0][0], /unclear.*Logs/i);
+    assert.match(sendToasts[0][0], /unclear.*Emails/i);
 
     const tpEls = {
       'tp-prov-id': { value: 'p1' },
@@ -739,7 +779,7 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(tpClosed, false);
     assert.equal(tpToasts[0][1], false);
     assert.doesNotMatch(tpToasts[0][0], /sent successfully/i);
-    assert.doesNotMatch(tpToasts[0][0], /\bLogs\b/i);
+    assert.doesNotMatch(tpToasts[0][0], /\bEmails\b/);
     assert.match(tpToasts[0][0], /not confirmed/i);
     assert.match(tpToasts[0][0], /unclear.*test email was sent.*inbox of the test address/i);
 
@@ -864,7 +904,6 @@ describe('dashboard: failed and waiting emails', () => {
       'lf-q': { value: '' },
       'lf-status': { value: '' },
       'lf-prio': { value: '' },
-      'btn-lf-reset': { style: {} },
       'logs-body': { innerHTML: '' },
       'pag-info': { textContent: '' },
       'btn-prev': { disabled: false },
@@ -885,6 +924,7 @@ describe('dashboard: failed and waiting emails', () => {
       document: { getElementById: (id) => logsEls[id] },
       api: makeApi(() => logsReply()).api,
       renderLogs: (list) => { logsEls['logs-body'].innerHTML = list.map((e) => e.subject).join(','); },
+      failedHtml: (what, message) => `${what} didn't load: ${message}`,
       toast: (t, ok) => logToasts.push([t, ok !== false]),
     });
     await fl.fetchLogs();
@@ -894,21 +934,29 @@ describe('dashboard: failed and waiting emails', () => {
     await fl.fetchLogs();
     assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
     assert.equal(logToasts[0][1], false);
-    assert.match(logToasts[0][0], /Error loading logs/i);
+    assert.match(logToasts[0][0], /Error loading emails/i);
 
     logsReply = async () => response(200, {});
     await fl.fetchLogs();
     assert.equal(logsEls['logs-body'].innerHTML, 'Loaded mail');
-    assert.match(logToasts[1][0], /Error loading logs/i);
+    assert.match(logToasts[1][0], /Error loading emails/i);
+
+    // Rows of one tab never stay under the name of another.
+    logsEls['lf-status'].value = 'failed';
+    logsReply = async () => response(502, '<html>502</html>', 'text/html');
+    await fl.fetchLogs();
+    assert.match(logsEls['logs-body'].innerHTML, /^Your emails didn't load: No clear answer/);
+    assert.equal(logsEls['pag-info'].textContent, 'Could not load');
+    assert.equal(logToasts.length, 2, 'the page says it, so no message on top');
 
     logsReply = async () => response(400, { error: 'bad filter', code: 'validation_error' });
     await fl.fetchLogs();
     assert.equal(logsEls['logs-body'].innerHTML, '');
-    assert.equal(logsEls['pag-info'].textContent, 'No logs found');
+    assert.equal(logsEls['pag-info'].textContent, 'No emails match');
     assert.equal(logsEls['btn-prev'].disabled, true);
     assert.equal(logsEls['btn-next'].disabled, true);
     assert.equal(logToasts[2][1], false);
-    assert.equal(logToasts[2][0], 'Filter rejected: bad filter');
+    assert.equal(logToasts[2][0], 'Filter not accepted: bad filter');
 
     // Home keeps the numbers and rows it has, and says that they are not up to date.
     const home = makeHome();
@@ -1281,7 +1329,6 @@ describe('dashboard: failed and waiting emails', () => {
       'lf-q': { value: '' },
       'lf-status': { value: '' },
       'lf-prio': { value: '' },
-      'btn-lf-reset': { style: {} },
       'logs-body': { innerHTML: '' },
       'pag-info': { textContent: '' },
       'btn-prev': { disabled: false },
@@ -1292,7 +1339,7 @@ describe('dashboard: failed and waiting emails', () => {
     const ctx = new Function(
       'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
       `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [], logsLoaded = false;\nconst escWrap = String;\n`
-      + `${/^function loadFailedRow\([\s\S]*?^}/m.exec(js)[0]}\n`
+      + 'const failedHtml = String, showFilters = () => {}; let searchTimer = 0;\n'
       + `${/^function logsLoadFailed\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function applyLogsFilter\([\s\S]*?^}/m.exec(js)[0]}\n`
@@ -1361,7 +1408,6 @@ describe('dashboard: failed and waiting emails', () => {
       'lf-q': { value: '' },
       'lf-status': { value: '' },
       'lf-prio': { value: '' },
-      'btn-lf-reset': { style: {} },
       'logs-body': { innerHTML: '' },
       'pag-info': { textContent: '' },
       'btn-prev': { disabled: false },
@@ -1434,7 +1480,7 @@ describe('dashboard: failed and waiting emails', () => {
         classList: { add: (c) => classes.add(id + '.' + c), remove: (c) => classes.delete(id + '.' + c) },
       });
       const toasts = [];
-      const fns = pickWithHelpers([...names, 'loadFailedRow', 'errText'], {
+      const fns = pickWithHelpers([...names, 'loadFailedRow', 'failedHtml', 'errText'], {
         document: { getElementById: el },
         escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
@@ -1457,7 +1503,7 @@ describe('dashboard: failed and waiting emails', () => {
       assert.equal(prov.toasts[0][1], false, name);
 
       const logs = await run(['fetchLogs', 'logsLoadFailed'], logsWorld(), api);
-      assert.match(logs.els['logs-body'].innerHTML, /colspan="7".*<escaped>Could not load the logs: \S/, name);
+      assert.match(logs.els['logs-body'].innerHTML, /Your emails didn't load.*The error: \S/, name);
       assert.equal(logs.els['pag-info'].textContent, 'Could not load', name);
 
       const home = makeHome();
@@ -1514,7 +1560,7 @@ describe('dashboard: failed and waiting emails', () => {
       whEventsCell: () => '', whScopeLabel: () => '', whLastCell: () => '', serverApiKey: '', webhooksCache: [],
     };
 
-    for (const id of ['logs-body', 'prov-body', 'keys-body', 'wh-body']) {
+    for (const id of ['prov-body', 'keys-body', 'wh-body']) {
       const table = pageTable(id);
       assert.match(table, /^<table class="[^"]*stack-table[^"]*" role="table">/, id);
       assert.match(table, /<thead role="rowgroup">\s*<tr role="row">/, id);
@@ -1539,36 +1585,78 @@ describe('dashboard: failed and waiting emails', () => {
     const doc = docTable(['Field', 'Type', '', 'Notes'], [['to', 'string', 'required', 'One address']]);
     assert.deepEqual(heads(doc), ['Field', 'Type', '', 'Notes']);
     checkRow(doc.slice(doc.indexOf('<tr', doc.indexOf('<tbody')), doc.indexOf('</tbody>')), ['Field', 'Type', 'Notes'], 'docs');
-
-    // A mail row: nothing of a long subject or address is lost, it is in full in the opened mail.
-    const to = `${'long.address.'.repeat(4)}@example.com`;
-    const subject = `A "quoted" <b>subject</b> ${'and more words '.repeat(12)}end`;
-    const world2 = {
-      ...world, fmt: () => 'now', sbadge: () => 'state', pbadge: () => '', metaChips: () => '', drawerRawHtml: {},
-      logEmailCache: {}, drawerExtraCards: () => '', drawerExtraSections: () => '', errorBox: () => '',
-      buildEmailPreviewSrcdoc: () => '', EMAIL_PREVIEW_SANDBOX: '',
-    };
-    const { renderLogRow } = pick(['renderLogRow'], world2);
-    for (const [bodyId, cols] of [['logs-body', 7]]) {
-      const out = renderLogRow({ id: 5, to: [to], subject, status: 'sent', attempts: 1 }, 'x-', cols);
-      const [row, detail] = [out.slice(0, out.indexOf('<tr role="row" id="detail-')), out.slice(out.indexOf('<tr role="row" id="detail-'))];
-      assert.ok(detail, 'an opened mail follows its row');
-      checkRow(row, heads(pageTable(bodyId)).filter(Boolean), bodyId);
-      assert.match(row, /<button type="button" class="caret-btn" id="caret-x-5" aria-expanded="false" aria-controls="detail-x-5" aria-label="A &quot;quoted&quot;/);
-      assert.ok(detail.includes(attr(subject)), 'the whole subject is in the opened mail');
-      assert.ok(detail.includes(to), 'the whole address is in the opened mail');
-      assert.doesNotMatch(out, /<b>subject/, 'still escaped');
-    }
   });
 
-  test('opening and closing a mail tells its button', () => {
-    const state = {};
-    const caret = { classList: { toggle: (name, on) => { state.rotated = on; } }, setAttribute: (name, value) => { state[name] = value; } };
-    const { setCaret } = pick(['setCaret']);
-    setCaret(caret, true);
-    assert.deepEqual(state, { rotated: true, 'aria-expanded': 'true' });
-    setCaret(caret, false);
-    assert.deepEqual(state, { rotated: false, 'aria-expanded': 'false' });
+  test('an opened mail shows its whole subject and addresses, escaped', () => {
+    const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const to = `${'long.address.'.repeat(4)}@example.com`;
+    const subject = `A "quoted" <b>subject</b> ${'and more words '.repeat(12)}end`;
+    const { mailHtml } = panel({ esc: attr, escWrap: attr });
+    const out = mailHtml({
+      id: 5, to: [to], cc: ['c@example.com'], bcc: ['b@example.com'], subject, status: 'sent', attempts: 1, html_body: '<i>hi</i>', reply_to: 'r@example.com',
+      provider_used: 'One <i>', provider_message_id: '<m1>', headers: { 'X-<i>': '<i>' }, metadata: { 'k<i>': '<i>' }, attachments: [{ filename: '<i>.pdf', size: 2048 }],
+    });
+    for (const text of [subject, to, 'c@example.com', 'b@example.com', 'r@example.com', 'One <i>', '<m1>', 'X-<i>', 'k<i>=<i>', '<i>.pdf']) {
+      assert.ok(out.includes(attr(text)), `${text} is in the opened mail`);
+    }
+    assert.doesNotMatch(out, /<b>subject|<i>/, 'still escaped');
+    assert.match(out, /id="ev-log-5" data-status="sent"/);
+    assert.match(out, /downloadAttachment\('5',0,this\)/);
+    assert.doesNotMatch(mailHtml({ id: 5, status: 'sent' }), /id="ev-log-5"/, 'an older server has no provider events');
+  });
+
+  test('closing a mail goes back to the list it was opened from', () => {
+    const run = (state) => {
+      const did = [];
+      const { closeMail } = pick(['closeMail'], {
+        activeLogEmailId: '5', collapseAllLogRows: () => did.push('closed'), syncLogsUrl: (replace) => did.push(`address ${replace}`),
+        history: { state, back: () => did.push('back') },
+      });
+      closeMail();
+      return did;
+    };
+    assert.deepEqual(run({ back: true }), ['closed', 'back']);
+    assert.deepEqual(run(null), ['closed', 'address true'], 'opened from its own address: nothing to go back to');
+  });
+
+  test('a refresh leaves an opened mail alone until the mail has changed', () => {
+    const els = { 'mail-panel': { open: false }, 'mail-title': {}, 'mail-body': {} };
+    let drawn = 0;
+    const { showMail } = pick(['mailState', 'showMail'], {
+      ICONS: {}, mailShown: '', logEmailCache: {}, document: { getElementById: (id) => els[id] },
+      openModal: (id) => { els[id].open = true; }, loadDrawerEvents: () => {}, mailHtml: () => `drawn ${++drawn}`,
+    });
+    showMail({ id: 5, status: 'sending', updated_at: 1 });
+    showMail({ id: 5, status: 'sending', updated_at: 1 });
+    assert.equal(drawn, 1);
+    showMail({ id: 5, status: 'failed', updated_at: 2 });
+    assert.equal(drawn, 2);
+    assert.equal(els['mail-title'].textContent, 'Did not go out');
+  });
+
+  test('the tabs count all emails, and only when nothing is searched or filtered', async () => {
+    const els = {};
+    const tabs = ['', 'queued', 'failed'].map((st) => ({ dataset: { st }, span: {}, set: {}, setAttribute(k, v) { this.set[k] = v; }, querySelector() { return this.span; } }));
+    let reply = { queued: 3, sending: 0, sent: 10, failed: 2, queued_by_priority: { high: 2, normal: 0, bulk: 1 } };
+    const world = pick(['num', 'fetchCounts', 'showFilters', 'queueText'], {
+      icon: () => '', countsSeq: 0, mailCounts: null, logsMetaFilters: [], api: async () => reply,
+      document: { getElementById: (id) => (els[id] ??= { value: '' }), querySelectorAll: () => tabs },
+    });
+    const counts = () => tabs.map((t) => t.span.textContent);
+    await world.fetchCounts();
+    assert.deepEqual(counts(), ['15', '3', '2']);
+    assert.equal(els['queue-split'].hidden, true);
+    els['lf-status'].value = 'queued';
+    world.showFilters();
+    assert.equal(tabs[1].set['aria-pressed'], 'true');
+    assert.equal(els['queue-split'].textContent, 'Waiting: 2 high priority, 1 bulk. High priority goes first.');
+    els['lf-q'].value = 'invoice';
+    world.showFilters();
+    assert.deepEqual(counts(), ['', '', '']);
+    els['lf-q'].value = '';
+    reply = { error: 'boom' };
+    await world.fetchCounts();
+    assert.deepEqual(counts(), ['', '', ''], 'old numbers do not stay after a failed load');
   });
 
   test('Home gives the first true answer to "is my mail going out?"', async () => {
