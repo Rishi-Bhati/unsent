@@ -1427,7 +1427,6 @@ describe('dashboard: failed and waiting emails', () => {
     const ctx = new Function(
       'document', 'api', 'errText', 'renderLogs', 'toast', 'loadErrorToast', 'syncLogsUrl', 'consumeMetaFilterInput',
       `let logsFetchSeq = 0, logsPage = 0, logsShownPage = 0, logsPerPage = 20, logsTotal = 0, logsMetaFilters = [], activeLogEmailId = null, currentLogsCache = [], logsLoaded = false;\nconst escWrap = String;\n`
-      + `${/^function loadFailedRow\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function logsLoadFailed\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^async function fetchLogs\([\s\S]*?^}/m.exec(js)[0]}\n`
       + `${/^function prevLogs\(.*$/m.exec(js)[0]}\n`
@@ -1490,7 +1489,7 @@ describe('dashboard: failed and waiting emails', () => {
         classList: { add: (c) => classes.add(id + '.' + c), remove: (c) => classes.delete(id + '.' + c) },
       });
       const toasts = [];
-      const fns = pickWithHelpers([...names, 'loadFailedRow', 'failedHtml', 'errText'], {
+      const fns = pickWithHelpers([...names, 'failedHtml', 'errText'], {
         document: { getElementById: el },
         escWrap: (text) => `<escaped>${text}</escaped>`,
         toast: (text, ok) => toasts.push([text, ok !== false]),
