@@ -17,7 +17,7 @@ It includes an embedded, authenticated single-page administration dashboard for 
 
 - Zero Infrastructure Cost: Runs within Cloudflare's free tier limits (100,000 Worker requests/day, 100,000 D1 writes/day, 5,000,000 D1 reads/day).
 - Overload and Rate-Limit Protection: Serializes email delivery and pools SMTP connections to prevent rate-limit throttling and socket exhaustion on provider accounts.
-- Automatic Multi-Provider Failover: Routes emails based on configured priority order and automatically fails over to backup providers if a primary provider refuses an email or hits its daily sending limit. If no provider takes it, Unsent [tries again for about 23 hours](#when-sending-fails).
+- Automatic Multi-Provider Failover: Routes emails based on configured priority order and automatically fails over to backup providers if a primary provider refuses an email or hits its daily sending limit. An email with a `from` address uses only providers set up for that address. If no provider takes it, Unsent [tries again for about 23 hours](#when-sending-fails).
 - Resilient Background Processing: Utilizes atomic database locks (`UPDATE ... RETURNING`) and self-healing cron fallbacks to ensure emails are never lost, duplicated, or permanently stuck in transit.
 
 ## How to Install
@@ -154,6 +154,8 @@ ADMIN_PASSWORD=your_dashboard_password
 # IDEMPOTENCY_TTL_HOURS=24
 
 # Optional fallback SMTP account, used when no provider in the dashboard can send.
+# An email with a "from" address uses it only if that address is SMTP_FROM_EMAIL.
+# SMTP_PORT must be 25, 465, 587 or 2525.
 # Leave these commented out if you add your provider in the dashboard.
 # SMTP_HOST=smtp.gmail.com
 # SMTP_PORT=587
@@ -175,7 +177,7 @@ Optional settings, one line each:
 - `RECEIVED_MAIL_ENABLED`: `true` switches on [notices for received mail](#notices-for-received-mail). Off by default.
 - `SEND_RATE_LIMIT_PER_MINUTE`: maximum `POST /api/send` requests per minute across all clients. Unset means unlimited.
 - `ALLOW_LEGACY_CREDENTIAL_KEY`: `true` lets you save provider credentials without `ENCRYPTION_KEY`, using a key derived from `API_SECRET`. Not recommended.
-- `ALLOW_PRIVATE_SMTP_HOST`: `true` allows the `SMTP_HOST` fallback to be a private or loopback address. For local development only.
+- `ALLOW_PRIVATE_SMTP_HOST`: `true` allows the `SMTP_HOST` fallback to be a private or loopback address and to use any port. For local development only.
 
 To run it on your own computer first, copy the settings to `.dev.vars` and start it. The dashboard is then at http://localhost:8787:
 
@@ -273,7 +275,14 @@ Run these steps in the checkout you deployed from, in this order. Pick a quiet m
 - Set `ENCRYPTION_KEY` before you save provider credentials, create managed API keys, or create webhooks. Without it, saving or creating fails with `500 server_misconfigured`.
 - Migrations `0006_rate_limits.sql`, `0007_send_options.sql`, `0008_api_keys.sql`, `0009_webhooks.sql`, `0010_security_hardening.sql`, `0011_shared_resend_webhook.sql`, `0012_inbound_addresses.sql`, and `0013_expires_at.sql` are applied automatically by `npm run deploy` (and locally by `npm run db:migrate:local`). For a manual deploy, run `npm run db:migrate:prod` first.
 - Browser apps that call the dashboard or admin endpoints from another origin stop working, because those endpoints send no CORS headers. The SDK endpoints are unaffected unless you set `ALLOWED_ORIGINS`.
-- An email sent with `from_email` and no `provider_id` is delivered only by providers configured for that address. Add a provider for the address, or send with `provider_id`.
+- An email sent with a `from` address and no `provider_id` is delivered only by providers configured for that address, or by the `SMTP_HOST` fallback if the address is `SMTP_FROM_EMAIL`. If there is none, the email is refused or fails. It no longer goes out through a provider or fallback of another address. Add a provider for each address you send from, and a second one if you rely on failover. To use one particular provider, send its `provider_id`; a `from` address must then be the one configured for it.
+- `POST /api/send` rejects some input that it used to clean up, with `400 validation_error`:
+  - Each `to`, `cc` and `bcc` entry and the sender address must be one bare email address, without a display name, spaces, commas, quotes, `<>` or control characters.
+  - Sender names must not contain `"`, `\`, `<`, `>` or control characters.
+  - Attachment filenames must not contain `"`, `\`, `/`, `;` or control characters.
+  - An attachment's `mimeType` must have the form `type/subtype`, such as `application/pdf`.
+- If you use the `SMTP_HOST` fallback, its host must not be a private or loopback address, and `SMTP_PORT` must be 25, 465, 587 or 2525. Otherwise delivery through it fails. `ALLOW_PRIVATE_SMTP_HOST=true` lifts both limits, for local development only.
+- `GET` requests with a wrong or revoked `X-API-Key` get the error code `invalid_api_key` instead of `unauthorized`. The status is still `401`, and requests without credentials still get `unauthorized`.
 - During an outage an email is tried for about 23 hours instead of about two minutes, so `email.failed` comes later. Set `expires_in_seconds` for emails that are useless when late.
 - After a timeout an email is no longer handed to another provider, because the first one may have it. See [When Sending Fails](#when-sending-fails).
 
@@ -292,7 +301,7 @@ All API key checks and signature comparisons utilize constant-time equality chec
 All outbound network calls—including webhook deliveries—validate destination hosts and IP ranges against loopback, RFC 1918 private networks, broadcast addresses, and cloud provider metadata services (such as 169.254.169.254). Webhook URLs require `https://`, and redirects are not followed.
 
 5. Header and Body Injection Prevention
-Recipient, subject, and sender fields are sanitized against carriage return/newline (`CRLF`) characters to prevent email header injection. Secrets returned to the administration dashboard are masked (`••••••••`) before transmission.
+Recipient and sender addresses, sender names, attachment filenames and MIME types that contain line breaks or other control characters are rejected with `400 validation_error`, and line breaks in the subject are replaced with spaces, to prevent email header injection. Secrets returned to the administration dashboard are masked (`••••••••`) before transmission.
 
 6. Blind Copies Stay Blind
 Blind-copied (`bcc`) recipients are delivered through the SMTP envelope only. The generated message carries no `BCC:` header, so its recipients cannot see the blind-copy list. `npm run test:bcc` verifies both halves of that guarantee: the bcc address is offered in `RCPT TO`, and it appears nowhere in the message. See `src/mailer.ts` for why the SMTP library is wrapped.
@@ -301,7 +310,7 @@ For the trust model (who can read what with each key) and how to report a vulner
 
 ## Send Options: Reply-To, Headers, Priority, and Metadata
 
-`POST /api/send` accepts optional fields for replies, unsubscribe headers, queue prioritization, and structured labels. All of them are backward compatible—requests that omit them behave as before.
+`POST /api/send` accepts optional fields for replies, unsubscribe headers, queue prioritization, and structured labels. You can leave out any of them. If you are upgrading, other rules of this endpoint have changed: see [What changes for existing deployments](#what-changes-for-existing-deployments).
 
 ### Reply-To and Allowlisted Headers
 
