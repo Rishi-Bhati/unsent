@@ -926,6 +926,7 @@ describe('dashboard: failed and waiting emails', () => {
 
     const defToasts = [];
     await pickWithHelpers(['setDefault', 'errText'], {
+      settingDefault: false,
       api: html502,
       providersChanged: () => {},
       toast: (t, ok) => defToasts.push([t, ok !== false]),
@@ -933,6 +934,24 @@ describe('dashboard: failed and waiting emails', () => {
     assert.equal(defToasts[0][1], false);
     assert.doesNotMatch(defToasts[0][0], /Default provider updated/i);
     assert.match(defToasts[0][0], /not confirmed.*refresh and check/i);
+
+    let finishDef;
+    let defCalls = 0;
+    const defBusy = pickWithHelpers(['setDefault', 'errText'], {
+      settingDefault: false,
+      api: () => { defCalls++; return new Promise((res) => { finishDef = () => res({ success: true }); }); },
+      providersChanged: () => {},
+      toast: () => {},
+    });
+    const d1 = defBusy.setDefault('p1');
+    const d2 = defBusy.setDefault('p2');
+    assert.equal(defCalls, 1, 'double click on setDefault sends only one request');
+    finishDef();
+    await Promise.all([d1, d2]);
+    const d3 = defBusy.setDefault('p2');
+    assert.equal(defCalls, 2, 'setDefault accepts a new request after the first finishes');
+    finishDef();
+    await d3;
 
     const provBody = { innerHTML: '<tr><td>Existing Provider</td></tr>' };
     const loadToasts = [];
@@ -1643,6 +1662,51 @@ describe('dashboard: failed and waiting emails', () => {
     assert.match(html, /id="dash-metrics" hidden>/);
     for (const id of ['staged', 'transit', 'sent', 'failed']) assert.match(html, new RegExp(`id="count-${id}">—<`));
     assert.match(html, /id="pag-info">Loading…</);
+  });
+
+  test('restoreDialogFocus recovers focus when the mail panel opener is detached or inside its iframe', () => {
+    const focused = [];
+    const makeEl = (name, extra = {}) => ({
+      isConnected: true, disabled: false, tagName: 'BUTTON', dataset: {},
+      hasAttribute: () => false, setAttribute() {}, focus() { focused.push(name); }, ...extra,
+    });
+    const makeCase = ({ activeViewId, activeEl, opener, rows = [], emailId = '42' }) => {
+      const searchBox = makeEl('lf-q', { tagName: 'INPUT' });
+      const heading = makeEl('h1', { tagName: 'H1' });
+      const bodyEl = { tagName: 'BODY' };
+      const elNow = activeEl === 'BODY' ? bodyEl : activeEl;
+      const panel = { id: 'mail-panel', dataset: { emailId }, contains: (x) => x === elNow && elNow?.inside };
+      const view = { id: activeViewId, querySelectorAll: () => rows, querySelector: (s) => (s === 'h1' ? heading : null) };
+      const openers = new WeakMap();
+      if (opener) openers.set(panel, opener);
+      const { restoreDialogFocus } = pick(['restoreDialogFocus'], {
+        dialogOpeners: openers,
+        document: {
+          body: bodyEl,
+          activeElement: elNow,
+          getElementById: (id) => (id === 'auth-overlay' ? { style: { display: 'none' } } : id === 'lf-q' ? searchBox : null),
+          querySelector: (s) => (s === '.view.active' ? view : null),
+        },
+      });
+      restoreDialogFocus(panel);
+    };
+
+    // After Send again reloads the list, old opener is detached -> focuses the same email's new row
+    focused.length = 0;
+    const oldOpener = makeEl('old-row', { isConnected: false });
+    const newRow = makeEl('new-row-42', { dataset: { id: '42' } });
+    makeCase({ activeViewId: 'v-logs', activeEl: 'BODY', opener: oldOpener, rows: [newRow] });
+    assert.deepEqual(focused, ['new-row-42']);
+
+    // If the email row is no longer in Emails list -> focuses search box
+    focused.length = 0;
+    makeCase({ activeViewId: 'v-logs', activeEl: { inside: true }, opener: oldOpener, rows: [makeEl('other', { dataset: { id: '99' } })] });
+    assert.deepEqual(focused, ['lf-q']);
+
+    // On Home if the email row is gone -> focuses Home heading
+    focused.length = 0;
+    makeCase({ activeViewId: 'v-dash', activeEl: { inside: true }, opener: oldOpener, rows: [] });
+    assert.deepEqual(focused, ['h1']);
   });
 
   test('tables keep their meaning when a phone shows their rows as blocks', async () => {

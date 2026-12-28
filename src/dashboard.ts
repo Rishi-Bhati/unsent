@@ -2130,13 +2130,18 @@ async function saveProv(ev) {
   }
 }
 
+let settingDefault = false;
 async function setDefault(id) {
+  if (settingDefault) return;
+  settingDefault = true;
   try {
     const r = await api('/api/providers/set-default', { method: 'POST', body: { id } });
     if (r.error) toast(failureText(r, 'change'), false);
     else { toast('Default provider updated'); providersChanged(); }
   } catch (e) {
     toast(UNCONFIRMED_TEXT.change, false);
+  } finally {
+    settingDefault = false;
   }
 }
 
@@ -2375,6 +2380,7 @@ let mailShown = '';
 function showMail(e) {
   logEmailCache[String(e.id)] = e;
   const panel = document.getElementById('mail-panel');
+  if (panel.dataset) panel.dataset.emailId = String(e.id);
   const version = JSON.stringify([e.id, e.status, e.updated_at, e.attempts, e.next_try_at]);
   // Unchanged after a refresh: leave the panel as the reader has it.
   if (!panel.open || mailShown !== version) {
@@ -2896,7 +2902,7 @@ const SNIPPET_GENERATORS = {
       '# within 24 hours returns the original email instead of sending a second one.',
       'BODY=' + SQ + '{',
       '  "to": "customer@example.com",',
-      '  "subject": "Production Signed Dispatch",',
+      '  "subject": "Signed test email",',
       '  "html": "<h2>Order Confirmed</h2><p>Your delivery has been queued at the edge.</p>",',
       '  "idempotency_key": "order-8492-confirmation",',
       '  "from_name": "Unsent System"',
@@ -2941,13 +2947,13 @@ const SNIPPET_GENERATORS = {
       'API_SECRET="' + c.sec + '"',
       'TARGET_PROVIDER="' + provId + '"',
       '',
-      '# ── 2. Request Body with Targeted Provider Circuit ──────────',
+      '# ── 2. Request Body with a chosen provider ──────────────────',
       '# METHOD A (Recommended): Payload Routing via "provider_id"',
       '# The provider is covered by the body hash; uses standard 3-line HMAC signing.',
       'BODY=' + SQ + '{',
       '  "to": "customer@example.com",',
-      '  "subject": "Targeted Circuit Dispatch",',
-      '  "html": "<h2>Order Confirmed</h2><p>Dispatched via ' + provId + '.</p>",',
+      '  "subject": "Sent through one provider",',
+      '  "html": "<h2>Order Confirmed</h2><p>Sent via ' + provId + '.</p>",',
       '  "provider_id": "' + provId + '",',
       '  "from_name": "Unsent System"',
       '}' + SQ,
@@ -2989,7 +2995,7 @@ const SNIPPET_GENERATORS = {
     const NL = String.fromCharCode(10);
     const BS = String.fromCharCode(92);
     return [
-      '# Check Queue Telemetry & Health Statistics',
+      '# Check queue counts and status',
       'curl -X GET "' + c.url + '/api/status" ' + BS,
       '  -H "X-API-Key: ' + c.key + '"'
     ].join(NL);
@@ -3027,7 +3033,7 @@ const SNIPPET_GENERATORS = {
       'const canonical = [timestamp, nonce, bodyHash].join("' + BS + 'n");',
       'const signature = "sha256=" + crypto.createHmac("sha256", API_SECRET).update(canonical).digest("hex");',
       '',
-      '// ── 4. Dispatch Request with All 5 Required Headers ──────────',
+      '// ── 4. Send request with all 5 required headers ──────────────',
       'const res = await fetch(UNSENT_URL, {',
       '  method: "POST",',
       '  headers: {',
@@ -3042,7 +3048,7 @@ const SNIPPET_GENERATORS = {
       '',
       'if (!res.ok) {',
       '  const error = await res.json().catch(() => ({}));',
-      '  throw new Error("Unsent dispatch failed (" + res.status + ", " + error.code + "): " + (error.reason || error.error || res.statusText));',
+      '  throw new Error("Unsent send failed (" + res.status + ", " + error.code + "): " + (error.reason || error.error || res.statusText));',
       '}',
       '',
       'const data = await res.json();',
@@ -3058,20 +3064,20 @@ const SNIPPET_GENERATORS = {
     return [
       'import crypto from "node:crypto";',
       '',
-      '// ── Multi-Provider Circuit Targeting ──────────────────────────',
+      '// ── Choose a provider ────────────────────────────────────────',
       '// Method A (Recommended): Set "provider_id" in JSON body (standard 3-line HMAC)',
       '// Method B: Pass "X-Provider-Id" header (requires 4-line canonical string binding)',
       '',
       'const UNSENT_URL = "' + c.url + '/api/send";',
       'const API_KEY = process.env.UNSENT_API_KEY || "' + c.key + '";',
       'const API_SECRET = process.env.UNSENT_API_SECRET || "' + c.sec + '";',
-      'const TARGET_PROVIDER = "' + provId + '"; // Active provider circuit ID',
+      'const TARGET_PROVIDER = "' + provId + '"; // Active provider ID',
       '',
       'async function sendWithTargetedProvider(useHeaderRouting = false) {',
       '  const payload: Record<string, any> = {',
       '    to: "customer@example.com",',
-      '    subject: "Targeted Circuit Dispatch",',
-      '    html: "<h2>Circuit Routed Delivery</h2><p>Dispatched via ' + provId + '</p>",',
+      '    subject: "Sent through one provider",',
+      '    html: "<h2>Chosen Provider</h2><p>Sent via ' + provId + '</p>",',
       '    from_name: "Acme Platform"',
       '  };',
       '',
@@ -3109,7 +3115,7 @@ const SNIPPET_GENERATORS = {
       '',
       'const res = await sendWithTargetedProvider();',
       'const data = await res.json();',
-      'console.log("Transmission Response (202 Accepted):", data);'
+      'console.log("Response (202 Accepted):", data);'
     ].join(NL);
   },
 
@@ -3172,7 +3178,7 @@ const SNIPPET_GENERATORS = {
       '    if (res.ok) return res.json();',
       '',
       '    const error = await res.json().catch(() => ({}));',
-      '    const message = "Unsent dispatch failed (" + res.status + ", " + error.code + "): " + (error.reason || error.error || res.statusText);',
+      '    const message = "Unsent send failed (" + res.status + ", " + error.code + "): " + (error.reason || error.error || res.statusText);',
       '    if (res.status < 500 || attempt === 3) throw new Error(message);',
       '    await new Promise(r => setTimeout(r, attempt * 500));',
       '  }',
@@ -3209,7 +3215,7 @@ const SNIPPET_GENERATORS = {
       '    "from_name": "Billing Service"',
       '}',
       '',
-      '# Compact JSON (exact bytes used for body hash and transmission)',
+      '# Compact JSON (exact bytes used for body hash and sending)',
       'raw_body = json.dumps(payload, separators=(",", ":"))',
       'timestamp = str(int(time.time()))',
       'nonce = str(uuid.uuid4())',
@@ -3224,7 +3230,7 @@ const SNIPPET_GENERATORS = {
       '    hashlib.sha256',
       ').hexdigest()',
       '',
-      '# ── 4. Dispatch Request with All 5 Required Headers ──────────',
+      '# ── 4. Send request with all 5 required headers ──────────────',
       'headers = {',
       '    "Content-Type": "application/json",',
       '    "X-API-Key": API_KEY,',
@@ -3239,8 +3245,8 @@ const SNIPPET_GENERATORS = {
       '        error = response.json()',
       '    except ValueError:',
       '        error = {}',
-      '    raise RuntimeError("Unsent dispatch failed (" + str(response.status_code) + ", " + str(error.get("code")) + "): " + str(error.get("reason") or error.get("error") or response.reason))',
-      'print("Dispatched successfully:", response.json())'
+      '    raise RuntimeError("Unsent send failed (" + str(response.status_code) + ", " + str(error.get("code")) + "): " + str(error.get("reason") or error.get("error") or response.reason))',
+      'print("Sent successfully:", response.json())'
     ].join(NL);
   },
 
@@ -3257,7 +3263,7 @@ const SNIPPET_GENERATORS = {
       'import uuid',
       'import requests',
       '',
-      '# ── Multi-Provider Circuit Targeting in Python ────────────────',
+      '# ── Choose a provider in Python ───────────────────────────────',
       'UNSENT_URL = "' + c.url + '/api/send"',
       'API_KEY = "' + c.key + '"',
       'API_SECRET = "' + c.sec + '"',
@@ -3267,7 +3273,7 @@ const SNIPPET_GENERATORS = {
       '    payload = {',
       '        "to": "customer@example.com",',
       '        "subject": "Targeted Provider Delivery",',
-      '        "html": "<p>Sent via targeted provider circuit: ' + provId + '</p>",',
+      '        "html": "<p>Sent via chosen provider: ' + provId + '</p>",',
       '        "from_name": "Alert System"',
       '    }',
       '',
@@ -3306,7 +3312,7 @@ const SNIPPET_GENERATORS = {
       '    resp.raise_for_status()',
       '    return resp.json()',
       '',
-      '# Dispatch using Method A (Payload Routing)',
+      '# Send using Method A (Payload Routing)',
       'result = dispatch_targeted_email()',
       'print("Response (202 Accepted):", result)'
     ].join(NL);
@@ -3493,12 +3499,12 @@ const SNIPPET_GENERATORS = {
       '}',
       '',
       'func main() {',
-      '    // Target a specific provider circuit explicitly via JSON payload field',
+      '    // Choose a specific provider explicitly via JSON payload field',
       '    payload := TargetedEmail{',
       '        To:         "recipient@example.com",',
       '        Subject:    "Targeted Delivery via Go",',
-      '        HTML:       "<h2>Circuit Dispatched</h2><p>Delivered via ' + provId + '</p>",',
-      '        FromName:   "Go Alert Dispatcher",',
+      '        HTML:       "<h2>Chosen Provider</h2><p>Delivered via ' + provId + '</p>",',
+      '        FromName:   "Go Alerts",',
       '        ProviderID: targetProviderID,',
       '    }',
       '',
@@ -3589,7 +3595,7 @@ const SNIPPET_GENERATORS = {
       '',
       '    if (!res.ok) {',
       '      const err = await res.json().catch(() => ({}));',
-      '      throw new Error("Delivery dispatch failed (" + res.status + ", " + err.code + "): " + (err.reason || err.error));',
+      '      throw new Error("Sending failed (" + res.status + ", " + err.code + "): " + (err.reason || err.error));',
       '    }',
       '',
       '    return NextResponse.json({ ok: true, data: await res.json() });',
@@ -3646,7 +3652,7 @@ const SNIPPET_GENERATORS = {
       '',
       '  if (!res.ok) {',
       '    const err = await res.json().catch(() => ({}));',
-      '    console.error("Unsent dispatch failed (" + res.status + ", " + err.code + "): " + (err.reason || err.error));',
+      '    console.error("Unsent send failed (" + res.status + ", " + err.code + "): " + (err.reason || err.error));',
       '    throw new Error("Could not send welcome email");',
       '  }',
       '',
@@ -3669,7 +3675,7 @@ const SNIPPET_GENERATORS = {
       '',
       'type EmailCategory = "transactional" | "marketing" | "security_otp";',
       '',
-      '// Map email category to configured provider circuit IDs',
+      '// Map email category to configured provider IDs',
       'const CIRCUIT_MAP: Record<EmailCategory, string> = {',
       '  security_otp: "' + provId + '",',
       '  transactional: "' + provId + '",',
@@ -3716,7 +3722,7 @@ const SNIPPET_GENERATORS = {
       '',
       '  if (!res.ok) {',
       '    const err = await res.json().catch(() => ({}));',
-      '    throw new Error("Unsent " + res.status + " " + (err.code || "error") + ": " + (err.reason || err.error || "Failed to dispatch email"));',
+      '    throw new Error("Unsent " + res.status + " " + (err.code || "error") + ": " + (err.reason || err.error || "Failed to send email"));',
       '  }',
       '',
       '  return res.json(); // { success: true, id: 142, status: "queued", targetProvider: "' + provId + '" }',
@@ -4457,6 +4463,27 @@ function topDialog() {
   return openDialogs.filter(function(d) { return d.open; }).pop() || open[open.length - 1] || null;
 }
 
+function restoreDialogFocus(d) {
+  if (document.getElementById('auth-overlay').style.display !== 'none') return;
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && !d.contains(ae)) return;
+  const op = dialogOpeners.get(d);
+  if (op && op.isConnected && !op.disabled) { op.focus(); return; }
+  if (d.id === 'mail-panel') {
+    const id = d.dataset && d.dataset.emailId ? String(d.dataset.emailId) : '';
+    const active = document.querySelector('.view.active');
+    if (id && active) {
+      const row = Array.from(active.querySelectorAll('button.mail')).find(b => b.dataset.id === id);
+      if (row && !row.disabled) { row.focus(); return; }
+    }
+    const target = active && active.id === 'v-logs' ? document.getElementById('lf-q') : (active && active.querySelector('h1'));
+    if (target) {
+      if (target.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus();
+    }
+  }
+}
+
 // Newest last. data-close names the function that Esc and a click beside the dialog call. Empty: they do nothing.
 const openDialogs = [];
 const heldDialogs = [];
@@ -4469,11 +4496,7 @@ document.querySelectorAll('dialog').forEach(function(d) {
     else {
       const t = document.getElementById('toast');
       if (d.contains(t)) document.body.appendChild(t);
-      const ae = document.activeElement;
-      const op = dialogOpeners.get(d);
-      if (op && (!ae || ae === document.body || d.contains(ae)) && op.isConnected && !op.disabled && document.getElementById('auth-overlay').style.display === 'none') {
-        op.focus();
-      }
+      restoreDialogFocus(d);
     }
   }).observe(d, { attributes: true, attributeFilter: ['open'] });
   d.addEventListener('keydown', function(ev) {
