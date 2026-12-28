@@ -369,6 +369,47 @@ td{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:t
 .route.long{grid-auto-flow:row;gap:20px} .route.long .bar,.route.long li .bar{height:12px;border-radius:6px}
 .file{display:flex;align-items:center;gap:8px;min-height:32px;font-size:15px} .file svg{flex:none} .file .cut{flex:1}
 
+/* ---------- docs ---------- */
+.docs-h{font-size:20px;font-weight:600;margin:28px 0 8px}
+.docs-sub{color:var(--ink-2);font-size:15px;margin:0 0 12px;max-width:72ch}
+.docs-sub code,.docs-var-note code,.docs-var-extra code,.docs-ol code,.docs-table code,.small code,.hint code{font-family:var(--mono);font-size:max(13px,.88em)}
+.code code,pre code{font-size:1em}
+.code .cap{flex-wrap:wrap;gap:4px}
+.code .cap .row-btns{flex-wrap:nowrap;gap:0}
+.conn{padding:8px 20px 12px}
+.conn>div{grid-template-columns:130px minmax(0,1fr) auto;gap:8px 12px;padding-block:4px}
+.conn .pick{padding-top:12px;border-top:1px solid var(--line);margin-inline-end:0}
+.conn input[type=password],.conn input[type=text]{font-family:var(--mono);font-size:14px}
+.docs-var-note{color:var(--ink-2);font-size:15px;margin:12px 0 8px;max-width:72ch}
+.docs-var-extra{color:var(--ink-2);font-size:14px;margin:0 0 12px;overflow-wrap:anywhere}
+.docs-chip-id{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;background:var(--raised);cursor:pointer;margin:4px 4px 0 0;font:400 13px var(--mono)}
+.docs-chip-id:hover{background:var(--press)}
+.docs-ol{padding-inline-start:20px;margin:8px 0 12px;display:grid;gap:8px;color:var(--ink-2);font-size:15px;max-width:72ch}
+.docs-ol b{color:var(--ink);font-weight:600}
+.docs-endpoint{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:24px 0 8px}
+.docs-endpoint-path{font:500 15px var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.docs-endpoint-desc{color:var(--ink-2);font-size:15px}
+.method-badge{display:inline-flex;align-items:center;min-height:26px;padding:0 8px;border-radius:6px;background:var(--press);color:var(--ink);font:600 13px var(--mono)}
+.param-pill-req{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--ink);color:var(--page);font-size:13px;font-weight:500;white-space:nowrap}
+.param-pill-opt{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--raised);color:var(--ink-2);font-size:13px;white-space:nowrap}
+.docs-table{margin:12px 0 16px}
+.docs-ref-section+.docs-ref-section{margin-top:24px}
+.tpl-frame{display:block;width:100%;height:520px;border:1px solid var(--line);border-radius:12px;background:#fff}
+@media(max-width:800px){
+  .conn{padding:8px 16px 12px}
+  .conn>div{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding-block:6px}
+  .conn dt{grid-column:1/3;grid-row:1;font-size:14px}
+  .conn dd{grid-column:1/3;grid-row:2}
+  .conn>div>:last-child{grid-column:1/3;grid-row:3;justify-self:start}
+  .conn .row-btns{flex-wrap:wrap}
+  .docs-table .stack-table thead{display:none}
+  .docs-table .stack-table,.docs-table .stack-table tbody,.docs-table .stack-table tr,.docs-table .stack-table td{display:block;width:100%}
+  .docs-table .stack-table tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  .docs-table .stack-table td{border:0;padding:3px 0}
+  .docs-table .stack-table td[data-label]::before{content:attr(data-label) ": ";color:var(--ink-3);font-family:var(--sans);font-weight:500}
+  .docs-table .stack-table td>div{display:inline}
+}
+
 /* OLD-START: styles of the views that still wait for the new look */
     :root, :root[data-theme="light"] {
       --bg-base: #f4f4f6;
@@ -2551,71 +2592,34 @@ ${receivedMail ? `      <section>
 ` : ''}    </div>
 
     <!-- ── VIEW: API DOCS ───────────────────────────────────────── -->
-    <div id="v-docs" class="old view">
-      <p>Address <span class="mono" id="qr-base">—</span></p>
-      <div class="card docs-card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:12px;">
-          <div>
-            <h2 class="card-title" style="font-size:18px;margin-bottom:6px;">API Docs</h2>
-            <p style="font-size:13.5px;color:var(--text-muted);margin:0;">Send email with one POST request. Examples below use your live credentials when you are signed in.</p>
-          </div>
+    <div id="v-docs" class="view">
+      <div class="head"><div><h1>API docs</h1><p>Send email with one POST request. Examples use your key and secret when you are signed in.</p></div></div>
+      <div id="creds-container">
+        <dl class="conn"><div><dt class="soft">Address</dt><dd class="mono cut" id="qr-base">—</dd></div></dl>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Docs" style="margin-bottom:24px">
+        <button type="button" role="tab" id="dtab-sdks" aria-selected="true" onclick="switchDocsSubTab('sdks')">Send an email</button>
+        <button type="button" role="tab" id="dtab-reference" aria-selected="false" onclick="switchDocsSubTab('reference')">Reference</button>
+        <button type="button" role="tab" id="dtab-templates" aria-selected="false" onclick="switchDocsSubTab('templates')">Templates</button>
+      </div>
+      <div id="docs-sec-sdks">
+        <div id="docs-send-steps"></div>
+        <div class="tabs" role="tablist" aria-label="Language" id="docs-lang-tabs" style="margin-bottom:12px">
+          <button type="button" role="tab" id="ltab-curl" aria-selected="true" onclick="switchLangTab('curl')">cURL</button>
+          <button type="button" role="tab" id="ltab-ts" aria-selected="false" onclick="switchLangTab('ts')">TypeScript</button>
+          <button type="button" role="tab" id="ltab-python" aria-selected="false" onclick="switchLangTab('python')">Python</button>
+          <button type="button" role="tab" id="ltab-go" aria-selected="false" onclick="switchLangTab('go')">Go</button>
+          <button type="button" role="tab" id="ltab-nextjs" aria-selected="false" onclick="switchLangTab('nextjs')">Next.js</button>
         </div>
-
-        <!-- ── ACTIVE CREDENTIALS & SECRETS COMMAND CENTER ──────── -->
-        <div id="creds-container">
-          <!-- Populated by renderCredentialsCard() -->
-        </div>
-
-        <!-- ── DOCS SUB-NAVIGATION ──────────────────────────────── -->
-        <div class="docs-subnav">
-          <button class="docs-subtab active" id="dtab-sdks" onclick="switchDocsSubTab('sdks')">
-            Send an email
-          </button>
-          <button class="docs-subtab" id="dtab-reference" onclick="switchDocsSubTab('reference')">
-            API reference
-          </button>
-          <button class="docs-subtab" id="dtab-templates" onclick="switchDocsSubTab('templates')">
-            Email templates
-          </button>
-        </div>
-
-        <!-- ── SECTION 1: QUICKSTART & SDKS ─────────────────────── -->
-        <div id="docs-sec-sdks">
-          <div id="docs-send-steps"></div>
-          <div class="docs-h">Full example</div>
-          <div class="lang-tabs">
-            <button class="lang-tab active" id="ltab-curl" onclick="switchLangTab('curl')">cURL (Bash)</button>
-            <button class="lang-tab" id="ltab-ts" onclick="switchLangTab('ts')">TypeScript / Node.js</button>
-            <button class="lang-tab" id="ltab-python" onclick="switchLangTab('python')">Python</button>
-            <button class="lang-tab" id="ltab-go" onclick="switchLangTab('go')">Go</button>
-            <button class="lang-tab" id="ltab-nextjs" onclick="switchLangTab('nextjs')">Next.js</button>
-          </div>
-
-          <div id="lang-pane-content">
-            <!-- Populated dynamically by renderDocCodeSnippets() -->
-          </div>
-          <div id="docs-variations"></div>
-        </div>
-
-        <!-- ── SECTION 2: HTML EMAIL TEMPLATES ──────────────────── -->
-        <div id="docs-sec-templates" style="display:none;">
-          <div style="margin-bottom:18px;">
-            <h3 style="font-size:15px;font-weight:600;margin-bottom:4px;color:var(--text-primary);">Production-Ready Responsive Email Templates</h3>
-            <p style="font-size:13px;color:var(--text-muted);margin:0;">Tested across Gmail, Apple Mail, Outlook, and mobile clients. Click <strong>Copy HTML</strong> to integrate into your application or <strong>Load in Dispatcher</strong> to test instantly.</p>
-          </div>
-
-          <div class="tpl-grid" id="tpl-grid-container">
-            <!-- Populated dynamically by renderEmailTemplates() -->
-          </div>
-        </div>
-
-        <!-- ── SECTION 3: REST API REFERENCE ────────────────────── -->
-        <div id="docs-sec-reference" style="display:none;">
-          <div id="docs-ref-container">
-            <!-- Populated dynamically by renderApiReference() -->
-          </div>
-        </div>
-
+        <div id="lang-pane-content"></div>
+        <div id="docs-variations"></div>
+      </div>
+      <div id="docs-sec-reference" style="display:none">
+        <div id="docs-ref-container"></div>
+      </div>
+      <div id="docs-sec-templates" style="display:none">
+        <p class="soft" style="margin-bottom:16px">Tested in common mail apps. Open one to look at it, copy the HTML, or use it in a test email.</p>
+        <div id="tpl-grid-container"></div>
       </div>
     </div>
 
@@ -2779,6 +2783,23 @@ ${receivedMail ? `<!-- ── MODAL: ADD / EDIT RECEIVED-MAIL ADDRESS ───�
 <dialog id="mail-panel" class="panel" data-close="closeMail" aria-labelledby="mail-title">
   <div class="dh"><h2 id="mail-title"></h2><button type="button" class="icon" onclick="closeMail()" aria-label="Close">${icon('x')}</button></div>
   <div class="db" id="mail-body"></div>
+</dialog>
+<dialog id="tpl-modal" class="panel" aria-labelledby="tpl-modal-title">
+  <div class="dh"><h2 id="tpl-modal-title" class="wrap"></h2><button type="button" class="icon" onclick="closeModal('tpl-modal')" aria-label="Close">${icon('x')}</button></div>
+  <div class="db">
+    <p class="soft" id="tpl-modal-desc"></p>
+    <div class="tabs" role="tablist" aria-label="Template view">
+      <button type="button" role="tab" id="tpl-tab-preview" aria-selected="true" onclick="switchTplModalTab('preview')">Preview</button>
+      <button type="button" role="tab" id="tpl-tab-code" aria-selected="false" onclick="switchTplModalTab('code')">HTML</button>
+    </div>
+    <div id="tpl-modal-preview"><iframe class="tpl-frame" id="tpl-modal-iframe" title="Email template preview" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe></div>
+    <div id="tpl-modal-code" class="code source" style="display:none"><pre tabindex="0"><code id="tpl-modal-html"></code></pre></div>
+  </div>
+  <div class="df">
+    <button type="button" class="btn" id="tpl-modal-open">Open in new tab</button>
+    <button type="button" class="btn" id="tpl-modal-copy">Copy HTML</button>
+    <button type="button" class="btn main" id="tpl-modal-use">Use in a test email</button>
+  </div>
 </dialog>
 <dialog id="test-modal" aria-labelledby="test-title">
   <div class="dh"><h2 id="test-title">Send a test email</h2><button type="button" class="icon" onclick="closeModal('test-modal')" aria-label="Close">${icon('x')}</button></div>
@@ -3184,25 +3205,18 @@ document.addEventListener('keydown', function(ev) {
 
 
 function copySnippet(btn) {
-  const panel = btn.closest('.code, .code-panel');
+  const panel = btn.closest('.code');
   if (panel) copyText(panel.querySelector('pre code').textContent, btn);
 }
 
 function copyFullSnippet(btn) {
-  const panel = btn.closest('.code-panel');
+  const panel = btn.closest('.code');
   if (!panel) return;
   const snippetId = panel.getAttribute('data-snippet-id');
-  let code = '';
-  if (snippetId && typeof SNIPPET_GENERATORS !== 'undefined' && typeof SNIPPET_GENERATORS[snippetId] === 'function') {
-    code = SNIPPET_GENERATORS[snippetId](true);
-  } else {
-    code = panel.querySelector('pre code').innerText;
-  }
-  navigator.clipboard.writeText(code).then(() => {
-    const orig = btn.textContent;
-    btn.textContent = 'Copied! ✓';
-    setTimeout(() => { btn.textContent = orig; }, 2000);
-  });
+  const code = (snippetId && typeof SNIPPET_GENERATORS !== 'undefined' && typeof SNIPPET_GENERATORS[snippetId] === 'function')
+    ? SNIPPET_GENERATORS[snippetId](true)
+    : panel.querySelector('pre code').textContent;
+  copyText(code, btn);
 }
 
 function copyVal(val, btn) {
@@ -3454,8 +3468,8 @@ function resolveCurrentRoute() {
     const savedLang = localStorage.getItem('unsent_active_lang');
     if (savedLang && ['curl', 'ts', 'nextjs', 'python', 'go', 'php', 'hmac'].indexOf(savedLang) !== -1) {
       activeLangTab = savedLang;
-      document.querySelectorAll('.lang-tab').forEach(function(b) {
-        b.classList.toggle('active', b.id === 'ltab-' + savedLang);
+      document.querySelectorAll('#docs-lang-tabs button').forEach(function(b) {
+        b.setAttribute('aria-selected', b.id === 'ltab-' + savedLang ? 'true' : 'false');
       });
     }
   } catch (e) {}
@@ -4727,12 +4741,16 @@ function exportJsonl(emails) {
   toast('Saved as JSON lines');
 }
 
-// ── Developer Hub & API Docs Logic ─────────────────────────
+// ── API Docs: connection, examples, reference and templates ─
+let keysFetchSeq = 0;
+
 async function fetchKeys() {
   const sessionToken = sessionStorage.getItem('unsent_session_token');
   if (!sessionToken && !authToken) return;
+  const seq = ++keysFetchSeq;
   try {
     const res = await api('/api/keys');
+    if (seq !== keysFetchSeq) return;
     if (res && res.api_key) {
       serverApiKey = res.api_key;
       serverApiSecret = res.api_secret || '';
@@ -4740,6 +4758,7 @@ async function fetchKeys() {
       serverBaseUrl = res.base_url || window.location.origin || 'https://unsent.example.com';
     }
   } catch (e) {
+    if (seq !== keysFetchSeq) return;
     console.warn('Could not fetch server keys:', e);
   }
   renderCredentialsCard();
@@ -4755,66 +4774,23 @@ function renderCredentialsCard() {
   const url = serverBaseUrl || window.location.origin || 'https://unsent.example.com';
 
   if (!sessionToken && !key) {
-    el.innerHTML = '<div class="creds-unauth-box">' +
-      '<div style="display:flex;align-items:center;gap:12px;">' +
-        '<span style="font-size:24px;">🔒</span>' +
-        '<div>' +
-          '<div style="font-weight:600;font-size:14px;color:var(--text-primary);margin-bottom:2px;">Developer Credentials Protected</div>' +
-          '<div style="font-size:12.5px;color:var(--text-muted);">Sign in with administrator credentials to inspect your environment secrets, reveal API keys, and auto-populate all code templates.</div>' +
-        '</div>' +
-      '</div>' +
-      '<button class="btn-action-primary" style="height:36px;font-size:13px;padding:0 16px;white-space:nowrap;" id="btn-unauth-login">Sign In to Reveal Credentials</button>' +
-    '</div><div style="margin-bottom:24px;"></div>';
+    el.innerHTML = '<div class="blank" style="padding:16px 0 24px"><h3>Sign in to see your key and secret</h3>'
+      + '<p>Once signed in, you can copy your connection details and fill them into the examples below.</p>'
+      + '<button type="button" class="btn main" id="btn-unauth-login">Sign in</button></div>';
     const bLog = document.getElementById('btn-unauth-login');
     if (bLog) bLog.onclick = function() { document.getElementById('auth-overlay').style.display = ''; };
     return;
   }
 
-  el.innerHTML = '<div class="creds-card">' +
-    '<div class="creds-header">' +
-      '<div class="creds-title">' +
-        '<span>Active Environment Credentials</span>' +
-        '<span class="status-tag tag-dispatched" style="font-size:11px;padding:2px 8px;"><span class="tag-dot">●</span>Authenticated Session</span>' +
-      '</div>' +
-      '<span style="font-size:12px;color:var(--text-muted);">Security Mode: <strong style="color:var(--text-primary);font-family:var(--font-mono);">' + esc(serverSecurityMode) + '</strong></span>' +
-    '</div>' +
-    '<div class="creds-grid">' +
-      '<div class="creds-item">' +
-        '<span class="creds-label">Endpoint Base URL</span>' +
-        '<div class="creds-input-row">' +
-          '<input type="text" class="creds-input mono" readonly value="' + esc(url) + '" id="cred-url">' +
-          '<div class="creds-actions">' +
-            '<button class="creds-btn" id="btn-copy-url">Copy</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="creds-item">' +
-        '<span class="creds-label">API Key (X-API-Key)</span>' +
-        '<div class="creds-input-row">' +
-          '<input type="password" class="creds-input mono" readonly value="' + esc(key) + '" id="cred-key">' +
-          '<div class="creds-actions">' +
-            '<button class="creds-btn" id="btn-toggle-key">Reveal</button>' +
-            '<button class="creds-btn" id="btn-copy-key">Copy</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="creds-item">' +
-        '<span class="creds-label">HMAC Secret (API_SECRET)</span>' +
-        '<div class="creds-input-row">' +
-          '<input type="password" class="creds-input mono" readonly value="' + esc(sec || 'Not configured in env') + '" id="cred-sec"' + (sec ? '' : ' disabled') + '>' +
-          '<div class="creds-actions">' +
-            (sec ? '<button class="creds-btn" id="btn-toggle-sec">Reveal</button><button class="creds-btn" id="btn-copy-sec">Copy</button>' : '<span style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;padding:0 6px;">Optional</span>') +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-    '</div>' +
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);">' +
-      '<label class="creds-toggle-row" style="margin:0;">' +
-        '<input type="checkbox" id="chk-inject-keys" ' + (injectKeysInDocs ? 'checked' : '') + ' style="accent-color:var(--border-focus);cursor:pointer;width:15px;height:15px;">' +
-        '<span>Auto-populate all code examples below with my active credentials</span>' +
-      '</label>' +
-    '</div>' +
-  '</div>';
+  el.innerHTML = '<dl class="conn">'
+    + '<div><dt class="soft">Address</dt><dd class="mono wrap" id="qr-base">' + esc(url) + '</dd><button type="button" class="btn" id="btn-copy-url">Copy</button></div>'
+    + '<div><dt class="soft">Signing mode</dt><dd class="mono wrap">' + esc(serverSecurityMode || 'full') + '</dd><span></span></div>'
+    + '<div><dt class="soft">API key</dt><dd><input type="password" readonly aria-label="API key" value="' + esc(key) + '" id="cred-key"></dd>'
+      + '<span class="row-btns"><button type="button" class="btn" id="btn-toggle-key">Show</button><button type="button" class="btn" id="btn-copy-key">Copy</button></span></div>'
+    + '<div><dt class="soft">Secret</dt><dd><input type="password" readonly aria-label="Secret" value="' + esc(sec || 'Not set') + '" id="cred-sec"' + (sec ? '' : ' disabled') + '></dd>'
+      + (sec ? '<span class="row-btns"><button type="button" class="btn" id="btn-toggle-sec">Show</button><button type="button" class="btn" id="btn-copy-sec">Copy</button></span>' : '<span class="dim small">Optional</span>') + '</div>'
+    + '<label class="pick"><input type="checkbox" id="chk-inject-keys"' + (injectKeysInDocs ? ' checked' : '') + '><span>Put my key and secret in the examples</span></label>'
+  + '</dl>';
 
   const bUrl = document.getElementById('btn-copy-url');
   if (bUrl) bUrl.onclick = function() { copyCredValue(url, this); };
@@ -4839,7 +4815,7 @@ function toggleMask(inputId, btnId) {
     btn.textContent = 'Hide';
   } else {
     inp.type = 'password';
-    btn.textContent = 'Reveal';
+    btn.textContent = 'Show';
   }
 }
 
@@ -4872,7 +4848,7 @@ function switchDocsSubTab(tab, updateHistory) {
   ['sdks', 'templates', 'reference'].forEach(function(t) {
     const b = document.getElementById('dtab-' + t);
     const s = document.getElementById('docs-sec-' + t);
-    if (b) b.classList.toggle('active', t === tab);
+    if (b) b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
     if (s) s.style.display = t === tab ? '' : 'none';
   });
   if (tab === 'sdks') renderDocCodeSnippets();
@@ -4893,8 +4869,8 @@ function switchLangTab(lang) {
   try {
     localStorage.setItem('unsent_active_lang', lang);
   } catch (e) {}
-  document.querySelectorAll('.lang-tab').forEach(function(b) {
-    b.classList.toggle('active', b.id === 'ltab-' + lang);
+  document.querySelectorAll('#docs-lang-tabs button').forEach(function(b) {
+    b.setAttribute('aria-selected', b.id === 'ltab-' + lang ? 'true' : 'false');
   });
   renderDocCodeSnippets();
 }
@@ -5787,28 +5763,19 @@ const SNIPPET_GENERATORS = {
 };
 
 function makeCodePanel(snippetId, title, subtext) {
-  const eyeIcon = showKeysInSnippets ? '🔒' : '👁';
-  const eyeText = showKeysInSnippets ? 'Hide Keys' : 'Show Keys';
   const code = (typeof SNIPPET_GENERATORS[snippetId] === 'function')
     ? SNIPPET_GENERATORS[snippetId](showKeysInSnippets)
     : '';
-
-  return (subtext ? ('<h3 style="font-size:14px;font-weight:600;color:var(--text-primary);margin:24px 0 4px;">' + title + '</h3><p style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">' + subtext + '</p>') : '') +
-    '<div class="code-panel" data-snippet-id="' + snippetId + '">' +
-      '<div class="code-panel-header">' +
-        '<span>' + title + '</span>' +
-        '<div class="code-panel-actions">' +
-          '<button class="btn-subtle" style="height:26px;font-size:11px;padding:0 8px;display:flex;align-items:center;gap:4px;" onclick="toggleSnippetKeys()">' +
-            '<span>' + eyeIcon + '</span>' +
-            '<span>' + eyeText + '</span>' +
-          '</button>' +
-          '<button class="btn-subtle" style="height:26px;font-size:11px;padding:0 8px;font-weight:500;" onclick="copyFullSnippet(this)">' +
-            'Copy Full Request' +
-          '</button>' +
-        '</div>' +
-      '</div>' +
-      '<pre><code>' + esc(code) + '</code></pre>' +
-    '</div>';
+  return (subtext ? ('<h3 style="margin:24px 0 4px">' + title + '</h3><p class="soft small" style="margin-bottom:10px">' + subtext + '</p>') : '')
+    + '<div class="code" data-snippet-id="' + snippetId + '">'
+      + '<div class="cap"><span>' + title + '</span>'
+        + '<div class="row-btns">'
+          + '<button type="button" onclick="toggleSnippetKeys()">' + (showKeysInSnippets ? 'Hide keys' : 'Show keys') + '</button>'
+          + '<button type="button" onclick="copyFullSnippet(this)">Copy</button>'
+        + '</div>'
+      + '</div>'
+      + '<pre tabindex="0"><code>' + esc(code) + '</code></pre>'
+    + '</div>';
 }
 
 // One complete example per language; the rest sit behind "More examples".
@@ -5873,7 +5840,7 @@ function getDocVariations() {
         ? '<div class="docs-var-extra">Your provider IDs (click to copy): ' + provs.map(p =>
             '<code class="docs-chip-id" title="' + esc(p.name) + '" data-circuit-id="' + esc(p.id) + '" onclick="copyCredValue(this.dataset.circuitId, this)">' + esc(p.id) + '</code>'
           ).join(' ') + '</div>'
-        : '<div class="docs-var-extra">No active providers yet. Add one in the <a href="javascript:void(0)" data-view="v-prov" onclick="switchView(this.dataset.view)">Circuits</a> tab.</div>',
+        : '<div class="docs-var-extra">No active providers yet. Add one in <a class="link" href="#providers" data-view="v-prov" onclick="return navTo(event,this.dataset.view)">Providers</a>.</div>',
       body: { to: 'user@example.com', subject: 'Your login code', html: '<p>Code: 492018</p>', provider_id: provId }
     }
   ];
@@ -5890,20 +5857,20 @@ function renderDocVariations() {
   const vars = getDocVariations();
   const v = vars.find(x => x.id === activeDocVariation) || vars[0];
   const json = JSON.stringify(v.body, null, 2);
+  const wasOpen = el.querySelector('details') ? el.querySelector('details').open : false;
   el.innerHTML =
-    '<div class="docs-h">Request body variations</div>' +
-    '<p class="docs-sub">Every request uses the same headers and signing. Only the JSON body changes. Paste any of these into the example above.</p>' +
-    '<div class="docs-chips">' + vars.map(x =>
-      '<button type="button" class="docs-chip' + (x.id === v.id ? ' active' : '') + '" data-var="' + x.id + '" onclick="setDocVariation(this.dataset.var)">' + esc(x.label) + '</button>'
-    ).join('') + '</div>' +
-    '<p class="docs-var-note">' + v.note + '</p>' +
-    (v.extra || '') +
-    '<div class="code-panel" style="margin-top:10px;">' +
-      '<div class="code-panel-header"><span>body.json</span>' +
-        '<div class="code-panel-actions"><button class="btn-subtle" style="height:26px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div>' +
+    '<details class="fold" style="margin-top:24px"' + (wasOpen ? ' open' : '') + '><summary>Other things you can send</summary><div>' +
+      '<p class="soft">Every request uses the same headers and signing. Only the JSON body changes.</p>' +
+      '<div class="tabs" role="group" aria-label="Kind of request">' + vars.map(x =>
+        '<button type="button" aria-pressed="' + (x.id === v.id ? 'true' : 'false') + '" data-var="' + x.id + '" onclick="setDocVariation(this.dataset.var)">' + esc(x.label) + '</button>'
+      ).join('') + '</div>' +
+      '<p class="docs-var-note">' + v.note + '</p>' +
+      (v.extra || '') +
+      '<div class="code">' +
+        '<div class="cap"><span>Request body</span><button type="button" onclick="copySnippet(this)">Copy</button></div>' +
+        '<pre tabindex="0"><code>' + esc(json) + '</code></pre>' +
       '</div>' +
-      '<pre><code>' + esc(json) + '</code></pre>' +
-    '</div>';
+    '</div></details>';
 }
 
 function renderDocSteps() {
@@ -5913,20 +5880,20 @@ function renderDocSteps() {
   const mode = DOC_AUTH_MODES[serverSecurityMode] ? serverSecurityMode : 'full';
   const info = DOC_AUTH_MODES[mode];
   el.innerHTML =
-    '<div class="docs-steps">' +
-      '<div class="docs-step"><span class="docs-step-n">1</span><div><div class="docs-step-t">POST JSON to</div><code class="docs-step-code">' + escWrap(c.url + '/api/send') + '</code></div></div>' +
-      '<div class="docs-step"><span class="docs-step-n">2</span><div><div class="docs-step-t">Add auth headers</div><div class="docs-step-d">' + info.headers.map(h => '<code>' + h + '</code>').join(' ') + '</div></div></div>' +
-      '<div class="docs-step"><span class="docs-step-n">3</span><div><div class="docs-step-t">Get back 202 and an id</div><div class="docs-step-d">The email is queued and sent within about a minute.</div></div></div>' +
-    '</div>' +
-    '<p class="docs-sub" style="margin-top:12px;">Security mode <code>' + esc(mode) + '</code>: ' + info.note + '</p>' +
-    '<details class="docs-details">' +
-      '<summary>How the signature is computed</summary>' +
-      '<ol class="docs-ol">' +
+    '<ol class="howto">' +
+      '<li><h3>Send a POST request</h3><p>To <code>' + escWrap(c.url + '/api/send') + '</code>, with JSON</p></li>' +
+      '<li><h3>Sign it</h3><p>' + info.headers.map(h => '<code>' + h + '</code>').join(' ') + '</p></li>' +
+      '<li><h3>Get an ID back</h3><p>The email is queued and goes out within about a minute</p></li>' +
+    '</ol>' +
+    '<p class="docs-sub">Signing mode <code>' + esc(mode) + '</code>: ' + info.note + '</p>' +
+    '<details class="fold" style="margin-bottom:24px">' +
+      '<summary>How the signature is made</summary>' +
+      '<div><ol class="docs-ol">' +
         '<li>Serialize the JSON body once. Sign and send those exact bytes.</li>' +
         '<li><code>bodyHash = sha256_hex(body)</code></li>' +
         '<li><code>message = timestamp + "&#92;n" + nonce + "&#92;n" + bodyHash</code> (use an empty nonce if you don’t send one)</li>' +
         '<li><code>X-Signature: sha256=</code> + <code>hmac_sha256_hex(API_SECRET, message)</code></li>' +
-      '</ol>' +
+      '</ol></div>' +
     '</details>';
 }
 
@@ -5937,9 +5904,9 @@ function renderDocCodeSnippets() {
     const lang = DOC_LANGS[activeLangTab] || DOC_LANGS.curl;
     container.innerHTML = makeCodePanel(lang.main, lang.file, '') +
       (lang.more.length
-        ? '<details class="docs-details"><summary>More examples</summary>' +
+        ? '<details class="fold" style="margin-top:24px"><summary>More examples</summary><div>' +
             lang.more.map(m => makeCodePanel(m[0], m[1], '')).join('') +
-          '</details>'
+          '</div></details>'
         : '');
   }
   renderDocVariations();
@@ -6145,105 +6112,44 @@ const EMAIL_TEMPLATES = [
   }
 ];
 
+let activeTplId = '';
+
 function renderEmailTemplates() {
   const container = document.getElementById('tpl-grid-container');
   if (!container) return;
-
-  container.innerHTML = EMAIL_TEMPLATES.map(t => {
-    return '<div class="tpl-card" id="tpl-card-' + t.id + '">' +
-      '<div class="tpl-card-header">' +
-        '<div class="tpl-info">' +
-          '<h4>' + esc(t.title) + '</h4>' +
-          '<p>' + esc(t.desc) + '</p>' +
-        '</div>' +
-        '<div class="tpl-header-controls">' +
-          '<div class="tpl-view-switcher" role="tablist">' +
-            '<button class="tpl-view-btn active" data-view="preview" onclick="switchTplView(\\'' + t.id + '\\', \\'preview\\')">' +
-              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> ' +
-              'Preview' +
-            '</button>' +
-            '<button class="tpl-view-btn" data-view="code" onclick="switchTplView(\\'' + t.id + '\\', \\'code\\')">' +
-              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg> ' +
-              'HTML Code' +
-            '</button>' +
-            '<button class="tpl-view-btn" data-view="split" onclick="switchTplView(\\'' + t.id + '\\', \\'split\\')">' +
-              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg> ' +
-              'Split' +
-            '</button>' +
-          '</div>' +
-          '<div class="tpl-actions">' +
-            '<button class="btn-subtle" onclick="openTemplatePreview(\\'' + t.id + '\\')" style="height:30px;font-size:12px;padding:0 10px;" title="Open in new tab">↗ Full</button>' +
-            '<button class="btn-subtle btn-copy-tpl" data-tpl-id="' + t.id + '" style="height:30px;font-size:12px;padding:0 12px;">Copy HTML</button>' +
-            '<button class="btn-action-primary btn-load-tpl" data-tpl-id="' + t.id + '" style="height:30px;font-size:12px;padding:0 12px;">Load in Dispatcher ↗</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="tpl-body tpl-mode-preview" id="tpl-body-' + t.id + '">' +
-        '<div class="tpl-preview-pane">' +
-          '<iframe class="tpl-preview-frame" id="iframe-' + t.id + '" sandbox="allow-same-origin" title="' + esc(t.title) + '" onload="fitTemplateIframe(this)"></iframe>' +
-        '</div>' +
-        '<div class="tpl-code-pane">' +
-          '<pre><code>' + esc(t.html) + '</code></pre>' +
-        '</div>' +
-      '</div>' +
-    '</div>';
-  }).join('');
-
-  container.querySelectorAll('.btn-copy-tpl').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-tpl-id');
-      copyTemplateHtml(id, btn);
-    });
-  });
-
-  container.querySelectorAll('.btn-load-tpl').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-tpl-id');
-      loadTemplateInDispatcher(id);
-    });
-  });
-
-  // Hydrate iframes safely
-  setTimeout(() => {
-    EMAIL_TEMPLATES.forEach(t => {
-      const ifr = document.getElementById('iframe-' + t.id);
-      if (ifr) {
-        ifr.srcdoc = t.html;
-        ifr.onload = function() { fitTemplateIframe(ifr); };
-      }
-    });
-  }, 40);
+  container.innerHTML = '<ul class="list">' + EMAIL_TEMPLATES.map(t =>
+    '<li class="item"><div><h3>' + esc(t.title) + '</h3><p class="small soft">' + esc(t.desc) + '</p></div>'
+    + '<div class="row-btns">'
+      + '<button type="button" class="btn" data-id="' + esc(t.id) + '" onclick="openTemplateModal(this.dataset.id)">Look</button>'
+      + '<details class="menu"><summary class="icon" aria-label="Options for ' + esc(t.title) + '">' + icon('more') + '</summary><div>'
+        + '<button type="button" data-id="' + esc(t.id) + '" onclick="loadTemplateInDispatcher(this.dataset.id)">Use in a test email</button>'
+        + '<button type="button" data-id="' + esc(t.id) + '" onclick="copyTemplateHtml(this.dataset.id,this)">Copy HTML</button>'
+        + '<button type="button" data-id="' + esc(t.id) + '" onclick="openTemplatePreview(this.dataset.id)">Open in new tab</button>'
+      + '</div></details>'
+    + '</div></li>'
+  ).join('') + '</ul>';
 }
 
-function switchTplView(tplId, mode) {
-  const card = document.getElementById('tpl-card-' + tplId);
-  const body = document.getElementById('tpl-body-' + tplId);
-  if (!card || !body) return;
-  card.querySelectorAll('.tpl-view-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-view') === mode);
-  });
-  body.classList.remove('tpl-mode-preview', 'tpl-mode-code', 'tpl-mode-split');
-  body.classList.add('tpl-mode-' + mode);
-
-  if (mode === 'preview' || mode === 'split') {
-    const ifr = document.getElementById('iframe-' + tplId);
-    if (ifr) fitTemplateIframe(ifr);
-  }
+function openTemplateModal(tplId) {
+  const t = EMAIL_TEMPLATES.find(x => x.id === tplId);
+  if (!t) return;
+  activeTplId = t.id;
+  document.getElementById('tpl-modal-title').textContent = t.title;
+  document.getElementById('tpl-modal-desc').textContent = t.desc;
+  document.getElementById('tpl-modal-iframe').srcdoc = t.html;
+  document.getElementById('tpl-modal-html').textContent = t.html;
+  document.getElementById('tpl-modal-open').onclick = function() { openTemplatePreview(t.id); };
+  document.getElementById('tpl-modal-copy').onclick = function() { copyTemplateHtml(t.id, this); };
+  document.getElementById('tpl-modal-use').onclick = function() { closeModal('tpl-modal'); loadTemplateInDispatcher(t.id); };
+  switchTplModalTab('preview');
+  openModal('tpl-modal');
 }
 
-function fitTemplateIframe(ifr) {
-  if (!ifr) return;
-  try {
-    const doc = ifr.contentDocument || ifr.contentWindow?.document;
-    if (doc && doc.body) {
-      const h = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
-      if (h > 100) {
-        ifr.style.height = Math.min(Math.max(h + 40, 520), 1000) + 'px';
-        return;
-      }
-    }
-  } catch (err) {}
-  ifr.style.height = '520px';
+function switchTplModalTab(mode) {
+  document.getElementById('tpl-tab-preview').setAttribute('aria-selected', mode === 'preview' ? 'true' : 'false');
+  document.getElementById('tpl-tab-code').setAttribute('aria-selected', mode === 'code' ? 'true' : 'false');
+  document.getElementById('tpl-modal-preview').style.display = mode === 'preview' ? '' : 'none';
+  document.getElementById('tpl-modal-code').style.display = mode === 'code' ? '' : 'none';
 }
 
 function openTemplatePreview(tplId) {
@@ -6265,16 +6171,17 @@ function loadTemplateInDispatcher(tplId) {
   if (!t) return;
   const s = document.getElementById('te-subj');
   const b = document.getElementById('te-body');
+  const h = document.getElementById('te-ishtml');
   if (s) s.value = t.subject;
   if (b) b.value = t.html;
-  switchView('v-dash');
-  toast('Loaded "' + t.title + '" into Quick Dispatch!', true);
+  if (h) h.checked = true;
+  openModal('test-modal');
 }
 
 // ── REST API Reference & Schemas ───────────────────────────
 function docTable(head, rows) {
   // Named cells: on a phone each row becomes a block, see .stack-table.
-  return '<div class="table-container docs-table"><table class="stack-table" role="table">' +
+  return '<div class="tbl docs-table"><table class="stack-table" role="table">' +
     '<thead role="rowgroup"><tr role="row">' + head.map(h => '<th role="columnheader">' + h + '</th>').join('') + '</tr></thead>' +
     '<tbody role="rowgroup">' + rows.map(r => '<tr role="row">' + r.map((c, i) => '<td role="cell"' + (head[i] ? ' data-label="' + esc(head[i]) + '"' : '') + (i === 0 ? ' class="mono"' : '') + '><div>' + c + '</div></td>').join('') + '</tr>').join('') + '</tbody>' +
   '</table></div>';
@@ -6317,7 +6224,7 @@ function renderApiReference() {
         ['metadata', 'object', opt, 'Up to 20 string values, keys <code>A-Z a-z 0-9 _ . -</code> (max 40 chars), values max 256 chars. Returned on the email and in webhooks, and filterable in <code>GET /api/emails</code>.'],
         ['expires_in_seconds', 'integer', opt, '60 to 86400. No new try starts after this time: the email becomes <code>failed</code> with "Time limit reached". For mail that is useless when late, such as sign-in codes.']
       ]) +
-      '<div class="code-panel"><div class="code-panel-header"><span>Example body with the optional fields</span></div><pre><code>' + esc([
+      '<div class="code"><div class="cap"><span>Example body with the optional fields</span><button type="button" onclick="copySnippet(this)">Copy</button></div><pre tabindex="0"><code>' + esc([
         '{',
         '  "to": "user@example.org",',
         '  "subject": "Confirm your subscription",',
@@ -6333,7 +6240,7 @@ function renderApiReference() {
         '}'
       ].join(NL)) + '</code></pre></div>' +
 
-      '<div class="docs-h">Headers</div>' +
+      '<details class="fold" style="margin-top:24px"><summary>Headers and signing modes</summary><div>' +
       docTable(['Header', 'api-key-only', 'signed', 'full'], [
         ['X-API-Key', req, req, req],
         ['X-Timestamp', '—', req, req],
@@ -6352,8 +6259,9 @@ function renderApiReference() {
         ['X-Sender-Email', '<code>timestamp</code> · <code>nonce</code> · <code>email:&lt;addr&gt;</code> · <code>bodyHash</code>'],
         ['both', '<code>timestamp</code> · <code>nonce</code> · <code>provider:&lt;id&gt;&amp;email:&lt;addr&gt;</code> · <code>bodyHash</code>']
       ]) +
+      '</div></details>' +
 
-      '<div class="docs-h">Responses</div>' +
+      '<details class="fold"><summary>Answers and error codes</summary><div>' +
       '<p class="docs-sub">Error bodies have the shape <code>{ "error", "code", "reason" }</code>. <code>reason</code> is optional. Branch on <code>code</code>.</p>' +
       docTable(['Status', 'Meaning'], [
         ['200', 'Idempotent replay: same key and same email within 24 hours (default). Returns the original <code>id</code> with <code>"idempotent_replay": true</code> and header <code>Idempotent-Replayed: true</code>. No second email is queued.'],
@@ -6409,19 +6317,19 @@ function renderApiReference() {
         '<li><b>No answer</b>, so that the provider may have the email: it is not given to another provider. Resend is asked again with the same key, which does not send twice; the status stays <code>sending</code> for up to 23 hours. With other providers the email ends as <code>failed</code> with <code>"delivery_uncertain": true</code>.</li>' +
         '<li>A failed email can be sent again from Emails or with <code>POST /api/emails/:id/send-again</code>.</li>' +
       '</ul>' +
+      '</div></details>' +
     '</section>' +
 
-    '<section class="docs-ref-section">' +
-      '<div class="docs-h" style="margin-top:0;">Other endpoints</div>' +
+    '<details class="fold"><summary>Other endpoints</summary><div>' +
       '<p class="docs-sub">The GET endpoints need only the <code>X-API-Key</code> header. No signing. <code>DELETE</code> requires an admin dashboard session, so an API key alone returns <code>403 forbidden</code>.</p>' +
       docEndpoint('GET', '/api/emails/:id', 'One email, including attachment content and <code>idempotency_key</code>') +
       docEndpoint('DELETE', '/api/emails/:id', 'Delete an email record. Requires an admin dashboard session.') +
       docEndpoint('POST', '/api/emails/:id/send-again', 'Queue a finally failed email once more. Signed like <code>POST /api/send</code>.') +
       '<p class="docs-sub">Body: <code>updated_at</code> (required, the value from the email you looked at) and <code>confirm_uncertain</code>. Answers <code>202</code>, or <code>409</code> with <code>not_failed</code>, <code>email_changed</code>, <code>email_expired</code> (its time limit is over) or <code>delivery_uncertain</code>. The last one means that the email may already have been delivered: check at the provider, then repeat the request with <code>"confirm_uncertain": true</code> if it was not.</p>' +
       docEndpoint('GET', '/api/status', 'Counts by status, plus the queue by priority. Always global, for every key.') +
-      '<div class="code-panel"><pre><code>' + ['{ "queued": 120, "sending": 1, "sent": 284, "failed": 2,', '  "queued_by_priority": { "high": 0, "normal": 20, "bulk": 100 } }'].join(NL) + '</code></pre></div>' +
+      '<div class="code"><pre tabindex="0"><code>' + ['{ "queued": 120, "sending": 1, "sent": 284, "failed": 2,', '  "queued_by_priority": { "high": 0, "normal": 20, "bulk": 100 } }'].join(NL) + '</code></pre></div>' +
       docEndpoint('GET', '/api/senders', 'The from addresses this key may send from right now, grouped by address, with their providers and <code>default_sender</code>. Never includes credentials.') +
-      '<div class="code-panel"><pre><code>' + esc([
+      '<div class="code"><pre tabindex="0"><code>' + esc([
         '{ "senders": [ { "email": "news@example.com", "name": "Example News", "requires_provider_id": false,',
         '                 "providers": [ { "id": "prov_abc123", "name": "Resend main", "type": "resend", ... } ] } ],',
         '  "default_sender": "news@example.com",',
@@ -6439,21 +6347,20 @@ function renderApiReference() {
         ['metadata.&lt;key&gt;', '—', 'Exact, case-sensitive match, e.g. <code>metadata.project=acme</code>. Up to 5, all must match.']
       ]) +
       '<p class="docs-sub">A managed API key only sees the emails it sent. Each email has <code>priority</code>, <code>metadata</code>, <code>reply_to</code>, <code>headers</code>, <code>api_key_id</code> and, on newer servers, <code>provider_message_id</code>, <code>delivery_uncertain</code> and <code>next_try_at</code>; the detail adds <code>events</code> (bounces, complaints, deliveries reported by the provider).</p>' +
-    '</section>' +
+    '</div></details>' +
 
-    '<section class="docs-ref-section">' +
-      '<div class="docs-h" style="margin-top:0;">Status webhooks</div>' +
-      '<p class="docs-sub">Add endpoints under <a href="javascript:void(0)" data-view="v-int" onclick="switchView(this.dataset.view)">Keys &amp; Webhooks</a>. Unsent POSTs JSON events to them, retrying failures for about a day (1 min, 5 min, 30 min, 2 h, 6 h, 12 h). Any 2xx counts as delivered; redirects are not followed. Order is not guaranteed, so use <code>created_at</code> and <code>data.status</code>.</p>' +
+    '<details class="fold"><summary>Webhook payloads</summary><div>' +
+      '<p class="docs-sub">Add endpoints under <a class="link" href="#integrations" data-view="v-int" onclick="return navTo(event,this.dataset.view)">Keys</a>. Unsent POSTs JSON events to them, retrying failures for about a day (1 min, 5 min, 30 min, 2 h, 6 h, 12 h). Any 2xx counts as delivered; redirects are not followed. Order is not guaranteed, so use <code>created_at</code> and <code>data.status</code>.</p>' +
       docTable(['Event', 'When'], [
         ['email.sent', 'A provider accepted the email.'],
         ['email.failed', 'Unsent has stopped trying. <code>data.error</code> says why. <code>data.delivery_uncertain</code> is <code>true</code> if the provider may have accepted the email all the same. After "Send again" the event can come a second time, with a new <code>id</code>.'],
         ['email.bounced', 'The provider reported a bounce. <code>data.event</code> has <code>kind</code> (hard, soft, unknown), <code>recipient</code> and <code>reason</code>.'],
         ['email.complained', 'The recipient marked it as spam.'],
         ['email.delivered', 'The provider reported delivery (where available).'],
-${receivedMail ? `        ['email.received', 'A notice that a mail arrived for one of your listed addresses. Set it up under Received Mail on the Keys &amp; Webhooks page; endpoints cannot subscribe to it. Its <code>data</code> differs from the payload below, see the README.'],
-` : ''}        ['webhook.test', 'Sent by the dashboard "Send test" button.']
+${receivedMail ? `        ['email.received', 'A notice that a mail arrived for one of your listed addresses. Set it up under Received mail on the Keys page; endpoints cannot subscribe to it. Its <code>data</code> differs from the payload below, see the README.'],
+` : ''}        ['webhook.test', 'Sent by the dashboard "Send a test call" button.']
       ]) +
-      '<div class="code-panel"><div class="code-panel-header"><span>Payload</span></div><pre><code>' + esc([
+      '<div class="code"><div class="cap"><span>Payload</span><button type="button" onclick="copySnippet(this)">Copy</button></div><pre tabindex="0"><code>' + esc([
         '{ "id": "evt_9f2c…", "type": "email.bounced", "created_at": 1765700000000,',
         '  "data": { "email_id": 123, "status": "sent", "idempotency_key": "acme:confirm:42",',
         '            "metadata": { "project": "acme" }, "api_key_id": "key_1a2b3c4d",',
@@ -6463,9 +6370,9 @@ ${receivedMail ? `        ['email.received', 'A notice that a mail arrived for o
         '            "event": { "kind": "hard", "recipient": "user@example.org", "reason": "…", "provider_event": "email.bounced", "occurred_at": 1765700000000 } } }'
       ].join(NL)) + '</code></pre></div>' +
       '<p class="docs-sub">Headers: <code>Unsent-Webhook-Id</code> (same on every retry), <code>Unsent-Webhook-Timestamp</code> (Unix seconds) and <code>Unsent-Signature: v1=&lt;hex&gt;</code>, the HMAC-SHA256 of <code>id + "." + timestamp + "." + rawBody</code> with the full secret as key. During a rotation two signatures are sent, separated by a space; accept any match. Reject timestamps more than 300 s off and de-duplicate on the id.</p>' +
-      '<div class="code-panel"><div class="code-panel-header"><span>verify.js (Node.js)</span><div class="code-panel-actions"><button class="btn-subtle" style="height:24px;font-size:11px;padding:0 8px;" onclick="copySnippet(this)">Copy</button></div></div><pre><code>' + esc(WEBHOOK_VERIFY_SNIPPET) + '</code></pre></div>' +
+      '<div class="code"><div class="cap"><span>verify.js (Node.js)</span><button type="button" onclick="copySnippet(this)">Copy</button></div><pre tabindex="0"><code>' + esc(WEBHOOK_VERIFY_SNIPPET) + '</code></pre></div>' +
       '<p class="docs-sub">Provider events: point the event webhook of each provider at <code>' + esc(window.location.origin) + '/api/provider-events/&lt;provider_id&gt;</code> and store its verification secret in the provider settings. Unsent then records bounces, complaints and deliveries on the email and forwards them to your endpoints. Resend providers of one account can share a webhook: set <b>Also accept events from</b> on the others.</p>' +
-    '</section>';
+    '</div></details>';
 }
 
 // ── Priority, metadata & email extras ─────────────────────
