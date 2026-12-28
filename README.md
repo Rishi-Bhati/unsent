@@ -18,7 +18,7 @@ It includes an embedded, authenticated single-page administration dashboard for 
 - Zero Infrastructure Cost: Runs within Cloudflare's free tier limits (100,000 Worker requests/day, 100,000 D1 writes/day, 5,000,000 D1 reads/day).
 - Overload and Rate-Limit Protection: Serializes email delivery and pools SMTP connections to prevent rate-limit throttling and socket exhaustion on provider accounts.
 - Automatic Multi-Provider Failover: Routes emails based on configured priority order and automatically fails over to backup providers if a primary provider refuses an email or hits its daily sending limit. An email with a `from` address uses only providers set up for that address. If no provider takes it, Unsent [tries again for about 23 hours](#when-sending-fails).
-- Resilient Background Processing: Utilizes atomic database locks (`UPDATE ... RETURNING`) and self-healing cron fallbacks to ensure emails are never lost, duplicated, or permanently stuck in transit.
+- Resilient Background Processing: Utilizes atomic database locks (`UPDATE ... RETURNING`) and self-healing cron fallbacks so that emails do not get lost or stuck in transit and are not sent twice. In rare cases an email can still arrive twice: see [When Sending Fails](#when-sending-fails).
 
 ## How to Install
 
