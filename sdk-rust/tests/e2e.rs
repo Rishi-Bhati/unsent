@@ -391,7 +391,7 @@ async fn rejects_wrong_credentials_with_actionable_errors() {
     assert_eq!(err.code(), "invalid_api_key");
     assert!(err.hint().unwrap().contains("api_key"));
     let err = bad_key.status().await.unwrap_err();
-    assert_eq!((err.status(), err.code()), (Some(401), "unauthorized"));
+    assert_eq!((err.status(), err.code()), (Some(401), "invalid_api_key"));
     assert!(err.hint().unwrap().contains("api_key"));
     assert!(!err.message().contains("nope-nope-nope"));
 
