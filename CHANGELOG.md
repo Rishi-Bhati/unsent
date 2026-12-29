@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-28
+## [2.0.0] - 2026-12-29
 
 ### Upgrade notes
 
@@ -31,7 +31,7 @@ For every upgrade:
 - New installs have the flag `global_fetch_strictly_public` in `wrangler.toml`, so that webhooks also reach another Worker on the same `workers.dev` name. Your own `wrangler.toml` is not changed by an upgrade: add the flag to `compatibility_flags` if you need that.
 - During an outage an email is now tried for about 23 hours instead of about two minutes, so your app hears of the failure later. Set `expires_in_seconds` for emails that are useless when late.
 - After a timeout an email is no longer handed to a second provider, because the first one may have it. It is marked as uncertain instead, or with Resend confirmed under the same idempotency key.
-- Note on SDK parity: `sdk/` (TypeScript) supports the new U1–U6 fields, senders endpoint, and webhook verification (`sdk/CHANGELOG.md`); `sdk-go`, `sdk-ruby`, and `sdk-rust` do not support the new fields yet.
+- Note on SDK parity: `sdk/` (TypeScript, `1.1.0`) and `sdk-python/` (Python, `1.1.0`) support the new U1–U6 fields, senders endpoint, and webhook verification (`sdk/CHANGELOG.md`, `sdk-python/CHANGELOG.md`); `sdk-go`, `sdk-ruby`, and `sdk-rust` do not support the new fields yet.
 
 ### Security
 
@@ -46,6 +46,7 @@ For every upgrade:
 - **SEC-09**: `timingSafeEqual` compares strings without an early length-mismatch return.
 - **SEC-10**: Python SDK `attachment_from_file` verifies regular-file type (`S_ISREG`) and enforces the raw file size cap (`MAX_FILE_BYTES`) on the opened file descriptor before reading; `_validate.py` and `_address.py` now reject leading/trailing CR/LF and enforce `MAILBOX_RE` in parity with the server and JS SDK.
 - **SEC-11**: Login rate-limit IP extraction falls back to `True-Client-IP` / `X-Forwarded-For` when `CF-Connecting-IP` is absent; credential-decrypt fallbacks are logged; `env.SMTP_PORT` is validated against allowed SMTP ports unless `ALLOW_PRIVATE_SMTP_HOST=true`.
+- `POST /api/emails/{id}/send-again` bounds request body size before signature verification.
 - Webhook URLs are enforced by the SSRF guard: only `https://` URLs targeting public hosts are accepted (private, loopback, link-local, and metadata hosts are rejected with `400 invalid_webhook_url`), and redirects are not followed during delivery.
 - Inbound provider events (`POST /api/provider-events/{provider_id}`) verify each provider's own signature or credentials (Resend Svix HMAC-SHA256, SendGrid ECDSA P-256, Mailgun HMAC-SHA256, Postmark HTTP Basic auth); missing credentials or failed verification return `401 invalid_signature`.
 - Test-only environment flags `TEST_PROVIDER_BASE_URL`, `ALLOW_TEST_PROVIDER_BASE_URL`, `ALLOW_PRIVATE_WEBHOOK_URLS`, and `WEBHOOK_RETRY_DELAY_MS` must never be set in production.
@@ -89,7 +90,8 @@ For every upgrade:
 - Within one priority, new emails go before those that wait for another try, so a provider that is down does not hold up the others. One of every five picks still takes a waiting email first.
 - One queue run makes at most 25 provider tries and 20 webhook calls together, to stay within Cloudflare's limit of 50 outside requests. The rest follows in the next run.
 - `email.failed` is also sent when an email fails because its recipients cannot be read.
-- The dashboard shows whether an email waits for its next try, waits for confirmation, or ended as uncertain.
+- The dashboard has a redesigned shell and sign-in, a **Home** overview answering whether mail is going out, **Emails** with search, status tabs and a side panel (showing whether an email waits for its next try, waits for confirmation, or ended as uncertain), **Providers** listed in delivery order with **Move up** / **Move down**, redesigned **Keys**, **Webhooks** and **Received mail** screens, a **Docs** view with connection box, examples, collapsible full reference and templates, dialog focus and Escape guards, and a 20-second timeout on `GET` requests.
+- The README documents how to recover if a migration stops halfway with `duplicate column name`.
 - Inbound Resend, SendGrid and Mailgun events with a valid signature are no longer rate-limited: only failed requests count, so bad requests or a burst from a shared IP cannot block valid events. Postmark requests are still counted before the password check.
 - Inbound event bodies over 1 MB are dropped with `200 {"received":0}` instead of `413 payload_too_large`, which made providers retry and could get the webhook disabled. Reading now stops at the limit, also without a `Content-Length`.
 - A Resend event whose message ID differs from the one stored on an email no longer matches that email by its `unsent_email_id` tag.
@@ -100,7 +102,8 @@ For every upgrade:
 
 ### Fixed
 
-- A provider's daily send count can no longer be reset twice across UTC midnight: the reset date now only moves forward, and a request that loses the reset race reads the current count and date back from the database.
+- A provider's daily send count can no longer be reset twice across UTC midnight, and releasing a reserved quota after a failed attempt is tied to the UTC date that was reserved so it does not decrement the new day's count.
+- **Home** checks the Env SMTP fallback against the shared `provider_used` constant so it matches the value written by the queue worker.
 - `install.sh`, when run again: it keeps a custom domain and the chosen Cloudflare account, writes `routes` above the first table (below one, Wrangler ignored it), picks the database with exactly the given name, and `--local-only` writes `.dev.vars` so you can sign in locally. `--ref` also switches a clone that already exists.
 - `--db-name` works: the migration scripts in `package.json` use the binding `DB` instead of the default database name, so installing and `npm run deploy` no longer fail with another name.
 - Dashboard: clearer wording for errors, attempts and times, the whole deliveries table fits its dialog, and scrollbars follow the dark theme.
